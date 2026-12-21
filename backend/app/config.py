@@ -1,0 +1,69 @@
+"""Typed settings loaded from backend/.env (never hard-code keys or model IDs)."""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=BACKEND_DIR / ".env", env_file_encoding="utf-8", extra="ignore")
+
+    # API keys (SecretStr: never printed in logs or reprs)
+    groq_api_key: SecretStr | None = None
+    google_api_key: SecretStr | None = None
+    jina_api_key: SecretStr | None = None
+    tavily_api_key: SecretStr | None = None
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: SecretStr | None = None
+    langfuse_base_url: str = "https://cloud.langfuse.com"
+
+    # Database
+    database_url: SecretStr | None = None
+
+    # Extension <-> backend
+    api_token: SecretStr | None = None
+    extension_origin: str | None = None
+
+    # Model IDs
+    answer_model: str = "openai/gpt-oss-120b"
+    small_model: str = "openai/gpt-oss-20b"
+    vision_model: str = "qwen/qwen3.8-27b"
+    guard_model: str = "meta-llama/llama-prompt-guard-2-86m"
+    fallback_model: str = "gemini-3.5-flash-lite"
+    embed_model: str = "gemini-embedding-001"
+    embed_dim: int = 768
+    rerank_model: str = "jina-reranker-v3.5"
+
+    # Token budget per question (Groq free tier: 8K tokens/minute per model — PROJECT_PLAN.md §4)
+    context_budget_tokens: int = 3000  # page text sent to the LLM
+    max_output_tokens: int = 1000  # answer + reasoning
+    stuff_limit_tokens: int = 2500  # pages up to this size are sent whole (week 2: larger → RAG)
+    max_page_chars: int = 400_000  # hard cap on what the extension may send
+
+    def configured(self) -> dict[str, bool]:
+        """Which secrets are present (booleans only — safe to expose)."""
+
+        def has(v: SecretStr | str | None) -> bool:
+            if v is None:
+                return False
+            raw = v.get_secret_value() if isinstance(v, SecretStr) else v
+            return bool(raw.strip()) and "YOUR_PASSWORD" not in raw and not raw.startswith("change-me")
+
+        return {
+            "groq": has(self.groq_api_key),
+            "google": has(self.google_api_key),
+            "jina": has(self.jina_api_key),
+            "tavily": has(self.tavily_api_key),
+            "langfuse": has(self.langfuse_public_key) and has(self.langfuse_secret_key),
+            "database": has(self.database_url),
+            "api_token": has(self.api_token),
+        }
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

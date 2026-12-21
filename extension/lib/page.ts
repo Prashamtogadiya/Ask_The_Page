@@ -1,0 +1,62 @@
+// Reading the active tab: page-type detection, permissions, extraction.
+import type { ExtractResult } from '@/entrypoints/extract';
+
+export type PageKind = 'normal' | 'restricted' | 'pdf' | 'youtube';
+
+export interface ActiveTab {
+  id: number;
+  url: string;
+  title: string;
+}
+
+const RESTRICTED_PREFIXES = ['chrome://', 'chrome-extension://', 'edge://', 'about:', 'view-source:', 'devtools://'];
+const RESTRICTED_HOSTS = ['chromewebstore.google.com', 'chrome.google.com'];
+
+export function classifyUrl(url: string): PageKind {
+  if (!url || RESTRICTED_PREFIXES.some((p) => url.startsWith(p))) return 'restricted';
+  try {
+    const u = new URL(url);
+    if (RESTRICTED_HOSTS.includes(u.hostname)) return 'restricted';
+    if (u.pathname.toLowerCase().endsWith('.pdf')) return 'pdf';
+    if (/(^|\.)youtube\.com$/.test(u.hostname) && u.pathname === '/watch') return 'youtube';
+  } catch {
+    return 'restricted';
+  }
+  return 'normal';
+}
+
+export async function getActiveTab(): Promise<ActiveTab | null> {
+  const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id) return null;
+  return { id: tab.id, url: tab.url ?? '', title: tab.title ?? '' };
+}
+
+const ALL_URLS = { origins: ['<all_urls>'] };
+
+export const hasPageAccess = () => browser.permissions.contains(ALL_URLS);
+// Must be called from a click handler (user gesture).
+export const requestPageAccess = () => browser.permissions.request(ALL_URLS);
+
+export class NeedsPermissionError extends Error {}
+
+export async function extractFromTab(tabId: number): Promise<ExtractResult> {
+  try {
+    // 1) load the extractor bundle (defines window.__askthepageExtract) 2) call it
+    await browser.scripting.executeScript({ target: { tabId }, files: ['/extract.js'] });
+    const [res] = await browser.scripting.executeScript({
+      target: { tabId },
+      func: () => (window as unknown as { __askthepageExtract: () => unknown }).__askthepageExtract(),
+    });
+    if (!res?.result) throw new Error('The page returned no content');
+    return res.result as ExtractResult;
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (/cannot access|permission|must request/i.test(msg)) throw new NeedsPermissionError(msg);
+    throw e;
+  }
+}
+
+export async function sha256(text: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}

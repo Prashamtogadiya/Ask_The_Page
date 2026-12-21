@@ -1,0 +1,30 @@
+# secrets — never commit
+.env
+*.env
+!.env.example
+*.pem
+extension/.keys/
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# node / extension build
+node_modules/
+extension/.output/
+extension/.wxt/
+*.zip
+
+# data / eval outputs
+backend/data/
+backend/evals/results/*.tmp
+
+# os / editor
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
