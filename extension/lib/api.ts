@@ -15,15 +15,61 @@ export interface IngestResult {
   page_id: string;
   cached: boolean;
   n_tokens: number;
-  strategy: 'stuff' | 'truncate' | 'rag';
+  n_chunks: number;
+  strategy: 'stuff' | 'rag';
+  embed_model: string | null;
+  embedded_chunks: number | null;
+  keyword_only: boolean;
+  embed_ms: number | null;
+}
+
+export interface Estimate {
+  n_tokens: number;
+  n_chunks: number;
+  strategy: 'stuff' | 'rag';
+  chunks_to_embed: number;
+  planned_model: string | null; // null with chunks_to_embed > 0 → all embedding quotas used up today
+  est_seconds: number;
+  partial: boolean;
+}
+
+export interface CheckResult {
+  indexed: IngestResult | null;
+  estimate: Estimate | null;
+  auto_index: boolean;
+}
+
+export interface ModelUsage {
+  model: string;
+  used: number;
+  limit: number | null;
+  remaining: number | null;
+  exhausted: boolean;
+}
+
+export interface PageBody {
+  url: string;
+  title: string;
+  markdown: string;
+  content_hash: string;
+  source_type: 'html' | 'selection';
+  metadata: Record<string, unknown>;
+}
+
+export interface Citation {
+  id: string; // "c3"
+  chunk_no: number;
+  heading_path: string;
+  quote: string;
 }
 
 export interface DoneInfo {
   latency_ms: number;
+  retrieve_ms: number;
   ttft_ms: number | null;
   tokens: { in: number | null; out: number | null };
+  context: { strategy: 'stuff' | 'rag'; chunks: number[]; tokens: number };
   model: string;
-  truncated: boolean;
 }
 
 export interface ChatError {
@@ -50,27 +96,43 @@ export async function getHealth(timeoutMs = 4000): Promise<Health> {
   return (await res.json()) as Health;
 }
 
-export async function ingestPage(body: {
-  url: string;
-  title: string;
-  markdown: string;
-  content_hash: string;
-  source_type: 'html' | 'selection';
-  metadata: Record<string, unknown>;
-}): Promise<IngestResult> {
-  const res = await fetch(`${BACKEND_URL}/v1/pages/ingest`, {
+async function postJson<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(`${BACKEND_URL}${path}`, {
     method: 'POST',
     headers: await authHeaders(),
     body: JSON.stringify(body),
   });
   if (res.status === 401) throw new UnauthorizedError('Invalid access token');
-  if (!res.ok) throw new Error(`Ingest failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
-  return (await res.json()) as IngestResult;
+  if (!res.ok) {
+    let detail = '';
+    try {
+      detail = ((await res.json()) as { detail?: string }).detail ?? '';
+    } catch {
+      /* not JSON */
+    }
+    throw new Error(detail || `Request failed (HTTP ${res.status})`);
+  }
+  return (await res.json()) as T;
+}
+
+/** Free: is this page already indexed, and what would indexing it cost? (no embeddings spent) */
+export const checkPage = (body: PageBody) => postJson<CheckResult>('/v1/pages/check', body);
+
+/** embed=false → keyword-only indexing: free and instant, no embedding quota. */
+export const ingestPage = (body: PageBody, embed = true) =>
+  postJson<IngestResult>('/v1/pages/ingest', { ...body, embed });
+
+export async function getUsage(): Promise<ModelUsage[]> {
+  const res = await fetch(`${BACKEND_URL}/v1/usage`, { headers: await authHeaders() });
+  if (!res.ok) throw new Error(`Usage failed: HTTP ${res.status}`);
+  return ((await res.json()) as { embedding: ModelUsage[] }).embedding;
 }
 
 export interface ChatHandlers {
   onStatus?: (message: string) => void;
   onToken: (text: string) => void;
+  onCitations?: (cites: Citation[]) => void;
+  onWarning?: (message: string) => void;
   onDone: (info: DoneInfo) => void;
   onError: (err: ChatError) => void;
 }
@@ -117,6 +179,8 @@ function dispatch(block: string, h: ChatHandlers): void {
   const data = JSON.parse(dataLines.join('\n'));
   if (event === 'token') h.onToken(data.text);
   else if (event === 'status') h.onStatus?.(data.message);
+  else if (event === 'citations') h.onCitations?.(data as Citation[]);
+  else if (event === 'warning') h.onWarning?.(data.message);
   else if (event === 'done') h.onDone(data as DoneInfo);
   else if (event === 'error') h.onError(data as ChatError);
 }

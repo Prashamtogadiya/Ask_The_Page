@@ -34,7 +34,8 @@ class Settings(BaseSettings):
     vision_model: str = "qwen/qwen3.8-27b"
     guard_model: str = "meta-llama/llama-prompt-guard-2-86m"
     fallback_model: str = "gemini-3.5-flash-lite"
-    embed_model: str = "gemini-embedding-001"
+    embed_model: str = "gemini-embedding-001"  # first model of the chain
+    embed_chain: str = "gemini-embedding-001,gemini-embedding-2,jina-embeddings-v5-text-nano"
     embed_dim: int = 768
     rerank_model: str = "jina-reranker-v3.5"
 
@@ -43,6 +44,9 @@ class Settings(BaseSettings):
     max_output_tokens: int = 1000  # answer + reasoning
     stuff_limit_tokens: int = 2500  # pages up to this size are sent whole (week 2: larger → RAG)
     max_page_chars: int = 400_000  # hard cap on what the extension may send
+    max_embed_chunks: int = 300  # per page; the rest stays keyword-searchable (BM25)
+    query_reserve: int = 50  # per daily-capped model: texts kept free for question embeddings
+    auto_index_small_pages: bool = True  # pages needing no embeddings cost no quota
 
     def configured(self) -> dict[str, bool]:
         """Which secrets are present (booleans only — safe to expose)."""

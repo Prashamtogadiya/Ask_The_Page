@@ -1,9 +1,9 @@
-"""Chat endpoint: streams the answer as Server-Sent Events.
+"""Chat endpoint: retrieve → answer with [c#] citations → stream as Server-Sent Events.
 
-Week 1 = "stuff" strategy: the page (cut to the token budget) goes straight into the prompt.
-Week 2 replaces this with retrieval + citations; week 3 moves it into a LangGraph graph.
+Week 2: stuff (small pages) or vector retrieval + budget fill, then citations.
+Week 3 moves this flow into a LangGraph graph (route → retrieve → answer → verify → finalize).
 
-SSE events: status · token · done · error   (contract: PROJECT_PLAN.md §10)
+SSE events: status · token · citations · warning · done · error   (contract: PROJECT_PLAN.md §10)
 """
 
 import logging
@@ -15,12 +15,14 @@ from fastapi import APIRouter, Depends
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, Field
 
+from app.agent.citations import as_dicts, extract_citations
 from app.agent.llm import get_chat_model
 from app.agent.prompts import PROMPT_VERSION, build_messages
 from app.api.deps import verify_token
 from app.config import get_settings
-from app.store import store
-from app.tokens import truncate_to_tokens
+from app.ingestion.embed import QuotaExhaustedError
+from app.repository import get_repository
+from app.retrieval.context import build_context
 
 log = logging.getLogger("askthepage.chat")
 router = APIRouter(prefix="/v1", tags=["chat"], dependencies=[Depends(verify_token)])
@@ -36,33 +38,49 @@ def _error(code: str, message: str, **extra) -> ServerSentEvent:
     return ServerSentEvent(event="error", data={"code": code, "message": message, **extra})
 
 
+def _status(message: str, node: str) -> ServerSentEvent:
+    return ServerSentEvent(event="status", data={"node": node, "message": message})
+
+
 @router.post("/chat", response_class=EventSourceResponse)
 async def chat(req: ChatRequest) -> AsyncIterable[ServerSentEvent]:
     s = get_settings()
-    page = store.get(req.page_id)
+    t0 = time.perf_counter()
+    page = await get_repository().get_page(req.page_id)
     if page is None:
-        # e.g. the backend restarted (week-1 store is in memory) → the extension re-ingests and retries
         yield _error("page_not_found", "Page is not indexed on the server. Re-sending it.")
         return
 
-    page_text, truncated = truncate_to_tokens(page.markdown, s.context_budget_tokens)
-    messages = build_messages(
-        url=page.url, title=page.title, page_text=page_text, truncated=truncated, question=req.question
+    yield _status(
+        "Finding the relevant parts of the page…" if page.strategy == "rag" else "Reading the page…", "retrieve"
     )
-    yield ServerSentEvent(
-        event="status",
-        data={"node": "answer", "message": "Reading the page…" + (" (truncated to fit)" if truncated else "")},
-    )
+    try:
+        ctx = await build_context(page, req.question)
+    except QuotaExhaustedError as e:
+        yield _error("embedding_quota", str(e))
+        return
+    except Exception as e:
+        log.exception("retrieval failed")
+        yield _error("retrieval_error", f"Couldn't search the page ({type(e).__name__}).")
+        return
+    retrieve_ms = round((time.perf_counter() - t0) * 1000)
 
-    t0 = time.perf_counter()
+    messages = build_messages(
+        url=page.url, title=page.title, chunks=ctx.chunks, strategy=ctx.strategy, question=req.question
+    )
+    yield _status(f"Answering from {len(ctx.chunks)} excerpt(s)…", "answer")
+
+    t1 = time.perf_counter()
     ttft: float | None = None
     usage: dict = {}
+    answer = ""
     try:
         async for chunk in get_chat_model(s.answer_model).astream(messages):
             text = chunk.content if isinstance(chunk.content, str) else ""
             if text:
                 if ttft is None:
                     ttft = time.perf_counter() - t0
+                answer += text
                 yield ServerSentEvent(event="token", data={"text": text})
             if getattr(chunk, "usage_metadata", None):
                 usage = dict(chunk.usage_metadata)
@@ -79,14 +97,24 @@ async def chat(req: ChatRequest) -> AsyncIterable[ServerSentEvent]:
         yield _error("llm_error", f"The model call failed ({type(e).__name__}).")
         return
 
+    cites, invalid = extract_citations(answer, ctx.chunks)
+    yield ServerSentEvent(event="citations", data=as_dicts(cites))
+    if invalid:
+        log.warning("model cited ids not in context: %s", invalid)
+        yield ServerSentEvent(
+            event="warning", data={"type": "invalid_citations", "message": f"Ignored unknown citations: {invalid}"}
+        )
+
     yield ServerSentEvent(
         event="done",
         data={
             "latency_ms": round((time.perf_counter() - t0) * 1000),
+            "retrieve_ms": retrieve_ms,
+            "llm_ms": round((time.perf_counter() - t1) * 1000),
             "ttft_ms": round(ttft * 1000) if ttft is not None else None,
             "tokens": {"in": usage.get("input_tokens"), "out": usage.get("output_tokens")},
+            "context": {"strategy": ctx.strategy, "chunks": [c.chunk_no for c in ctx.chunks], "tokens": ctx.tokens},
             "model": s.answer_model,
             "prompt_version": PROMPT_VERSION,
-            "truncated": truncated,
         },
     )

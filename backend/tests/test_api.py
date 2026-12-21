@@ -1,0 +1,236 @@
+"""API contract: auth, ingest (stuff vs rag, cache), chat SSE with retrieval + citations. Fake LLM/embedder."""
+
+import json
+
+from app.config import get_settings
+
+SMALL = {
+    "url": "https://example.com/docs",
+    "title": "Acme docs",
+    "markdown": "# Acme\n## Requirements\nPython 3.11 or newer is required.\n## Pricing\nPro costs $12/month.",
+}
+
+
+def big_page() -> dict:
+    """A page well over the stuff limit, with one distinctive section about pricing."""
+    filler = "\n\n".join(
+        f"## Topic {i}\n" + " ".join(f"history detail number {i} about castles and rivers." for _ in range(25))
+        for i in range(25)
+    )
+    md = f"# Big page\n{filler}\n\n## Pricing\nThe Pro plan costs twelve dollars per month and includes SSO."
+    return {"url": "https://example.com/big", "title": "Big", "markdown": md}
+
+
+def parse_sse(text: str) -> list[tuple[str, object]]:
+    events = []
+    for block in text.strip().split("\n\n"):
+        name, data = "message", None
+        for line in block.splitlines():
+            if line.startswith("event:"):
+                name = line[6:].strip()
+            elif line.startswith("data:"):
+                data = json.loads(line[5:].strip())
+        if data is not None:
+            events.append((name, data))
+    return events
+
+
+def ask(client, auth, page_id, q):
+    return parse_sse(client.post("/v1/chat", json={"page_id": page_id, "question": q}, headers=auth).text)
+
+
+def test_endpoints_require_token(client):
+    assert client.post("/v1/pages/ingest", json=SMALL).status_code == 401
+    assert client.post("/v1/pages/ingest", json=SMALL, headers={"X-API-Token": "wrong"}).status_code == 401
+    assert client.post("/v1/chat", json={"page_id": "x", "question": "hi"}).status_code == 401
+
+
+def test_small_page_is_stuffed_without_embeddings(client, auth, isolated_backend):
+    _, emb = isolated_backend
+    r = client.post("/v1/pages/ingest", json=SMALL, headers=auth).json()
+    assert r["strategy"] == "stuff" and r["n_chunks"] >= 2 and r["cached"] is False
+    assert getattr(emb, "doc_calls", 0) == 0  # no embedding quota spent on small pages
+    again = client.post("/v1/pages/ingest", json=SMALL, headers=auth).json()
+    assert again["cached"] is True and again["page_id"] == r["page_id"]
+
+
+def test_big_page_is_embedded(client, auth, isolated_backend):
+    _, emb = isolated_backend
+    r = client.post("/v1/pages/ingest", json=big_page(), headers=auth).json()
+    assert r["strategy"] == "rag" and r["n_chunks"] > 10 and emb.doc_calls == 1
+
+
+def test_ingest_rejects_empty_and_huge(client, auth):
+    assert client.post("/v1/pages/ingest", json={**SMALL, "markdown": "   "}, headers=auth).status_code == 422
+    huge = {**SMALL, "markdown": "x" * (get_settings().max_page_chars + 1)}
+    assert client.post("/v1/pages/ingest", json=huge, headers=auth).status_code == 413
+
+
+def test_chat_stream_contract_with_citations(client, auth, fake_llm):
+    page_id = client.post("/v1/pages/ingest", json=SMALL, headers=auth).json()["page_id"]
+    fake_llm.answer = "You need Python 3.11 or newer [c0]. Pro costs $12 a month [c1]."
+    events = ask(client, auth, page_id, "Which Python?")
+    names = [n for n, _ in events]
+    assert names[0] == "status" and names[-1] == "done" and "token" in names
+    assert names.index("citations") > max(i for i, n in enumerate(names) if n == "token")
+    cites = dict(events)["citations"]
+    assert [c["id"] for c in cites] == ["c0", "c1"]
+    assert "Python 3.11 or newer is required" in cites[0]["quote"]
+    assert cites[0]["heading_path"] == "Acme > Requirements"
+    prompt = fake_llm[0][1].content
+    assert "[c0] (Acme > Requirements)" in prompt and "<page_content" in prompt
+
+
+def test_rag_sends_only_relevant_chunks(client, auth, fake_llm):
+    page_id = client.post("/v1/pages/ingest", json=big_page(), headers=auth).json()["page_id"]
+    events = ask(client, auth, page_id, "How much does the Pro plan cost per month, and is SSO included?")
+    done = dict(events)["done"]
+    assert done["context"]["strategy"] == "rag"
+    assert done["context"]["tokens"] <= get_settings().context_budget_tokens
+    assert "twelve dollars per month" in fake_llm[0][1].content  # the pricing chunk was retrieved
+
+
+def test_invented_citation_ids_are_dropped_with_warning(client, auth, fake_llm):
+    page_id = client.post("/v1/pages/ingest", json=SMALL, headers=auth).json()["page_id"]
+    fake_llm.answer = "Python 3.11 [c0] and something else [c99]."
+    events = dict(ask(client, auth, page_id, "q"))
+    assert [c["id"] for c in events["citations"]] == ["c0"]
+    assert events["warning"]["type"] == "invalid_citations"
+
+
+def test_unknown_page_returns_error_event_without_llm_call(client, auth, fake_llm):
+    events = ask(client, auth, "00000000-0000-0000-0000-000000000000", "hi")
+    assert events[0][0] == "error" and events[0][1]["code"] == "page_not_found"
+    assert len(fake_llm) == 0
+
+
+async def test_concurrent_ingests_of_same_page_share_one_embedding_job(isolated_backend):
+    import asyncio
+
+    from app.ingestion.service import ingest_page
+
+    _, emb = isolated_backend
+    emb.delay = 0.2  # slow "API" so the two requests overlap
+    page = big_page()
+    a, b = await asyncio.gather(
+        ingest_page(url=page["url"], title="Big", markdown=page["markdown"], source_type="html", metadata={}),
+        ingest_page(url=page["url"], title="Big", markdown=page["markdown"], source_type="html", metadata={}),
+    )
+    assert emb.doc_calls == 1  # embedded once, not twice
+    assert a.page.id == b.page.id and {a.cached, b.cached} == {False, True}
+
+
+# ---------------------------------------------------------------- week 2: quota chain + HITL
+
+
+class QuotaFakeEmbedder:
+    """Raises 'daily quota used up' for the models listed in `exhausted`."""
+
+    dim = 256
+
+    def __init__(self, base, exhausted: set[str]):
+        self.base, self.exhausted, self.calls = base, exhausted, []
+        self.model_name = "routed"
+
+    def for_model(self, model):
+        outer = self
+
+        class _E:
+            model_name, dim = model, 256
+
+            async def embed_documents(self, texts, progress=None):
+                from app.ingestion.embed import QuotaExhaustedError
+
+                outer.calls.append(model)
+                if model in outer.exhausted:
+                    raise QuotaExhaustedError(f"{model}: daily free quota used up")
+                return await outer.base.embed_documents(texts)
+
+            async def embed_query(self, text):
+                from app.ingestion.embed import QuotaExhaustedError
+
+                if model in outer.exhausted:
+                    raise QuotaExhaustedError(f"{model}: daily free quota used up")
+                return await outer.base.embed_query(text)
+
+        return _E()
+
+
+def _route(monkeypatch, fake):
+    import app.ingestion.service as svc
+    import app.retrieval.context as ctx
+
+    monkeypatch.setattr(svc, "get_embedder", fake.for_model)
+    monkeypatch.setattr(ctx, "get_embedder", fake.for_model)
+
+
+def test_check_reports_cost_and_auto_index_only_for_free_pages(client, auth):
+    small = client.post("/v1/pages/check", json=SMALL, headers=auth).json()
+    assert small["indexed"] is None and small["auto_index"] is True
+    assert small["estimate"]["chunks_to_embed"] == 0
+    big = client.post("/v1/pages/check", json=big_page(), headers=auth).json()
+    assert big["auto_index"] is False  # costs quota → needs the user's click
+    est = big["estimate"]
+    assert est["strategy"] == "rag" and est["chunks_to_embed"] == est["n_chunks"] > 10
+    assert est["planned_model"] == "gemini-embedding-001" and est["est_seconds"] > 0
+    client.post("/v1/pages/ingest", json=big_page(), headers=auth)
+    again = client.post("/v1/pages/check", json=big_page(), headers=auth).json()
+    assert again["indexed"]["cached"] is True and again["estimate"] is None
+
+
+def test_falls_back_to_next_model_when_daily_quota_is_used_up(client, auth, monkeypatch, isolated_backend):
+    _, base = isolated_backend
+    fake = QuotaFakeEmbedder(base, exhausted={"gemini-embedding-001"})
+    _route(monkeypatch, fake)
+    r = client.post("/v1/pages/ingest", json=big_page(), headers=auth).json()
+    assert fake.calls == ["gemini-embedding-001", "gemini-embedding-2"]
+    assert r["embed_model"] == "gemini-embedding-2"
+    usage = {u["model"]: u for u in client.get("/v1/usage", headers=auth).json()["embedding"]}
+    assert usage["gemini-embedding-001"]["exhausted"] is True
+    assert usage["gemini-embedding-2"]["used"] == r["n_chunks"]
+    # the next page skips the exhausted model without even trying it
+    fake.calls.clear()
+    client.post("/v1/pages/ingest", json={**big_page(), "markdown": big_page()["markdown"] + "\nextra"}, headers=auth)
+    assert fake.calls == ["gemini-embedding-2"]
+
+
+def test_all_quotas_used_up_returns_429(client, auth, monkeypatch, isolated_backend):
+    _, base = isolated_backend
+    fake = QuotaFakeEmbedder(
+        base, exhausted={"gemini-embedding-001", "gemini-embedding-2", "jina-embeddings-v5-text-nano"}
+    )
+    _route(monkeypatch, fake)
+    r = client.post("/v1/pages/ingest", json=big_page(), headers=auth)
+    assert r.status_code == 429 and "quota" in r.json()["detail"].lower()
+
+
+def test_question_falls_back_to_keyword_search_when_query_embedding_quota_is_gone(
+    client, auth, fake_llm, monkeypatch, isolated_backend
+):
+    _, base = isolated_backend
+    fake = QuotaFakeEmbedder(base, exhausted=set())
+    _route(monkeypatch, fake)
+    page_id = client.post("/v1/pages/ingest", json=big_page(), headers=auth).json()["page_id"]
+    fake.exhausted.add("gemini-embedding-001")  # quota runs out after the page was indexed
+    events = dict(ask(client, auth, page_id, "How much does the Pro plan cost per month and is SSO included?"))
+    assert events["done"]["context"]["strategy"] == "keyword"
+    assert "twelve dollars per month" in fake_llm[0][1].content  # BM25 still found the pricing chunk
+
+
+def test_per_page_embedding_cap(client, auth, monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "max_embed_chunks", 5)
+    est = client.post("/v1/pages/check", json=big_page(), headers=auth).json()["estimate"]
+    assert est["chunks_to_embed"] == 5 and est["partial"] is True
+    r = client.post("/v1/pages/ingest", json=big_page(), headers=auth).json()
+    assert r["embedded_chunks"] == 5 and r["n_chunks"] > 5
+
+
+def test_keyword_only_indexing_uses_no_embeddings(client, auth, fake_llm, isolated_backend):
+    _, emb = isolated_backend
+    r = client.post("/v1/pages/ingest", json={**big_page(), "embed": False}, headers=auth).json()
+    assert r["keyword_only"] is True and r["embed_model"] is None and getattr(emb, "doc_calls", 0) == 0
+    events = dict(ask(client, auth, r["page_id"], "How much does the Pro plan cost per month, is SSO included?"))
+    assert events["done"]["context"]["strategy"] == "keyword"
+    assert "twelve dollars per month" in fake_llm[0][1].content

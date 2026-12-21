@@ -1,45 +1,62 @@
-"""FastAPI entry point. Run: uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload"""
+"""FastAPI entry point. Start with:  uv run python run.py   (or: uv run python run.py --reload)"""
 
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import chat, pages
 from app.config import get_settings
+from app.db import close_pool, open_pool
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 settings = get_settings()
 
-app = FastAPI(title="AskThePage backend", version="0.1.0")
-app.include_router(pages.router)
-app.include_router(chat.router)
 
-# Only the extension may call us from a browser context. Until the extension ID is
-# pinned (EXTENSION_ORIGIN), allow any chrome-extension:// origin — never web pages.
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[settings.extension_origin] if settings.extension_origin else [],
-    allow_origin_regex=None if settings.extension_origin else r"chrome-extension://[a-p]{32}",
-    allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type", "X-API-Token"],
-)
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    await open_pool()
+    try:
+        yield
+    finally:
+        await close_pool()
 
 
-@app.get("/v1/health")
-async def health() -> dict:
-    """Liveness + configuration status. Exposes booleans and model IDs only, never secrets."""
-    return {
-        "status": "ok",
-        "version": app.version,
-        "configured": settings.configured(),
-        "models": {
-            "answer": settings.answer_model,
-            "small": settings.small_model,
-            "vision": settings.vision_model,
-            "guard": settings.guard_model,
-            "fallback": settings.fallback_model,
-            "embed": f"{settings.embed_model} ({settings.embed_dim}d)",
-            "rerank": settings.rerank_model,
-        },
-    }
+def create_app(*, with_db: bool = True) -> FastAPI:
+    app = FastAPI(title="AskThePage backend", version="0.2.0", lifespan=lifespan if with_db else None)
+    app.include_router(pages.router)
+    app.include_router(chat.router)
+
+    # Only the extension may call us from a browser context. Until the extension ID is
+    # pinned (EXTENSION_ORIGIN), allow any chrome-extension:// origin — never web pages.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[settings.extension_origin] if settings.extension_origin else [],
+        allow_origin_regex=None if settings.extension_origin else r"chrome-extension://[a-p]{32}",
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type", "X-API-Token"],
+    )
+
+    @app.get("/v1/health")
+    async def health() -> dict:
+        """Liveness + configuration status. Exposes booleans and model IDs only, never secrets."""
+        return {
+            "status": "ok",
+            "version": app.version,
+            "configured": settings.configured(),
+            "models": {
+                "answer": settings.answer_model,
+                "small": settings.small_model,
+                "vision": settings.vision_model,
+                "guard": settings.guard_model,
+                "fallback": settings.fallback_model,
+                "embed": f"{settings.embed_model} ({settings.embed_dim}d)",
+                "rerank": settings.rerank_model,
+            },
+        }
+
+    return app
+
+
+app = create_app()

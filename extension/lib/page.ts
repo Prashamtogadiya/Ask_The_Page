@@ -1,5 +1,6 @@
 // Reading the active tab: page-type detection, permissions, extraction.
 import type { ExtractResult } from '@/entrypoints/extract';
+import type { HighlightResult } from '@/entrypoints/highlight';
 
 export type PageKind = 'normal' | 'restricted' | 'pdf' | 'youtube';
 
@@ -54,6 +55,17 @@ export async function extractFromTab(tabId: number): Promise<ExtractResult> {
     if (/cannot access|permission|must request/i.test(msg)) throw new NeedsPermissionError(msg);
     throw e;
   }
+}
+
+export async function highlightInTab(tabId: number, quote: string): Promise<HighlightResult> {
+  await browser.scripting.executeScript({ target: { tabId }, files: ['/highlight.js'] });
+  const [res] = await browser.scripting.executeScript({
+    target: { tabId },
+    func: (q: string) =>
+      (window as unknown as { __askthepageHighlight: (q: string) => unknown }).__askthepageHighlight(q),
+    args: [quote],
+  });
+  return (res?.result as HighlightResult | undefined) ?? { found: false };
 }
 
 export async function sha256(text: string): Promise<string> {

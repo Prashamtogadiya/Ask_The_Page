@@ -40,3 +40,14 @@ button {
 button:hover:not(:disabled) { background: #f1f3f5; }
 button:disabled { opacity: 0.5; cursor: default; }
 button.link { border: none; padding: 0; color: #1971c2; background: none; }
+button.cite {
+  border: none; background: #e7f5ff; color: #1971c2; border-radius: 4px; padding: 0 4px; margin: 0 1px;
+  font-size: 11px; font-weight: 600; vertical-align: baseline;
+}
+button.cite:hover { background: #a5d8ff; }
+.citations { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: #495057; }
+.citations li { margin: 2px 0; }
+.index-card { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.index-card .quota { border-top: 1px solid #f1f3f5; padding-top: 4px; }
+button.primary { background: #1971c2; color: #fff; border-color: #1971c2; }
+button.primary:hover:not(:disabled) { background: #1864ab; }
