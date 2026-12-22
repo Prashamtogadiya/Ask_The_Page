@@ -100,5 +100,44 @@ def extract_citations(answer: str, chunks: list[ChunkRecord]) -> tuple[list[Cita
     return cites, invalid
 
 
+# Web results are cited [w1], [w1, w3], 【w2】 … (same forms as page citations).
+WEB_CITE_RE = re.compile(r"\\?[\[【［]\s*w\d+(?:†[^\]】］]*)?(?:\s*[,;]\s*w\d+(?:†[^\]】］]*)?)*\s*\\?[\]】］]")
+_WEB_ID_RE = re.compile(r"w(\d+)")
+
+
+def strip_all_citations(text: str) -> str:
+    return WEB_CITE_RE.sub("", CITE_RE.sub("", clean_invisible(text))).strip()
+
+
+def extract_web_citations(answer: str, results: list[dict]) -> tuple[list[dict], list[str]]:
+    """Web citations in first-mention order: {id, kind: "web", chunk_no, heading_path, quote, url, title}.
+    chunk_no is the result number (w3 → 3); the quote is the result sentence closest to the claim."""
+    answer = clean_invisible(answer)
+    by_no = {int(r["id"][1:]): r for r in results}
+    claims: dict[int, str] = {}
+    invalid: list[str] = []
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", answer):
+        for m in WEB_CITE_RE.finditer(sentence):
+            for n in (int(x) for x in _WEB_ID_RE.findall(m.group(0))):
+                if n not in by_no:
+                    if f"w{n}" not in invalid:
+                        invalid.append(f"w{n}")
+                    continue
+                claims[n] = claims.get(n, "") + " " + WEB_CITE_RE.sub("", sentence)
+    cites = [
+        {
+            "id": f"w{n}",
+            "kind": "web",
+            "chunk_no": n,
+            "heading_path": by_no[n]["title"],
+            "quote": best_quote(by_no[n]["content"], claim),
+            "url": by_no[n]["url"],
+            "title": by_no[n]["title"],
+        }
+        for n, claim in claims.items()
+    ]
+    return cites, invalid
+
+
 def as_dicts(cites: list[Citation]) -> list[dict]:
     return [asdict(c) for c in cites]
