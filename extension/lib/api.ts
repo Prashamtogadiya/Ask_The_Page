@@ -53,7 +53,7 @@ export interface PageBody {
   title: string;
   markdown: string;
   content_hash: string;
-  source_type: 'html' | 'selection';
+  source_type: 'html' | 'pdf' | 'selection';
   metadata: Record<string, unknown>;
 }
 
@@ -102,6 +102,34 @@ export async function getHealth(timeoutMs = 4000): Promise<Health> {
   return (await res.json()) as Health;
 }
 
+/** A backend error with a machine-readable code when the backend gave one (e.g. "pdf_encrypted"). */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+  ) {
+    super(message);
+  }
+}
+
+/** FastAPI errors come as {detail: "text"}, {detail: {code, message}} or {detail: [{msg}, …]} (validation). */
+async function toApiError(res: Response): Promise<ApiError> {
+  let message = '';
+  let code: string | undefined;
+  try {
+    const detail = ((await res.json()) as { detail?: unknown }).detail;
+    if (typeof detail === 'string') message = detail;
+    else if (Array.isArray(detail)) message = detail.map((d) => (d as { msg?: string }).msg ?? '').filter(Boolean).join('; ');
+    else if (detail && typeof detail === 'object') {
+      ({ message = '', code } = detail as { message?: string; code?: string });
+    }
+  } catch {
+    /* not JSON */
+  }
+  return new ApiError(message || `Request failed (HTTP ${res.status})`, res.status, code);
+}
+
 async function postJson<T>(path: string, body: unknown): Promise<T> {
   const res = await fetch(`${BACKEND_URL}${path}`, {
     method: 'POST',
@@ -109,16 +137,29 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
     body: JSON.stringify(body),
   });
   if (res.status === 401) throw new UnauthorizedError('Invalid access token');
-  if (!res.ok) {
-    let detail = '';
-    try {
-      detail = ((await res.json()) as { detail?: string }).detail ?? '';
-    } catch {
-      /* not JSON */
-    }
-    throw new Error(detail || `Request failed (HTTP ${res.status})`);
-  }
+  if (!res.ok) throw await toApiError(res);
   return (await res.json()) as T;
+}
+
+export interface PdfExtract {
+  title: string;
+  markdown: string;
+  n_pages: number;
+  pages_read: number;
+  pages_with_text: number;
+  truncated: boolean;
+}
+
+/** Raw PDF bytes → Markdown with "## Page N" sections. Nothing is stored by this call. */
+export async function extractPdf(bytes: ArrayBuffer, filename: string): Promise<PdfExtract> {
+  const res = await fetch(`${BACKEND_URL}/v1/pdf/extract?filename=${encodeURIComponent(filename.slice(0, 500))}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/pdf', 'X-API-Token': await getToken() },
+    body: bytes,
+  });
+  if (res.status === 401) throw new UnauthorizedError('Invalid access token');
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as PdfExtract;
 }
 
 /** Free: is this page already indexed, and what would indexing it cost? (no embeddings spent) */
