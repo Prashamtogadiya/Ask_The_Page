@@ -3,6 +3,7 @@ import {
   ApiError,
   checkPage,
   extractPdf,
+  getYoutubeTranscript,
   type Estimate,
   getHealth,
   getToken,
@@ -27,6 +28,7 @@ import {
   sha256,
 } from '@/lib/page';
 import { fetchPdf, looksLikePdf, PdfDownloadError, pdfFilename, pdfPageOf } from '@/lib/pdf';
+import { cleanVideoTitle, fmtTime, seekVideo, timeOfSection, youtubeVideoId } from '@/lib/youtube';
 import {
   PENDING_KEY,
   PENDING_TTL_MS,
@@ -76,7 +78,7 @@ type PageState =
       method: string;
       usage: ModelUsage[] | null;
       reindex: boolean;
-      pdf?: PdfInfo;
+      extra?: PageExtra;
     }
   | {
       kind: 'ready';
@@ -92,7 +94,8 @@ type PageState =
       keywordOnly: boolean;
       embeddedChunks: number | null;
       stale: boolean;
-      pdf?: { pages: number; pagesRead: number; pagesWithText: number; truncated: boolean };
+      pdf?: PdfInfo;
+      video?: VideoInfo;
     };
 
 const SUGGESTIONS = ['Summarize this page', 'What are the key takeaways?', 'Explain it simply', 'Make a table of the main facts'];
@@ -142,7 +145,7 @@ export default function App() {
   }, [checkBackend]);
 
   // ---------- page loading: extract → check (free) → ready | ask the user (nothing is sent without a click)
-  const readyState = (res: IngestResult, url: string, title: string, method: string, pdf?: PdfInfo): PageState => ({
+  const readyState = (res: IngestResult, url: string, title: string, method: string, extra?: PageExtra): PageState => ({
     kind: 'ready',
     pageId: res.page_id,
     url,
@@ -156,7 +159,8 @@ export default function App() {
     keywordOnly: res.keyword_only,
     embeddedChunks: res.embedded_chunks,
     stale: res.stale,
-    pdf,
+    pdf: extra?.pdf,
+    video: extra?.video,
   });
 
   const handleError = (e: unknown, set: (s: PageState) => void) => {
@@ -171,7 +175,8 @@ export default function App() {
 
   const loadPage = useCallback(async (t: ActiveTab | null, force = false, reindex = false): Promise<string | null> => {
     // Don't re-send a page that is already loading/loaded (title changes, #anchors, re-activations).
-    const key = t ? `${t.id}|${t.url.split('#')[0]}` : null;
+    const videoId = t ? youtubeVideoId(t.url) : null;
+    const key = t ? (videoId ? `${t.id}|youtube:${videoId}` : `${t.id}|${t.url.split('#')[0]}`) : null;
     if (!force && key && key === loadedKey.current) return null;
     loadedKey.current = key;
     const seq = ++loadSeq.current; // ignore results from an older tab/URL
@@ -185,7 +190,18 @@ export default function App() {
       if (t.url.toLowerCase().startsWith('file:') && !(await browser.extension.isAllowedFileSchemeAccess())) {
         return set({ kind: 'needs_file_access' }), null;
       }
-      let read: { body: PageBody; method: string; pdf?: PdfInfo } | null = null;
+      let read: PageRead | null = null;
+      let videoFallback: VideoInfo['fallback'];
+      if (kind === 'youtube') {
+        try {
+          read = await readYoutube(t, (step) => set({ kind: 'loading', step }));
+        } catch (e) {
+          // no captions / YouTube blocked the request: answer from the page text (title, description)
+          if (e instanceof ApiError && (e.code === 'no_transcript' || e.code === 'blocked')) videoFallback = e.code;
+          else if (e instanceof ApiError && e.code) throw new Error(e.message);
+          else throw e;
+        }
+      }
       if (kind === 'pdf') {
         try {
           read = await readPdf(t, (step) => set({ kind: 'loading', step }));
@@ -207,7 +223,7 @@ export default function App() {
               source_type: 'html',
               metadata: { ...ex.metadata, method: ex.method, truncated: ex.truncated },
             };
-            read = { body, method: ex.method };
+            read = { body, method: ex.method, extra: videoFallback ? { video: { fallback: videoFallback } } : undefined };
           }
         } catch (e) {
           // Chrome's PDF viewer can't be scripted and URLs needn't end in .pdf: ask the server what it is
@@ -220,17 +236,17 @@ export default function App() {
           read = await readPdf(t, (step) => set({ kind: 'loading', step }));
         }
       }
-      const { body, method, pdf } = read;
+      const { body, method, extra } = read;
       set({ kind: 'loading', step: 'Checking…' });
       const chk = await checkPage(body, reindex);
-      if (chk.indexed) return set(readyState(chk.indexed, body.url, body.title, method, pdf)), chk.indexed.page_id;
+      if (chk.indexed) return set(readyState(chk.indexed, body.url, body.title, method, extra)), chk.indexed.page_id;
       if (chk.auto_index) {
         set({ kind: 'loading', step: 'Preparing…' });
         const res = await ingestPage(body);
-        return set(readyState(res, body.url, body.title, method, pdf)), res.page_id;
+        return set(readyState(res, body.url, body.title, method, extra)), res.page_id;
       }
       const usage = await getUsage().catch(() => null);
-      set({ kind: 'needs_index', body, estimate: chk.estimate!, method, usage, reindex, pdf });
+      set({ kind: 'needs_index', body, estimate: chk.estimate!, method, usage, reindex, extra });
       return null;
     } catch (e) {
       handleError(e, set);
@@ -240,7 +256,7 @@ export default function App() {
 
   const indexPage = async (embed: boolean) => {
     if (page.kind !== 'needs_index') return;
-    const { body, estimate, method, reindex, pdf } = page;
+    const { body, estimate, method, reindex, extra } = page;
     const seq = ++loadSeq.current;
     const set = (s: PageState) => seq === loadSeq.current && setPage(s);
     const needsEmbeddings = embed && estimate.chunks_to_embed > 0;
@@ -252,7 +268,7 @@ export default function App() {
     });
     try {
       const res = await ingestPage(body, embed, reindex);
-      set(readyState(res, body.url, body.title, method, pdf));
+      set(readyState(res, body.url, body.title, method, extra));
     } catch (e) {
       handleError(e, set);
     }
@@ -455,6 +471,18 @@ export default function App() {
     const setNote = (note: string | undefined) =>
       setChats((c) => ({ ...c, [chatKey]: (c[chatKey] ?? []).map((m) => (m.id === msg.id ? { ...m, note } : m)) }));
     const pdfPage = !selectionId && page.kind === 'ready' && page.pdf ? pdfPageOf(cite.heading_path) : null;
+    const videoAt =
+      !selectionId && page.kind === 'ready' && page.video && !page.video.fallback ? timeOfSection(cite.heading_path) : null;
+    if (videoAt !== null) {
+      try {
+        const ok = await seekVideo(tab.id, videoAt);
+        setNote(ok ? `Playing from ${fmtTime(videoAt)}.` : `This is at ${fmtTime(videoAt)} in the video.`);
+      } catch (e) {
+        console.warn('[AskThePage] video seek failed', e);
+        setNote(`This is at ${fmtTime(videoAt)} in the video.`);
+      }
+      return;
+    }
     if (pdfPage !== null) {
       // Chrome's PDF viewer can't be scripted or highlighted, and it reads #page=N only when it loads
       // (changing the fragment alone doesn't move it: tested week 5). So set the page, then reload;
@@ -543,6 +571,16 @@ export default function App() {
           <Button variant="outline" size="xs" disabled={busy} onClick={() => void loadPage(tab, true, true)}>
             {page.keywordOnly ? 'Upgrade' : 'Re-index'}
           </Button>
+        </Banner>
+      )}
+
+      {!selection && page.kind === 'ready' && page.video?.fallback && (
+        <Banner>
+          <span className="flex-1">
+            {page.video.fallback === 'no_transcript'
+              ? "This video has no captions, so answers use only the page's text (title and description)."
+              : "YouTube didn't return the captions just now, so answers use only the page's text. Try ↻ in a minute."}
+          </span>
         </Banner>
       )}
 
@@ -703,7 +741,14 @@ function PageStatus({ page }: { page: PageState }) {
     case 'error':
       return <span className="text-destructive">Couldn't read this page</span>;
     case 'ready': {
-      const pdf = page.pdf ? `PDF · ${page.pdf.pages.toLocaleString()} page${page.pdf.pages === 1 ? '' : 's'} · ` : '';
+      const v = page.video;
+      const pdf = page.pdf
+        ? `PDF · ${page.pdf.pages.toLocaleString()} page${page.pdf.pages === 1 ? '' : 's'} · `
+        : v && !v.fallback
+          ? `Video · ${fmtTime(v.durationS ?? 0)} · ${v.language} captions${v.generated ? ' (auto)' : ''} · `
+          : v
+            ? 'Video · no captions · '
+            : '';
       const mode =
         page.strategy === 'stuff'
           ? 'whole page'
@@ -721,9 +766,39 @@ function PageStatus({ page }: { page: PageState }) {
 }
 
 type PdfInfo = { pages: number; pagesRead: number; pagesWithText: number; truncated: boolean };
+/** fallback: no transcript was available, so the page's own text (title, description) is used. */
+type VideoInfo = { durationS?: number; language?: string; generated?: boolean; fallback?: 'no_transcript' | 'blocked' };
+type PageExtra = { pdf?: PdfInfo; video?: VideoInfo };
+type PageRead = { body: PageBody; method: string; extra?: PageExtra };
+
+/** Transcript via the backend; the title comes from YouTube (oEmbed), the tab title can lag behind. */
+async function readYoutube(t: ActiveTab, step: (s: string) => void): Promise<PageRead> {
+  step('Getting the video transcript…');
+  const tr = await getYoutubeTranscript(t.url, [navigator.language]);
+  const body: PageBody = {
+    url: tr.canonical_url,
+    title: tr.title || cleanVideoTitle(t.title) || 'YouTube video',
+    markdown: tr.markdown,
+    content_hash: await sha256(tr.markdown),
+    source_type: 'youtube',
+    metadata: {
+      method: 'youtube-transcript',
+      video_id: tr.video_id,
+      channel: tr.channel,
+      language: tr.language_code,
+      is_generated: tr.is_generated,
+      duration_s: tr.duration_s,
+    },
+  };
+  return {
+    body,
+    method: 'youtube',
+    extra: { video: { durationS: tr.duration_s, language: tr.language, generated: tr.is_generated } },
+  };
+}
 
 /** Download the PDF in the panel and have the backend turn it into Markdown (nothing stored yet). */
-async function readPdf(t: ActiveTab, step: (s: string) => void): Promise<{ body: PageBody; method: string; pdf: PdfInfo }> {
+async function readPdf(t: ActiveTab, step: (s: string) => void): Promise<PageRead> {
   step('Downloading the PDF…');
   const bytes = await fetchPdf(t.url);
   step('Reading the PDF…');
@@ -750,5 +825,5 @@ async function readPdf(t: ActiveTab, step: (s: string) => void): Promise<{ body:
     },
   };
   const info = { pages: pdf.n_pages, pagesRead: pdf.pages_read, pagesWithText: pdf.pages_with_text, truncated: pdf.truncated };
-  return { body, method: 'pdf', pdf: info };
+  return { body, method: 'pdf', extra: { pdf: info } };
 }

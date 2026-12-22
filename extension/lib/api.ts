@@ -53,7 +53,7 @@ export interface PageBody {
   title: string;
   markdown: string;
   content_hash: string;
-  source_type: 'html' | 'pdf' | 'selection';
+  source_type: 'html' | 'pdf' | 'youtube' | 'selection';
   metadata: Record<string, unknown>;
 }
 
@@ -149,6 +149,24 @@ export interface PdfExtract {
   pages_with_text: number;
   truncated: boolean;
 }
+
+export interface YouTubeTranscript {
+  video_id: string;
+  canonical_url: string;
+  title: string; // from YouTube; '' if unavailable
+  channel: string;
+  markdown: string;
+  language: string;
+  language_code: string;
+  is_generated: boolean;
+  duration_s: number;
+  n_segments: number;
+}
+
+/** Video URL → transcript Markdown with "## m:ss" sections. Nothing is stored by this call.
+ *  ApiError codes: invalid_video, video_unavailable, no_transcript, blocked. */
+export const getYoutubeTranscript = (url: string, languages: string[]) =>
+  postJson<YouTubeTranscript>('/v1/youtube/transcript', { url, languages });
 
 /** Raw PDF bytes → Markdown with "## Page N" sections. Nothing is stored by this call. */
 export async function extractPdf(bytes: ArrayBuffer, filename: string): Promise<PdfExtract> {
