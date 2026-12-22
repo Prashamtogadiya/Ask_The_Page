@@ -5,15 +5,18 @@ the page is already indexed and what indexing would cost; it only calls /ingest 
 free to index (small) or the user clicks "Index this page".
 """
 
+import asyncio
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from app.api.deps import verify_token
 from app.config import get_settings
 from app.ingestion.chunk import CHUNKER_VERSION
 from app.ingestion.embed import QuotaExhaustedError
+from app.ingestion.pdf import MAX_PDF_BYTES, PdfError, pdf_to_markdown
 from app.ingestion.quota import today_pt, usage_snapshot
 from app.ingestion.service import content_hash_of, estimate, ingest_page
 from app.repository import PageRecord, get_repository
@@ -116,6 +119,48 @@ async def ingest(req: PageIn) -> IngestResponse:
     except QuotaExhaustedError as e:
         raise HTTPException(429, str(e)) from None
     return _out(res.page, res.cached, res.embed_ms)
+
+
+PDF_EXTRACT_TIMEOUT_S = 90
+
+
+class PdfOut(BaseModel):
+    title: str
+    markdown: str
+    n_pages: int
+    pages_read: int
+    pages_with_text: int
+    truncated: bool  # more than MAX_PDF_PAGES pages: only the first ones were read
+
+
+def _pdf_error(status: int, code: str, message: str) -> HTTPException:
+    return HTTPException(status, detail={"code": code, "message": message})
+
+
+@router.post("/pdf/extract", response_model=PdfOut)
+async def extract_pdf(request: Request, filename: str = Query(default="", max_length=500)) -> PdfOut:
+    """Raw PDF bytes in (Content-Type: application/pdf) → Markdown with "## Page N" sections out.
+    Nothing is stored: the panel then runs the usual check → (ask the user) → ingest flow."""
+    too_large = _pdf_error(413, "pdf_too_large", f"This PDF is larger than {MAX_PDF_BYTES // (1024 * 1024)} MB.")
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > MAX_PDF_BYTES:
+        raise too_large
+    body = bytearray()
+    async for part in request.stream():  # enforce the cap while reading, whatever Content-Length said
+        body += part
+        if len(body) > MAX_PDF_BYTES:
+            raise too_large
+    if not body:
+        raise _pdf_error(422, "not_pdf", "The PDF download was empty.")
+    try:
+        result = await asyncio.wait_for(
+            run_in_threadpool(pdf_to_markdown, bytes(body), filename), PDF_EXTRACT_TIMEOUT_S
+        )
+    except PdfError as e:
+        raise _pdf_error(413 if e.code == "pdf_too_large" else 422, e.code, e.message) from e
+    except TimeoutError as e:
+        raise _pdf_error(422, "pdf_timeout", "Reading this PDF took too long.") from e
+    return PdfOut(**result.__dict__)
 
 
 @router.delete("/pages/{page_id}")
