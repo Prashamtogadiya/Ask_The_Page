@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ApiError,
   checkPage,
+  extractPdf,
   type Estimate,
   getHealth,
   getToken,
@@ -24,6 +26,7 @@ import {
   requestPageAccess,
   sha256,
 } from '@/lib/page';
+import { fetchPdf, looksLikePdf, PdfDownloadError, pdfFilename, pdfPageOf } from '@/lib/pdf';
 import {
   PENDING_KEY,
   PENDING_TTL_MS,
@@ -64,8 +67,17 @@ type PageState =
   | { kind: 'loading'; step: string; startedAt?: number; estSeconds?: number }
   | { kind: 'restricted'; reason: string }
   | { kind: 'needs_permission' }
+  | { kind: 'needs_file_access' }
   | { kind: 'error'; message: string }
-  | { kind: 'needs_index'; body: PageBody; estimate: Estimate; method: string; usage: ModelUsage[] | null; reindex: boolean }
+  | {
+      kind: 'needs_index';
+      body: PageBody;
+      estimate: Estimate;
+      method: string;
+      usage: ModelUsage[] | null;
+      reindex: boolean;
+      pdf?: PdfInfo;
+    }
   | {
       kind: 'ready';
       pageId: string;
@@ -80,6 +92,7 @@ type PageState =
       keywordOnly: boolean;
       embeddedChunks: number | null;
       stale: boolean;
+      pdf?: { pages: number; pagesRead: number; pagesWithText: number; truncated: boolean };
     };
 
 const SUGGESTIONS = ['Summarize this page', 'What are the key takeaways?', 'Explain it simply', 'Make a table of the main facts'];
@@ -129,7 +142,7 @@ export default function App() {
   }, [checkBackend]);
 
   // ---------- page loading: extract → check (free) → ready | ask the user (nothing is sent without a click)
-  const readyState = (res: IngestResult, url: string, title: string, method: string): PageState => ({
+  const readyState = (res: IngestResult, url: string, title: string, method: string, pdf?: PdfInfo): PageState => ({
     kind: 'ready',
     pageId: res.page_id,
     url,
@@ -143,11 +156,13 @@ export default function App() {
     keywordOnly: res.keyword_only,
     embeddedChunks: res.embedded_chunks,
     stale: res.stale,
+    pdf,
   });
 
   const handleError = (e: unknown, set: (s: PageState) => void) => {
     loadedKey.current = null; // allow a retry
     if (e instanceof NeedsPermissionError) set({ kind: 'needs_permission' });
+    else if (e instanceof PdfDownloadError && e.code === 'file_access') set({ kind: 'needs_file_access' });
     else if (e instanceof UnauthorizedError) {
       setHasToken(false);
       set({ kind: 'error', message: 'The access token is missing or wrong.' });
@@ -165,30 +180,57 @@ export default function App() {
 
     const kind = classifyUrl(t.url);
     if (kind === 'restricted') return set({ kind: 'restricted', reason: "Chrome doesn't allow extensions to read this page." }), null;
-    if (kind === 'pdf') return set({ kind: 'restricted', reason: 'PDF support arrives in week 5.' }), null;
 
     try {
-      set({ kind: 'loading', step: 'Reading the page…' });
-      const ex = await extractFromTab(t.id);
-      if (!ex.markdown.trim()) return set({ kind: 'error', message: 'No readable text found on this page.' }), null;
-      const body: PageBody = {
-        url: ex.url,
-        title: ex.title,
-        markdown: ex.markdown,
-        content_hash: await sha256(ex.markdown),
-        source_type: 'html',
-        metadata: { ...ex.metadata, method: ex.method, truncated: ex.truncated },
-      };
+      if (t.url.toLowerCase().startsWith('file:') && !(await browser.extension.isAllowedFileSchemeAccess())) {
+        return set({ kind: 'needs_file_access' }), null;
+      }
+      let read: { body: PageBody; method: string; pdf?: PdfInfo } | null = null;
+      if (kind === 'pdf') {
+        try {
+          read = await readPdf(t, (step) => set({ kind: 'loading', step }));
+        } catch (e) {
+          // some sites serve a web page (viewer, login) at a .pdf URL: read that page instead
+          if (!(e instanceof PdfDownloadError && e.code === 'not_pdf')) throw e;
+        }
+      }
+      if (!read) {
+        set({ kind: 'loading', step: 'Reading the page…' });
+        try {
+          const ex = await extractFromTab(t.id);
+          if (ex.markdown.trim()) {
+            const body: PageBody = {
+              url: ex.url,
+              title: ex.title,
+              markdown: ex.markdown,
+              content_hash: await sha256(ex.markdown),
+              source_type: 'html',
+              metadata: { ...ex.metadata, method: ex.method, truncated: ex.truncated },
+            };
+            read = { body, method: ex.method };
+          }
+        } catch (e) {
+          // Chrome's PDF viewer can't be scripted and URLs needn't end in .pdf: ask the server what it is
+          if (!(await looksLikePdf(t.url))) throw e;
+        }
+        if (!read) {
+          if (kind === 'pdf' || !(await looksLikePdf(t.url))) {
+            return set({ kind: 'error', message: 'No readable text found on this page.' }), null;
+          }
+          read = await readPdf(t, (step) => set({ kind: 'loading', step }));
+        }
+      }
+      const { body, method, pdf } = read;
       set({ kind: 'loading', step: 'Checking…' });
       const chk = await checkPage(body, reindex);
-      if (chk.indexed) return set(readyState(chk.indexed, ex.url, ex.title, ex.method)), chk.indexed.page_id;
+      if (chk.indexed) return set(readyState(chk.indexed, body.url, body.title, method, pdf)), chk.indexed.page_id;
       if (chk.auto_index) {
         set({ kind: 'loading', step: 'Preparing…' });
         const res = await ingestPage(body);
-        return set(readyState(res, ex.url, ex.title, ex.method)), res.page_id;
+        return set(readyState(res, body.url, body.title, method, pdf)), res.page_id;
       }
       const usage = await getUsage().catch(() => null);
-      set({ kind: 'needs_index', body, estimate: chk.estimate!, method: ex.method, usage, reindex });
+      set({ kind: 'needs_index', body, estimate: chk.estimate!, method, usage, reindex, pdf });
       return null;
     } catch (e) {
       handleError(e, set);
@@ -198,7 +240,7 @@ export default function App() {
 
   const indexPage = async (embed: boolean) => {
     if (page.kind !== 'needs_index') return;
-    const { body, estimate, method, reindex } = page;
+    const { body, estimate, method, reindex, pdf } = page;
     const seq = ++loadSeq.current;
     const set = (s: PageState) => seq === loadSeq.current && setPage(s);
     const needsEmbeddings = embed && estimate.chunks_to_embed > 0;
@@ -210,7 +252,7 @@ export default function App() {
     });
     try {
       const res = await ingestPage(body, embed, reindex);
-      set(readyState(res, body.url, body.title, method));
+      set(readyState(res, body.url, body.title, method, pdf));
     } catch (e) {
       handleError(e, set);
     }
@@ -410,12 +452,32 @@ export default function App() {
   const showCitation = async (msg: Msg, chunkNo: number) => {
     const cite = msg.citations?.find((c) => c.chunk_no === chunkNo);
     if (!tab || !cite || !chatKey) return;
+    const setNote = (note: string | undefined) =>
+      setChats((c) => ({ ...c, [chatKey]: (c[chatKey] ?? []).map((m) => (m.id === msg.id ? { ...m, note } : m)) }));
+    const pdfPage = !selectionId && page.kind === 'ready' && page.pdf ? pdfPageOf(cite.heading_path) : null;
+    if (pdfPage !== null) {
+      // Chrome's PDF viewer can't be scripted or highlighted, and it reads #page=N only when it loads
+      // (changing the fragment alone doesn't move it: tested week 5). So set the page, then reload;
+      // the PDF comes from the cache.
+      try {
+        const current = (await browser.tabs.get(tab.id)).url ?? tab.url;
+        const target = `${current.split('#')[0]}#page=${pdfPage}`;
+        if (current !== target) await browser.tabs.update(tab.id, { url: target });
+        await browser.tabs.reload(tab.id);
+        setNote(`Showing page ${pdfPage} of the PDF.`);
+      } catch (e) {
+        console.warn('[AskThePage] PDF page jump failed', e);
+        setNote(`This is on page ${pdfPage} of the PDF.`);
+      }
+      return;
+    }
     try {
       const r = await highlightInTab(tab.id, cite.quote);
       const note = r.found ? undefined : "Couldn't find that passage on the page (it may be hidden or collapsed).";
       setChats((c) => ({ ...c, [chatKey]: (c[chatKey] ?? []).map((m) => (m.id === msg.id ? { ...m, note } : m)) }));
     } catch (e) {
       console.warn('[AskThePage] highlight failed', e);
+      setNote("This page can't be highlighted (Chrome doesn't let extensions mark up this kind of page).");
     }
   };
 
@@ -484,6 +546,19 @@ export default function App() {
         </Banner>
       )}
 
+      {!selection && page.kind === 'ready' && page.pdf && (page.pdf.truncated || page.pdf.pagesWithText < page.pdf.pagesRead) && (
+        <Banner>
+          <span>
+            {page.pdf.truncated
+              ? `Only the first ${page.pdf.pagesRead.toLocaleString()} of ${page.pdf.pages.toLocaleString()} pages were read. `
+              : ''}
+            {page.pdf.pagesWithText < page.pdf.pagesRead
+              ? `${(page.pdf.pagesRead - page.pdf.pagesWithText).toLocaleString()} page(s) have no text (probably scanned), so answers can't use them.`
+              : ''}
+          </span>
+        </Banner>
+      )}
+
       {tab && (
         <PageChip
           title={pageTitle}
@@ -516,6 +591,25 @@ export default function App() {
               <Button className="w-full" onClick={async () => (await requestPageAccess()) && void loadPage(tab, true)}>
                 Allow reading pages
               </Button>
+            }
+          />
+        )}
+        {!selection && page.kind === 'needs_file_access' && (
+          <Notice
+            title="Allow access to local files"
+            description="To read files opened from your computer (file://), Chrome needs one setting: on the extension's details page, turn on “Allow access to file URLs”, then come back and press Try again."
+            action={
+              <div className="flex gap-2">
+                <Button
+                  className="flex-1"
+                  onClick={() => void browser.tabs.create({ url: `chrome://extensions/?id=${browser.runtime.id}` })}
+                >
+                  Open extension settings
+                </Button>
+                <Button variant="outline" onClick={refresh}>
+                  Try again
+                </Button>
+              </div>
             }
           />
         )}
@@ -602,11 +696,14 @@ function PageStatus({ page }: { page: PageState }) {
       return <span>{page.reason}</span>;
     case 'needs_permission':
       return <span>Permission needed</span>;
+    case 'needs_file_access':
+      return <span>Local file: one setting needed</span>;
     case 'needs_index':
       return <span>Not sent yet: choose below</span>;
     case 'error':
       return <span className="text-destructive">Couldn't read this page</span>;
     case 'ready': {
+      const pdf = page.pdf ? `PDF · ${page.pdf.pages.toLocaleString()} page${page.pdf.pages === 1 ? '' : 's'} · ` : '';
       const mode =
         page.strategy === 'stuff'
           ? 'whole page'
@@ -615,9 +712,43 @@ function PageStatus({ page }: { page: PageState }) {
             : `semantic search · ${MODEL_NAMES[page.embedModel] ?? page.embedModel}`;
       return (
         <span>
-          <span className="font-medium text-success">Ready</span> · {page.nTokens.toLocaleString()} tokens · {mode}
+          <span className="font-medium text-success">Ready</span> · {pdf}
+          {page.nTokens.toLocaleString()} tokens · {mode}
         </span>
       );
     }
   }
+}
+
+type PdfInfo = { pages: number; pagesRead: number; pagesWithText: number; truncated: boolean };
+
+/** Download the PDF in the panel and have the backend turn it into Markdown (nothing stored yet). */
+async function readPdf(t: ActiveTab, step: (s: string) => void): Promise<{ body: PageBody; method: string; pdf: PdfInfo }> {
+  step('Downloading the PDF…');
+  const bytes = await fetchPdf(t.url);
+  step('Reading the PDF…');
+  let pdf;
+  try {
+    pdf = await extractPdf(bytes, pdfFilename(t.url));
+  } catch (e) {
+    if (e instanceof ApiError && e.code) throw new Error(e.message); // already a clear, user-facing message
+    throw e;
+  }
+  const url = t.url.split('#')[0] ?? t.url;
+  const body: PageBody = {
+    url,
+    title: pdf.title || t.title,
+    markdown: pdf.markdown,
+    content_hash: await sha256(pdf.markdown),
+    source_type: 'pdf',
+    metadata: {
+      method: 'pypdf',
+      n_pages: pdf.n_pages,
+      pages_read: pdf.pages_read,
+      pages_with_text: pdf.pages_with_text,
+      truncated: pdf.truncated,
+    },
+  };
+  const info = { pages: pdf.n_pages, pagesRead: pdf.pages_read, pagesWithText: pdf.pages_with_text, truncated: pdf.truncated };
+  return { body, method: 'pdf', pdf: info };
 }
