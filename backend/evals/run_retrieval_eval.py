@@ -166,6 +166,7 @@ def main() -> int:
     ap.add_argument("--chunk-size", type=int, default=400)
     ap.add_argument("--overlap", type=int, default=50)
     ap.add_argument("--rerank", action="store_true", help="E5: rerank top 20 of vector/hybrid with the Jina reranker")
+    ap.add_argument("--rerank-bases", default="bm25,vector,hybrid", help="which rankings to rerank (cost control)")
     ap.add_argument("--mmr", type=float, default=None, help="E14: MMR over vector top 20 with this lambda (e.g. 0.7)")
     args = ap.parse_args()
 
@@ -192,7 +193,7 @@ def main() -> int:
 
     rankers = ["bm25"] + (["vector", "hybrid"] if args.model else [])
     if args.model and args.rerank:
-        rankers += ["bm25+rerank", "vector+rerank", "hybrid+rerank"]
+        rankers += [f"{b}+rerank" for b in args.rerank_bases.split(",")]
     if args.model and args.mmr is not None:
         rankers += [f"vector+mmr{args.mmr}"]
     rcache = RerankCache(EVALS / ".cache" / "rerank.sqlite") if args.rerank else None
@@ -219,7 +220,7 @@ def main() -> int:
             if args.mmr is not None:
                 orders[f"vector+mmr{args.mmr}"] = mmr(qv, m, [int(i) for i in orders["vector"][:TOP_K]], args.mmr)
             if rcache is not None:
-                for base in ("bm25", "vector", "hybrid"):
+                for base in args.rerank_bases.split(","):
                     cand = [int(i) for i in orders[base][:TOP_K]]
                     reranked = asyncio.run(
                         rcache.rerank(q["question"], [recs[i] for i in cand]), loop_factory=asyncio.SelectorEventLoop

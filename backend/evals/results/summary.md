@@ -26,6 +26,17 @@ Decisions, each backed by the table:
 - **Reranking ON**: Hit@1 0.71 → 0.96, at ~0.4s and ~7K Jina tokens per question.
 - **Hybrid over pure vector**: equal here, and more robust for exact names, versions and numbers.
 
+### Chunk size (E1), Jina v5 nano, overlap = size/8
+
+| Chunk size | Chunks (9 pages) | BM25 Hit@1 / MRR | Vector Hit@1 / MRR | Hybrid Hit@5 / MRR | Hybrid + rerank Hit@1 / Hit@5 / MRR |
+|---|---|---|---|---|---|
+| 200 | 651 | 0.79 / 0.86 | 0.79 / 0.86 | 1.00 / 0.84 | 0.96 / 1.00 / 0.98 |
+| **400 (production)** | 368 | 0.64 / 0.78 | 0.68 / 0.79 | 0.96 / 0.83 | 0.96 / 1.00 / 0.98 |
+| 600 | 290 | 0.75 / 0.84 | 0.64 / 0.79 | 0.96 / 0.85 | 0.96 / 1.00 / 0.98 |
+
+Small chunks help first-stage ranking. Once the reranker re-reads the candidates, the size no longer matters.
+**Keep 400**: the same final quality as 200 with about half the embedding quota, and smaller rerank inputs than 600.
+
 ## Answer quality (first 23 of 34 questions; the rest hit Groq's free daily token cap)
 
 | Metric | Result |
@@ -46,5 +57,4 @@ Caveats:
 Pending:
 - The 11 remaining questions (after Groq's daily reset).
 - E12: Gemini vs Jina embeddings (after the Gemini quota reset).
-- E1: chunk sizes 200 / 600.
 - Judge calibration.
