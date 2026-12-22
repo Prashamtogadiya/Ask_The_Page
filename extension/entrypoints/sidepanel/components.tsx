@@ -517,6 +517,7 @@ export function AssistantMessage(props: {
           {((msg.done.ttft_ms ?? 0) / 1000).toFixed(1)}s to first word · {(msg.done.latency_ms / 1000).toFixed(1)}s total ·{' '}
           {strategyLabel(msg.done)} · {msg.done.tokens.in?.toLocaleString() ?? '?'}→{msg.done.tokens.out ?? '?'} tokens
           {verdictLabel(msg.done) ? ` · ${verdictLabel(msg.done)}` : ''}
+          {msg.done.model?.startsWith('gemini') ? ' · answered by Gemini (Groq limit reached)' : ''}
         </div>
       )}
       </MessageContent>
