@@ -105,3 +105,39 @@ def test_rule_router():
     assert rule_route("How many requests per day are allowed for one app?") == "page_qa"
     assert needs_rewrite("why?") and needs_rewrite("explain that again")
     assert not needs_rewrite("How many requests per day are allowed for one application by default?")
+
+
+def test_rerank_reorders_candidates_and_is_reported(client, auth, fake_llm, monkeypatch):
+    """With a budget for the opening chunk + ONE more, only the reranker's top pick can reach the prompt."""
+    import app.retrieval.context as ctx
+    from app.config import get_settings
+
+    picked = {}
+
+    async def fake_rerank(question, chunks, top_n=None, **kw):
+        last = chunks[-1]  # promote the candidate retrieval ranked LAST
+        picked["chunk"] = last
+        return [last, *chunks[:-1]]
+
+    monkeypatch.setattr(get_settings(), "rerank_enabled", True)
+    monkeypatch.setattr(get_settings(), "context_budget_tokens", 600)
+    monkeypatch.setattr(ctx, "rerank", fake_rerank)
+    page_id = ingest(client, auth, big_page())
+    done = dict(chat(client, auth, page_id, "castles and rivers history"))["done"]
+    assert done["context"]["strategy"] == "hybrid+rerank"
+    assert picked["chunk"].chunk_no in done["context"]["chunks"]  # the reranked top chunk was kept
+    assert len(done["context"]["chunks"]) == 2  # opening chunk + the reranker's choice
+
+
+def test_rerank_failure_falls_back_to_retrieval_order(client, auth, fake_llm, monkeypatch):
+    import app.retrieval.context as ctx
+    from app.config import get_settings
+
+    async def failing(question, chunks, top_n=None, **kw):
+        return chunks  # what rerank() returns when the API fails (it never raises in production)
+
+    monkeypatch.setattr(get_settings(), "rerank_enabled", True)
+    monkeypatch.setattr(ctx, "rerank", failing)
+    page_id = ingest(client, auth, big_page())
+    done = dict(chat(client, auth, page_id, "How much does the Pro plan cost per month?"))["done"]
+    assert done["context"]["strategy"] == "hybrid"  # not "+rerank": the UI won't claim a rerank happened

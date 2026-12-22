@@ -85,7 +85,7 @@ def test_rag_sends_only_relevant_chunks(client, auth, fake_llm):
     page_id = client.post("/v1/pages/ingest", json=big_page(), headers=auth).json()["page_id"]
     events = ask(client, auth, page_id, "How much does the Pro plan cost per month, and is SSO included?")
     done = dict(events)["done"]
-    assert done["context"]["strategy"] == "rag"
+    assert done["context"]["strategy"] == "hybrid"  # week 4: BM25 + vector (RRF) by default
     assert done["context"]["tokens"] <= get_settings().context_budget_tokens
     assert "twelve dollars per month" in fake_llm[0][1].content  # the pricing chunk was retrieved
 

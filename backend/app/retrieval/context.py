@@ -17,6 +17,7 @@ from app.config import get_settings
 from app.ingestion.embed import QuotaExhaustedError, get_embedder
 from app.ingestion.quota import today_pt
 from app.repository import ChunkRecord, PageRecord, get_repository
+from app.retrieval.rerank import rerank
 from app.tokens import count_tokens
 
 log = logging.getLogger("askthepage.retrieval")
@@ -113,10 +114,11 @@ def spread_for_summary(chunks: list[ChunkRecord], budget: int) -> list[ChunkReco
 
 
 async def build_context(
-    page: PageRecord, question: str, *, mode: str = "qa", top_k: int = TOP_K, hybrid: bool = False
+    page: PageRecord, question: str, *, mode: str = "qa", top_k: int = TOP_K, hybrid: bool = True
 ) -> Context:
-    """mode: "qa" (targeted retrieval) or "summary" (spread over the page).
-    hybrid=True: BM25 + vector fused with RRF (used for the retry when an answer wasn't supported)."""
+    """mode "qa": candidates (hybrid BM25 + vector via RRF, or BM25 on keyword-only pages) → Jina rerank →
+    budget fill with the page's opening chunk pinned. mode "summary": chunks spread over the page.
+    Configuration chosen from the week-4 retrieval eval (see evals/results)."""
     s = get_settings()
     repo = get_repository()
     if page.strategy == "stuff":
@@ -130,33 +132,34 @@ async def build_context(
 
     if page.embed_model is None:  # keyword-only page (user chose free indexing)
         all_chunks = await repo.all_chunks(page.id)
-        ranked = bm25_rank(all_chunks, question, k=top_k)
-        chosen = budget_fill(ranked, s.context_budget_tokens, all_chunks[0] if all_chunks else None)
-        return Context(chosen, "keyword", sum(c.token_count for c in chosen), len(ranked))
-
-    # Embedding the question (an API call) and fetching data from Postgres run in parallel (week-3 latency fix).
-    needs_all = hybrid
-    data_task = asyncio.create_task(repo.all_chunks(page.id) if needs_all else repo.first_chunk(page.id))
-    try:
-        qvec = await get_embedder(page.embed_model).embed_query(question)
-        _background(repo.add_usage(today_pt(), page.embed_model or "", 1, count_tokens(question)))
-        ranked = await repo.vector_search(page.id, qvec, top_k)
-        strategy = "rag"
-        data = await data_task
-        if needs_all:
-            lead = data[0] if data else None
-        else:
-            lead = data
-        if hybrid:
-            ranked = rrf_merge(ranked, bm25_rank(data, question, k=top_k))[:top_k]
-            strategy = "hybrid"
-    except QuotaExhaustedError as e:
-        log.warning("%s → keyword (BM25) retrieval for this question", e)
-        data_task.cancel()
-        await repo.mark_exhausted(today_pt(), page.embed_model or "")
-        all_chunks = await repo.all_chunks(page.id)
-        ranked = bm25_rank(all_chunks, question, k=top_k)
-        lead = all_chunks[0] if all_chunks else None
+        candidates = bm25_rank(all_chunks, question, k=top_k)
         strategy = "keyword"
-    chosen = budget_fill(ranked, s.context_budget_tokens, lead)
-    return Context(chosen, strategy, sum(c.token_count for c in chosen), len(ranked))
+    else:
+        # Embedding the question (API) and loading chunks for BM25 (Postgres) run in parallel.
+        chunks_task = asyncio.create_task(repo.all_chunks(page.id))
+        try:
+            qvec = await get_embedder(page.embed_model).embed_query(question)
+            _background(repo.add_usage(today_pt(), page.embed_model or "", 1, count_tokens(question)))
+            vector = await repo.vector_search(page.id, qvec, top_k)
+            all_chunks = await chunks_task
+            if hybrid:
+                candidates = rrf_merge(vector, bm25_rank(all_chunks, question, k=top_k))[:top_k]
+                strategy = "hybrid"
+            else:
+                candidates, strategy = vector, "rag"
+        except QuotaExhaustedError as e:
+            log.warning("%s → keyword (BM25) retrieval for this question", e)
+            await repo.mark_exhausted(today_pt(), page.embed_model or "")
+            all_chunks = await chunks_task
+            candidates, strategy = bm25_rank(all_chunks, question, k=top_k), "keyword"
+
+    reranked = False
+    if s.rerank_enabled and len(candidates) > 1:
+        ordered = await rerank(question, candidates)
+        reranked = ordered is not candidates  # rerank() returns the input unchanged if the API failed
+        candidates = ordered
+    lead = all_chunks[0] if all_chunks else None
+    chosen = budget_fill(candidates, s.context_budget_tokens, lead)
+    return Context(
+        chosen, strategy + ("+rerank" if reranked else ""), sum(c.token_count for c in chosen), len(candidates)
+    )

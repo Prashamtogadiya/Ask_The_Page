@@ -122,3 +122,15 @@ def test_citations_with_invisible_and_unusual_brackets():
     )
     cites, invalid = extract_citations(answer, chunks)
     assert [c.id for c in cites] == ["c54", "c52", "c7"] and invalid == []
+
+
+def test_salvage_schema_echo_from_small_model():
+    from app.agent.llm import Verdict, salvage
+
+    echoed = (
+        '{"description": "", "properties": {"unsupported_claims": [], "verdict": "supported"}, '
+        '"required": ["verdict"], "title": "Verdict", "type": "object"}'
+    )
+    assert salvage(Verdict, echoed) == Verdict(verdict="supported", unsupported_claims=[])
+    assert salvage(Verdict, "not json") is None
+    assert salvage(Verdict, '{"properties": {"verdict": "maybe"}}') is None  # invalid value stays rejected

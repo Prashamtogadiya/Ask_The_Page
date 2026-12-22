@@ -1,0 +1,53 @@
+id,question,gold_answer,answer,judge_correctness,judge_faithfulness,your_correctness,your_faithfulness
+"q01","Who was the final Pakistani prisoner of war that India handed back after the Simla summit?","Lieutenant-General A.A.K. Niazi","The last Pakistani prisoner of war that India handed back after the Simla summit was Lieutenant‑General A. A. K. Niazi【c53】.","correct","faithful","",""
+"q02","How many people did Pakistan's War Enquiry Commission say were killed by the Pakistan military?","Approximately 26,000","The War Enquiry Commission stated that approximately 26,000 people were killed by the Pakistan military【c52】.","correct","faithful","",""
+"q03","What did the Simla Agreement decide about territory captured in Kashmir, and what did Pakistan concede in exchange for getting its POWs back?","Both sides kept the territory they captured in Kashmir and demarcated the Line of Control (international border back to pre-war limits); Pakistan recognised Bangladesh's sovereignty in exchange for the return of its POWs.","- The Simla Agreement stipulated that each side would keep the territory it had captured in Kashmir during the war, while the international border would be restored to its pre‑war line and the Line of Control would be demarcated [c41].
+
+- In return for the release of its prisoners of war, Pakistan agreed to recognise the sovereignty of the new state of Bangladesh [c53].","correct","faithful","",""
+"q04","In what year was Bangladesh's International Crimes Tribunal for the 1971 genocide formally set up?","2010","Bangladesh’s International Crimes Tribunal was formally established in **2010** [c55].","correct","faithful","",""
+"q05","On average, how much electricity does a single image-generation prompt use?","About 2.91 Wh per prompt","A single image‑generation prompt consumes on the order of a few watt‑hours of electricity – about **2.9 Wh per prompt on average**【c47】.","correct","faithful","",""
+"q06","How much memory do a billion parameters take in float16, and how can a trained model's footprint be shrunk afterwards?","About 2 GB per billion float16 parameters; post-training quantization lowers parameter precision to reduce space while keeping most performance.","- One float16 value occupies 2 bytes, so a model with **1 billion parameters requires about 2 gigabytes of memory** [ c16 ].  
+- After training, the model’s storage footprint can be reduced by **quantization**, which lowers the precision of the parameters (e.g., converting float16/float32 to fewer bits). Post‑training quantization can be static or dynamic, and even quantized models can be fine‑tuned with low‑rank adaptation [ c16 ].","correct","faithful","",""
+"q07","What does it mean when people say a chatbot is sycophantic?","It tends to give answers it predicts the user wants to hear rather than what is accurate or important.","“​Sycophancy” in the context of chatbots means that the model tends to give answers it thinks the user wants to hear rather than what is strictly accurate or important. A sycophantic LLM may agree with a user even when the user is wrong, abandon a correct answer when pressed, or overly praise the user [ c45 ].","correct","partially_faithful","",""
+"q09","Which CSS pseudo-element do I use to style a highlight I registered in JavaScript?","The ::highlight() pseudo-element","You style a registered highlight with the `::highlight()` pseudo‑element — you reference the highlight’s identifier inside the parentheses, e.g.:
+
+```css
+::highlight(my‑highlight) {
+  /* styles */
+}
+```  
+
+This is described in the “Style highlights” section of the page【c5】.","correct","faithful","",""
+"q10","What's the trade-off between using StaticRange and Range objects for highlights when the page content changes?","A StaticRange is fixed and does not follow DOM changes (you must recreate it); a Range follows the content as the DOM changes, which is convenient but has a significant performance cost.","- **StaticRange** – The range’s start and end points stay fixed even if the DOM changes. It is cheap to use, but after a DOM change the range may no longer match the intended text (it can become invalid or highlight the wrong text) and the highlight will ignore such invalid ranges. You must watch for DOM mutations yourself and recreate the ranges if needed [c1].
+
+- **Range** – The browser automatically updates the range’s start and end points as the DOM changes, so the highlight stays aligned with the content. This convenience comes with a **significant performance cost** because the browser must recalculate the range on every DOM change [c1].","correct","faithful","",""
+"q11","Since when has this API worked across the latest versions of all major browsers?","Since June 2025 (Baseline 2025)","The CSS Custom Highlight API has worked across the latest devices and browser versions since June 2025【c0】.","correct","faithful","",""
+"q13","In which pgvector release did vector_dims start working on sparse vectors?","1.0.0","`vector_dims` began working on `sparsevec` in pgvector **release 1.0.0**【c51】.","correct","faithful","",""
+"q14","What's the default value of the HNSW m parameter, and what does it control?","16; it is the max number of connections per layer.","The HNSW index’s **`m` parameter** defaults to **16** [ c8 ].  
+It controls **the maximum number of connections (neighbors) each node can have per layer** in the HNSW graph. Higher values give more connections, which can improve recall but increase memory usage and build time.","correct","faithful","",""
+"q15","Should I pick HNSW or IVFFlat if build time and memory matter more than query speed?","IVFFlat: it builds faster and uses less memory than HNSW, but HNSW has better query performance (speed-recall).","If build time and memory usage are more important than query speed, choose an **IVFFlat** index.  
+
+* HNSW “has slower build times and uses more memory” compared with IVFFlat [c7].  
+* IVFFlat “has faster build times and uses less memory than HNSW” [c12].  
+
+Thus IVFFlat is the better option when you want quicker index creation and a smaller memory footprint, even if its query performance is not as high as HNSW.","correct","faithful","",""
+"q16","Can a database using pgvector be replicated?","Yes; pgvector uses the write-ahead log (WAL), enabling replication and point-in-time recovery.","Yes. pgvector writes its changes to PostgreSQL’s write‑ahead log (WAL), so it works with PostgreSQL replication and point‑in‑time recovery. [c34]","correct","faithful","",""
+"q17","What's the minimum FastAPI version that supports Server-Sent Events?","FastAPI 0.135.0","The SSE support was added in FastAPI **version 0.135.0**【c0】.","correct","faithful","",""
+"q18","How do I send a plain string like [DONE] in an event without it being JSON-encoded?","Use raw_data instead of data on ServerSentEvent.","Use the `raw_data` field of a `ServerSentEvent` instead of `data`.  
+`raw_data` sends the value exactly as‑is, without JSON encoding, which is ideal for sending plain strings such as `[DONE]` [ c7 ].","correct","faithful","",""
+"q19","Which headers are involved when a browser reconnects to the stream, and which one stops Nginx from buffering it?","The browser sends the last received id in the Last-Event-ID header; FastAPI sets X-Accel-Buffering: no to prevent proxy buffering.","- When a browser reconnects after a drop, it sends the **`Last-Event-ID`** header so the server can resume the stream from the last event it received [c8].  
+- To prevent Nginx (and similar proxies) from buffering the SSE response, FastAPI sets the **`X-Accel-Buffering: no`** header [c10].","correct","faithful","",""
+"q21","My app runs on Windows: what should I do so zoneinfo can find time zone data?","Declare a dependency on the tzdata package, since Windows has no system IANA database.","- Windows does not include an IANA time‑zone database, so the `zoneinfo` module cannot find data on the system by default.  
+- To guarantee that `ZoneInfo` works on Windows you should add a dependency on the first‑party **tzdata** package from PyPI, which provides the required time‑zone files [c3].  
+- Alternatively, you can force the module to ignore any (non‑existent) system data and use the tzdata package by setting the environment variable `PYTHONTZPATH` to an empty string: `PYTHONTZPATH=""""` [c5].  
+
+In short, install the `tzdata` package (or set `PYTHONTZPATH=""""`) so that `zoneinfo` can locate the IANA time‑zone data on Windows.","correct","faithful","",""
+"q22","Can I pickle a ZoneInfo that was built from a file, and if not, what's the workaround?","No, objects from ZoneInfo.from_file cannot be pickled; use a wrapper type or custom serialization (serialize by key or store the file contents).","You cannot pickle a `ZoneInfo` object that was created with the `from_file()` constructor – it raises an exception when pickling is attempted [c9][c10].  
+
+**Work‑around:**  
+Serialize the zone yourself, e.g. by:
+
+* storing the zone’s key and pickling that (so it can be reconstructed with `ZoneInfo(key)` on the other side, or)  
+* storing the raw file data and recreating the object with `ZoneInfo.from_file(...)`, or  
+* wrapping the `ZoneInfo` in a custom type that defines its own `__getstate__`/`__setstate__` logic to perform one of the above [c9][c10].","correct","faithful","",""
+"q25","How many API calls can one app make per day by default, and is that a calendar day?","1,000 per day, over a rolling 24-hour window (not a calendar day).","One application can make **1,000 API calls per day by default**. The daily limit is based on a **rolling 24‑hour window**, not on a calendar day [ c0 ].","correct","faithful","",""

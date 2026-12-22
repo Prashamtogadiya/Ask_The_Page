@@ -216,7 +216,8 @@ function strategyLabel(d: DoneInfo): string {
   const kind: Record<string, string> = { rag: 'semantic search', hybrid: 'hybrid search', keyword: 'keyword search', summary: 'whole-page overview' };
   if (d.context.strategy === 'stuff') return 'whole page';
   if (d.context.strategy === 'none') return 'no page lookup';
-  return `${n} excerpt${n === 1 ? '' : 's'} · ${kind[d.context.strategy] ?? d.context.strategy}`;
+  const [base, reranked] = d.context.strategy.split('+');
+  return `${n} excerpt${n === 1 ? '' : 's'} · ${kind[base ?? ''] ?? base}${reranked ? ' + rerank' : ''}`;
 }
 
 function verdictLabel(d: DoneInfo): string | null {

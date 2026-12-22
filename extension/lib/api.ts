@@ -74,7 +74,7 @@ export interface DoneInfo {
   retrieve_ms: number;
   ttft_ms: number | null;
   tokens: { in: number | null; out: number | null };
-  context: { strategy: 'stuff' | 'rag' | 'hybrid' | 'keyword' | 'summary' | 'none'; chunks: number[]; tokens: number; search_query?: string };
+  context: { strategy: string; chunks: number[]; tokens: number; search_query?: string }; // e.g. 'hybrid+rerank'
   model: string;
 }
 

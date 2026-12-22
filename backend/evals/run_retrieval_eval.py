@@ -99,11 +99,74 @@ def rrf(*rankings: list[int]) -> list[int]:
     return sorted(score, key=lambda i: score[i], reverse=True)
 
 
+def mmr(qv: np.ndarray, m: np.ndarray, cand: list[int], lam: float) -> list[int]:
+    """Maximal Marginal Relevance: relevance to the question minus similarity to already-picked chunks."""
+    picked: list[int] = []
+    left = list(cand)
+    while left:
+
+        def score(i: int) -> float:
+            redundancy = max((float(m[i] @ m[j]) for j in picked), default=0.0)
+            return lam * float(m[i] @ qv) - (1 - lam) * redundancy
+
+        best = max(left, key=score)
+        picked.append(best)
+        left.remove(best)
+    return picked
+
+
+def order_rest(order, cand: list[int]) -> list[int]:
+    return [int(i) for i in order if int(i) not in set(cand)]
+
+
+class RerankCache:
+    """Caches Jina rerank results (question + candidate texts → order) so re-runs cost nothing."""
+
+    def __init__(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(path)
+        self.db.execute("CREATE TABLE IF NOT EXISTS rr (h TEXT PRIMARY KEY, order_json TEXT)")
+        self.new = 0
+        from app.ingestion.embed import RateLimiter
+
+        self.limiter = RateLimiter(max_texts=90, max_tokens=80_000)
+
+    async def rerank(self, question: str, recs: list[ChunkRecord]) -> list[ChunkRecord]:
+        from app.retrieval.rerank import rerank
+
+        key = hashlib.sha256(
+            (get_settings().rerank_model + "\x00" + question + "\x00" + "\x00".join(r.content for r in recs)).encode()
+        ).hexdigest()
+        row = self.db.execute("SELECT order_json FROM rr WHERE h=?", (key,)).fetchone()
+        if row:
+            by_no = {r.chunk_no: r for r in recs}
+            return [by_no[n] for n in json.loads(row[0])]
+        from app.retrieval.rerank import RerankError
+
+        tokens = sum(r.token_count for r in recs) + 50
+        for attempt in range(6):
+            # Jina free key: 100K tokens/min → pace large eval batches instead of hitting 429s.
+            await self.limiter.acquire(1, min(tokens, self.limiter.max_tokens))
+            try:
+                out = await rerank(question, recs, raise_errors=True)
+                break
+            except RerankError as e:
+                if e.status != 429 or attempt == 5:
+                    raise
+                await asyncio.sleep(e.retry_after or 20)
+        self.db.execute("INSERT OR REPLACE INTO rr VALUES (?,?)", (key, json.dumps([r.chunk_no for r in out])))
+        self.db.commit()
+        self.new += 1
+        return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default=None, help="embedding model for vector/hybrid (omit = BM25 only)")
     ap.add_argument("--chunk-size", type=int, default=400)
     ap.add_argument("--overlap", type=int, default=50)
+    ap.add_argument("--rerank", action="store_true", help="E5: rerank top 20 of vector/hybrid with the Jina reranker")
+    ap.add_argument("--mmr", type=float, default=None, help="E14: MMR over vector top 20 with this lambda (e.g. 0.7)")
     args = ap.parse_args()
 
     qa = [
@@ -128,6 +191,11 @@ def main() -> int:
             unreachable.append(q["id"])
 
     rankers = ["bm25"] + (["vector", "hybrid"] if args.model else [])
+    if args.model and args.rerank:
+        rankers += ["bm25+rerank", "vector+rerank", "hybrid+rerank"]
+    if args.model and args.mmr is not None:
+        rankers += [f"vector+mmr{args.mmr}"]
+    rcache = RerankCache(EVALS / ".cache" / "rerank.sqlite") if args.rerank else None
     cache = EmbeddingCache(EVALS / ".cache" / "embeddings.sqlite")
     if args.model:
         docs = [embedding_text(c, pages[s][0]) for s in pages for c in pages[s][1]]
@@ -148,6 +216,17 @@ def main() -> int:
             qv = np.array(cache.get(args.model, "query", q["question"]))
             orders["vector"] = list(np.argsort(-(m @ qv)))
             orders["hybrid"] = rrf(orders["bm25"][:TOP_K], orders["vector"][:TOP_K])
+            if args.mmr is not None:
+                orders[f"vector+mmr{args.mmr}"] = mmr(qv, m, [int(i) for i in orders["vector"][:TOP_K]], args.mmr)
+            if rcache is not None:
+                for base in ("bm25", "vector", "hybrid"):
+                    cand = [int(i) for i in orders[base][:TOP_K]]
+                    reranked = asyncio.run(
+                        rcache.rerank(q["question"], [recs[i] for i in cand]), loop_factory=asyncio.SelectorEventLoop
+                    )
+                    orders[f"{base}+rerank"] = [c.chunk_no for c in reranked] + [
+                        i for i in order_rest(orders[base], cand)
+                    ]
         for name, order in orders.items():
             top = [int(i) for i in order[:TOP_K]]
             first = next((r for r, i in enumerate(top) if i in gold[q["id"]]), None)
@@ -209,7 +288,8 @@ def main() -> int:
     lines += ["", "**Questions missed (not in top 5) by at least one ranker**", ""] + (misses or ["- none"])
     report = "\n".join(lines) + "\n"
     print(report)
-    tag = f"{dt.date.today()}_retrieval_{args.model or 'bm25'}_{args.chunk_size}"
+    extra = ("_rerank" if args.rerank else "") + (f"_mmr{args.mmr}" if args.mmr is not None else "")
+    tag = f"{dt.date.today()}_retrieval_{args.model or 'bm25'}_{args.chunk_size}{extra}"
     (EVALS / "results" / f"{tag}.md").write_text(report, encoding="utf-8")
     print(f"saved evals/results/{tag}.md")
     return 0

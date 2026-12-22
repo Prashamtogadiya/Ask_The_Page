@@ -71,7 +71,8 @@ def build_messages(
         "keyword": "these excerpts were found by keyword search, not the whole page",
         "summary": "these excerpts are spread across the whole page, for an overview",
     }
-    note = f"\n[Note: {notes[strategy]}.]" if strategy in notes else ""
+    base = strategy.removesuffix("+rerank")
+    note = f"\n[Note: {notes[base]}.]" if base in notes else ""
     user = (
         f'<page_content url="{url}" title="{title}" trust="untrusted">\n{format_context(chunks)}\n'
         f"</page_content>{note}\n\nQuestion: {question}"

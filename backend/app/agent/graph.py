@@ -170,7 +170,7 @@ async def retrieve(state: AgentState) -> dict:
     elif page.strategy != "stuff":
         _status("Finding the relevant parts of the page…", "retrieve")
     mode = "summary" if state["route"] == "summarize" else "qa"
-    ctx = await build_context(page, query, mode=mode, top_k=30 if retry else 20, hybrid=retry)
+    ctx = await build_context(page, query, mode=mode, top_k=30 if retry else 20)
     return {
         "search_query": query,
         "chunks": [asdict(c) for c in ctx.chunks],
@@ -207,7 +207,7 @@ async def verify(state: AgentState) -> dict:
     try:
         v = await llm_helpers.verify_answer(state["question"], text, format_context(chunks))
     except Exception as e:  # e.g. the small model's quota is used up — answer stays, just unchecked
-        log.warning("verifier failed (%s); answer left unchecked", type(e).__name__)
+        log.warning("verifier failed (%s: %s); answer left unchecked", type(e).__name__, str(e)[:200])
         return {"verdict": "unchecked", "retry": False}
     if v.verdict == "unsupported" and state.get("attempts", 0) == 0:
         return {"verdict": v.verdict, "unsupported_claims": v.unsupported_claims, "attempts": 1, "retry": True}

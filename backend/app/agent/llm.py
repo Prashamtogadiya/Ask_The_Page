@@ -5,10 +5,12 @@ The small model (gpt-oss-20b) has its own Groq quota (100 requests/day), so help
 called when rules can't decide.
 """
 
+import json
 import logging
 from collections.abc import Callable
 from typing import Literal
 
+import groq
 from langchain_core.exceptions import OutputParserException
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
@@ -46,14 +48,41 @@ def _small() -> BaseChatModel:
     return _groq_chat(get_settings().small_model, max_tokens=2048)
 
 
-async def _structured(schema: type[BaseModel], messages: list[BaseMessage]):
-    """Structured output from the small model, retried once if the JSON can't be parsed."""
-    llm = _small().with_structured_output(schema, method="json_schema")
+def salvage(schema: type[BaseModel], text: str) -> BaseModel | None:
+    """gpt-oss sometimes echoes the JSON *schema* with the values nested under "properties"
+    ({"properties": {"verdict": "supported", ...}, "type": "object"}), seen week 4. Recover those values."""
     try:
-        return await llm.ainvoke(messages)
-    except OutputParserException as e:
-        log.warning("structured output unparsable (%s); retrying once", str(e)[:120])
-        return await llm.ainvoke(messages)
+        data = json.loads(text)
+    except (TypeError, ValueError):
+        return None
+    if isinstance(data, dict) and isinstance(data.get("properties"), dict):
+        try:
+            return schema.model_validate(data["properties"])
+        except ValueError:
+            return None
+    return None
+
+
+async def _structured(schema: type[BaseModel], messages: list[BaseMessage]):
+    """Structured output from the small model: salvage schema-echo replies, retry once on a bad parse."""
+    llm = _small().with_structured_output(schema, method="json_schema", include_raw=True)
+    for attempt in range(2):
+        try:
+            out = await llm.ainvoke(messages)
+        except groq.BadRequestError as e:
+            # Groq validates the JSON against the schema server-side and sometimes rejects a generation
+            # (intermittent 400, seen week 4); retry once, but never for other bad requests.
+            if attempt == 1 or ("json_validate_failed" not in str(e) and "failed_generation" not in str(e)):
+                raise
+            log.warning("Groq rejected the generated JSON (%s); retrying once", str(e)[:120])
+            continue
+        if out["parsed"] is not None:
+            return out["parsed"]
+        if (fixed := salvage(schema, str(out["raw"].content))) is not None:
+            log.info("recovered %s from a schema-echo reply", schema.__name__)
+            return fixed
+        log.warning("structured output unparsable (%s)", str(out.get("parsing_error"))[:120])
+    raise OutputParserException(f"could not get a valid {schema.__name__} from the small model")
 
 
 def _history_text(history: list[BaseMessage], max_chars: int = 1500) -> str:

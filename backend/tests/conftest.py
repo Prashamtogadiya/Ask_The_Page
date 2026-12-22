@@ -78,6 +78,7 @@ def isolated_backend(monkeypatch):
     set_embedder(emb)
     init_graph(InMemorySaver())  # conversation memory in memory for tests
     monkeypatch.setattr(get_settings(), "tracing_enabled", False)  # never send test traces to Langfuse
+    monkeypatch.setattr(get_settings(), "rerank_enabled", False)  # never call Jina from tests (see test_rerank)
     yield repo, emb
     set_repository(None)
     set_embedder(None)
