@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from app import observability
 from app.agent.graph import RateLimitedError, get_graph
+from app.agent.llm import chunk_text
 from app.agent.prompts import PROMPT_VERSION
 from app.api.deps import verify_token
 from app.config import get_settings
@@ -72,7 +73,7 @@ async def chat(req: ChatRequest) -> AsyncIterable[ServerSentEvent]:
             kind, data = part["type"], part["data"]
             if kind == "messages":
                 msg, meta = data
-                text = msg.content if isinstance(msg.content, str) else ""
+                text = chunk_text(msg.content)  # Groq: str; Gemini fallback: list of content blocks
                 if text and meta.get("langgraph_node") in STREAMED_NODES:
                     if ttft is None:
                         ttft = time.perf_counter() - t0
@@ -121,7 +122,7 @@ async def chat(req: ChatRequest) -> AsyncIterable[ServerSentEvent]:
                 "tokens": final.get("ctx_tokens", 0),
                 "search_query": final.get("search_query"),
             },
-            "model": s.answer_model,
+            "model": final.get("model") or s.answer_model,
             "prompt_version": PROMPT_VERSION,
         },
     )

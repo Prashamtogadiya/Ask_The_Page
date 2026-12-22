@@ -42,6 +42,54 @@ def get_chat_model(model: str | None = None) -> BaseChatModel:
     return chat_model_factory(model)
 
 
+def _gemini_chat(model: str | None = None) -> BaseChatModel:
+    from langchain_google_genai import ChatGoogleGenerativeAI
+
+    s = get_settings()
+    return ChatGoogleGenerativeAI(
+        model=model or s.fallback_model,
+        google_api_key=s.google_api_key.get_secret_value() if s.google_api_key else None,
+        max_output_tokens=s.max_output_tokens,
+        max_retries=0,
+        timeout=60,
+    )
+
+
+# Swappable for tests, like chat_model_factory.
+fallback_model_factory: Callable[..., BaseChatModel] = _gemini_chat
+
+
+def fallback_available() -> bool:
+    s = get_settings()
+    return s.fallback_enabled and bool(s.google_api_key and s.google_api_key.get_secret_value())
+
+
+def get_fallback_model() -> BaseChatModel:
+    return fallback_model_factory()
+
+
+def chunk_text(content) -> str:
+    """Text of a streamed chunk. Groq sends a string; Gemini 3 sends a list of content blocks
+    ([{"type": "text", "text": "..."}, ...], verified week 4)."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(
+            b if isinstance(b, str) else b.get("text", "")
+            for b in content
+            if isinstance(b, str) or (isinstance(b, dict) and b.get("type") == "text")
+        )
+    return ""
+
+
+def add_usage(total: dict, chunk_usage: dict | None) -> dict:
+    """Gemini reports usage per chunk (increments); Groq once at the end. Summing handles both."""
+    for k in ("input_tokens", "output_tokens", "total_tokens"):
+        if chunk_usage and chunk_usage.get(k) is not None:
+            total[k] = total.get(k, 0) + chunk_usage[k]
+    return total
+
+
 def _small() -> BaseChatModel:
     # Hidden reasoning tokens count toward max_tokens; with ~3K tokens of excerpts the verifier's JSON
     # was sometimes cut off at 1,000 (OutputParserException, seen week 3). 2,048 fits Groq's 8K/min.

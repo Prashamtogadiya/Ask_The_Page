@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     auto_index_small_pages: bool = False
     # Week 4 eval (28 Qs): rerank lifts Hit@1 0.71 → 0.96 (hybrid) and 0.64 → 0.93 (BM25). ~7K Jina tokens/question.
     rerank_enabled: bool = True
+    # When Groq's free limit is hit, answer with Gemini (fallback_model) instead of making the user wait.
+    fallback_enabled: bool = True
     verify_answers: bool = True  # answer checker on search-based answers (uses the small model's quota)
     tracing_enabled: bool = True  # Langfuse tracing when keys are configured
 

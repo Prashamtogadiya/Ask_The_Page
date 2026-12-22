@@ -316,3 +316,76 @@ def test_cleaning_removes_link_urls_and_reference_markers():
         clean_markdown(md)
         == "A **large language model** (**LLM**) is a machine learning model—a neural network. diagram"
     )
+
+
+def _limited_groq(monkeypatch, retry_after: str):
+    """Groq always answers 429 with this retry-after (like a used-up daily limit)."""
+    import groq
+    import httpx
+
+    import app.agent.llm as llm_module
+
+    resp = httpx.Response(429, headers={"retry-after": retry_after}, request=httpx.Request("POST", "https://x"))
+
+    class LimitedGroq:
+        async def astream(self, messages, *_a, **_k):
+            raise groq.RateLimitError("limit", response=resp, body=None)
+            yield  # makes this an async generator
+
+    monkeypatch.setattr(llm_module, "chat_model_factory", lambda model=None: LimitedGroq())
+    return llm_module
+
+
+def test_groq_limit_falls_back_to_gemini(client, auth, monkeypatch):
+    from langchain_core.language_models import GenericFakeChatModel
+    from langchain_core.messages import AIMessage
+
+    from app.config import get_settings
+
+    llm_module = _limited_groq(monkeypatch, "1565")  # daily limit: don't make the user wait 26 minutes
+    monkeypatch.setattr(get_settings(), "fallback_enabled", True)
+    monkeypatch.setattr(llm_module, "fallback_available", lambda: True)
+    monkeypatch.setattr(
+        llm_module,
+        "fallback_model_factory",
+        lambda model=None: GenericFakeChatModel(messages=iter([AIMessage(content="From Gemini [c0].")])),
+    )
+    page_id = client.post("/v1/pages/ingest", json=SMALL, headers=auth).json()["page_id"]
+    events = ask(client, auth, page_id, "q")
+    names = [n for n, _ in events]
+    assert "error" not in names and names[-1] == "done"
+    assert "".join(d["text"] for n, d in events if n == "token") == "From Gemini [c0]."
+    assert any("Gemini" in d["message"] for n, d in events if n == "status")  # the user is told
+    assert events[-1][1]["model"] == get_settings().fallback_model
+
+
+def test_fallback_failure_reports_the_groq_limit(client, auth, monkeypatch):
+    llm_module = _limited_groq(monkeypatch, "1565")
+    monkeypatch.setattr(llm_module, "fallback_available", lambda: True)
+
+    class Broken:
+        async def astream(self, *_a, **_k):
+            raise RuntimeError("gemini quota")
+            yield
+
+    monkeypatch.setattr(llm_module, "fallback_model_factory", lambda model=None: Broken())
+    page_id = client.post("/v1/pages/ingest", json=SMALL, headers=auth).json()["page_id"]
+    events = ask(client, auth, page_id, "q")
+    err = [d for n, d in events if n == "error"][0]
+    assert err["code"] == "rate_limited" and err["retry_after_s"] == 1565
+
+
+def test_chunk_text_and_usage_handle_gemini_shapes():
+    from app.agent.llm import add_usage, chunk_text
+
+    assert chunk_text("plain") == "plain"
+    assert chunk_text([{"type": "text", "text": "Hello", "index": 0}, {"type": "thinking", "thinking": "x"}]) == "Hello"
+    assert chunk_text([{"type": "text", "text": "", "extras": {"signature": "…"}}]) == ""
+    total: dict = {}
+    for u in (
+        {"input_tokens": 7, "output_tokens": 4, "total_tokens": 11},
+        {"input_tokens": 0, "output_tokens": 3},
+        None,
+    ):
+        add_usage(total, u)
+    assert total == {"input_tokens": 7, "output_tokens": 7, "total_tokens": 11}

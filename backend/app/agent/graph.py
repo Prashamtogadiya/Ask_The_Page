@@ -37,6 +37,7 @@ log = logging.getLogger("askthepage.graph")
 
 MAX_RATE_LIMIT_WAITS = 2
 MAX_WAIT_S = 65.0
+QUICK_WAIT_S = 10.0  # Groq asks to wait longer than this → answer with the fallback model instead
 
 
 class RateLimitedError(RuntimeError):
@@ -58,6 +59,7 @@ class AgentState(TypedDict, total=False):
     ctx_tokens: int
     answer: str
     usage: dict
+    model: str  # which model wrote the answer (the fallback when Groq was rate-limited)
     verdict: str | None  # supported | partial | unsupported | skipped | unchecked
     unsupported_claims: list[str]
     attempts: int
@@ -98,26 +100,46 @@ def _status(message: str, node: str, wait_s: float | None = None) -> None:
     get_stream_writer()({"type": "status", "node": node, "message": message, "wait_s": wait_s})
 
 
-async def _stream_llm(model, messages, config: RunnableConfig, node: str) -> tuple[str, dict]:
-    """Stream one LLM call (tokens reach the client via the graph's 'messages' stream).
-    A Groq 429 before any token → tell the user, wait, retry (bounded)."""
+async def _consume(model, messages, config: RunnableConfig) -> tuple[str, dict]:
+    text, usage = "", {}
+    async for chunk in model.astream(messages, config):
+        text += llm_helpers.chunk_text(chunk.content)
+        llm_helpers.add_usage(usage, getattr(chunk, "usage_metadata", None))
+    return text, usage
+
+
+async def _stream_llm(model, messages, config: RunnableConfig, node: str) -> tuple[str, dict, str]:
+    """Stream one answer (tokens reach the client via the graph's 'messages' stream) → (text, usage, model).
+    A Groq 429 before any token: a short wait is waited out; a longer one (or a repeat) switches to the
+    fallback model (Gemini) so the user isn't stuck; without a fallback, wait (bounded) or give up."""
+    s = get_settings()
     for attempt in range(MAX_RATE_LIMIT_WAITS + 1):
-        text, usage = "", {}
         try:
-            async for chunk in model.astream(messages, config):
-                if isinstance(chunk.content, str):
-                    text += chunk.content
-                if getattr(chunk, "usage_metadata", None):
-                    usage = dict(chunk.usage_metadata)
-            return text, usage
+            text, usage = await _consume(model, messages, config)
+            return text, usage, s.answer_model
         except groq.RateLimitError as e:
             header = e.response.headers.get("retry-after") if e.response is not None else None
             wait = float(header) if header else 10.0
-            if text or attempt == MAX_RATE_LIMIT_WAITS or wait > MAX_WAIT_S:
+            last = attempt == MAX_RATE_LIMIT_WAITS
+            if (wait > QUICK_WAIT_S or last) and llm_helpers.fallback_available():
+                return await _stream_fallback(messages, config, node, wait, e)
+            if last or wait > MAX_WAIT_S:
                 raise RateLimitedError(wait) from e
             _status("Groq's free per-minute limit reached. Retrying automatically", node, wait_s=wait)
             await asyncio.sleep(wait + 0.5)
     raise RuntimeError("unreachable")
+
+
+async def _stream_fallback(messages, config: RunnableConfig, node: str, groq_wait: float, cause: Exception):
+    s = get_settings()
+    log.warning("Groq rate-limited (retry after %.0fs) → answering with %s", groq_wait, s.fallback_model)
+    _status("Groq's free limit is reached, so Gemini is answering instead", node)
+    try:
+        text, usage = await _consume(llm_helpers.get_fallback_model(), messages, config)
+    except Exception as e:  # Gemini's own free limit, network…: report Groq's wait, as before
+        log.warning("fallback model failed too (%s: %s)", type(e).__name__, str(e)[:200])
+        raise RateLimitedError(groq_wait) from cause
+    return text, usage, s.fallback_model
 
 
 def _page(state: AgentState) -> PageRecord:
@@ -139,6 +161,7 @@ async def guard(state: AgentState) -> dict:
         "citations": [],
         "answer": "",
         "usage": {},
+        "model": "",
         "chunks": [],
     }
 
@@ -194,8 +217,10 @@ async def answer(state: AgentState, config: RunnableConfig) -> dict:
         question=state["question"],
         history=state.get("messages", []),
     )
-    text, usage = await _stream_llm(llm_helpers.get_chat_model(get_settings().answer_model), msgs, config, "answer")
-    return {"answer": text, "usage": usage}
+    text, usage, model = await _stream_llm(
+        llm_helpers.get_chat_model(get_settings().answer_model), msgs, config, "answer"
+    )
+    return {"answer": text, "usage": usage, "model": model}
 
 
 async def verify(state: AgentState) -> dict:
@@ -228,10 +253,10 @@ async def verify(state: AgentState) -> dict:
 async def direct_reply(state: AgentState, config: RunnableConfig) -> dict:
     page = _page(state)
     msgs = build_chitchat_messages(title=page.title, question=state["question"], history=state.get("messages", []))
-    text, usage = await _stream_llm(
+    text, usage, model = await _stream_llm(
         llm_helpers.get_chat_model(get_settings().answer_model), msgs, config, "direct_reply"
     )
-    return {"answer": text, "usage": usage, "strategy": "none", "chunks": [], "verdict": "skipped"}
+    return {"answer": text, "usage": usage, "model": model, "strategy": "none", "chunks": [], "verdict": "skipped"}
 
 
 async def finalize(state: AgentState) -> dict:
