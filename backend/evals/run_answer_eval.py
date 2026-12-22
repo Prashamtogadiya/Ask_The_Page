@@ -127,6 +127,7 @@ async def setup_backend():
     s = get_settings()
     s.embed_chain = model  # eval vectors come from the Jina cache built by run_retrieval_eval.py
     s.tracing_enabled = False
+    s.fallback_enabled = False  # measure the configured answer model only, never a silent Gemini fallback
     emb_cache = EmbeddingCache(EVALS / ".cache" / "embeddings.sqlite")
     real = get_embedder(model)
 
