@@ -19,7 +19,7 @@ from app.ingestion.embed import QuotaExhaustedError
 from app.ingestion.pdf import MAX_PDF_BYTES, PdfError, pdf_to_markdown
 from app.ingestion.quota import today_pt, usage_snapshot
 from app.ingestion.service import content_hash_of, estimate, ingest_page
-from app.ingestion.youtube import YouTubeError, fetch_transcript, video_id_from_url
+from app.ingestion.youtube import YouTubeError, fetch_transcript, video_id_from_url, video_title
 from app.repository import PageRecord, get_repository
 
 router = APIRouter(prefix="/v1", tags=["pages"], dependencies=[Depends(verify_token)])
@@ -175,6 +175,8 @@ class YouTubeIn(BaseModel):
 class YouTubeOut(BaseModel):
     video_id: str
     canonical_url: str
+    title: str  # from oEmbed; "" if unavailable
+    channel: str
     markdown: str
     language: str
     language_code: str
@@ -192,13 +194,19 @@ async def youtube_transcript(body: YouTubeIn) -> YouTubeOut:
     if not video_id:
         raise HTTPException(422, detail={"code": "invalid_video", "message": "That isn't a YouTube video link."})
     langs = [code[:20] for code in body.languages if code and code.strip()]
+    title_task = asyncio.create_task(video_title(video_id))  # in parallel with the transcript
     try:
         t = await asyncio.wait_for(run_in_threadpool(fetch_transcript, video_id, langs), YOUTUBE_TIMEOUT_S)
     except YouTubeError as e:
+        title_task.cancel()
         raise HTTPException(422, detail={"code": e.code, "message": e.message}) from e
     except TimeoutError as e:
+        title_task.cancel()
         raise HTTPException(422, detail={"code": "blocked", "message": "YouTube took too long to answer."}) from e
-    return YouTubeOut(canonical_url=f"https://www.youtube.com/watch?v={video_id}", **t.__dict__)
+    title, channel = await title_task
+    return YouTubeOut(
+        canonical_url=f"https://www.youtube.com/watch?v={video_id}", title=title, channel=channel, **t.__dict__
+    )
 
 
 @router.delete("/pages/{page_id}")

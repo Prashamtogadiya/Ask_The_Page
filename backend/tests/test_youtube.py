@@ -83,13 +83,17 @@ class Track:
         )
 
 
-def use_tracks(monkeypatch, tracks=None, error=None):
+def use_tracks(monkeypatch, tracks=None, error=None, title=("Neural networks", "3Blue1Brown")):
     def fake(video_id):
         if error:
             raise error
         return tracks
 
+    async def fake_title(video_id):
+        return title
+
     monkeypatch.setattr(yt, "_list_transcripts", fake)
+    monkeypatch.setattr("app.api.pages.video_title", fake_title)  # no network in tests
 
 
 def test_language_preference_and_human_captions_first(monkeypatch):
@@ -147,6 +151,12 @@ def test_transcript_endpoint(client, auth, monkeypatch):
     assert r.status_code == 200
     body = r.json()
     assert body["canonical_url"] == f"https://www.youtube.com/watch?v={VID}" and body["markdown"].startswith("## 0:00")
+    assert (body["title"], body["channel"]) == ("Neural networks", "3Blue1Brown")
+    use_tracks(monkeypatch, [Track("en", False)], title=("", ""))  # oEmbed down: still works, empty title
+    assert (
+        client.post("/v1/youtube/transcript", json={"url": f"https://youtu.be/{VID}"}, headers=auth).json()["title"]
+        == ""
+    )
 
 
 def test_transcript_endpoint_errors(client, auth, monkeypatch):

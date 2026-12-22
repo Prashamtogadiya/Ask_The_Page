@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass
 from urllib.parse import parse_qs, urlparse
 
+import httpx
 import requests
 from youtube_transcript_api import YouTubeTranscriptApi
 from youtube_transcript_api import _errors as yt_errors
@@ -120,6 +121,23 @@ def _pick(transcripts, preferred: list[str]):
                 ):
                     return t
     return next((t for t in items if not t.is_generated), None) or (items[0] if items else None)
+
+
+async def video_title(video_id: str) -> tuple[str, str]:
+    """(title, channel) from YouTube's oEmbed endpoint; ("", "") if unavailable. The tab title can lag
+    behind when YouTube switches videos without a reload, so this is the reliable source."""
+    try:
+        async with httpx.AsyncClient(timeout=5) as client:
+            r = await client.get(
+                "https://www.youtube.com/oembed",
+                params={"url": f"https://www.youtube.com/watch?v={video_id}", "format": "json"},
+            )
+        if r.status_code != 200:
+            return "", ""
+        data = r.json()
+        return str(data.get("title") or "")[:300], str(data.get("author_name") or "")[:200]
+    except (httpx.HTTPError, ValueError):
+        return "", ""
 
 
 # Swappable for tests (no network): returns the TranscriptList for a video id.
