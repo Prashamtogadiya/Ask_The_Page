@@ -1,0 +1,264 @@
+"""Web search with human approval: offer → interrupt → resume (approve / edit / reject), and every way it fails."""
+
+import asyncio
+
+import pytest
+
+import app.tools.web_search as web_module
+from app.agent.graph import _WEB, get_graph, web_query_from
+from app.config import get_settings
+from app.tools.web_search import WebResult, WebSearchError
+from tests.test_api import SMALL, ask, parse_sse
+
+RESULTS = [
+    WebResult(
+        "w1",
+        "pgvector releases",
+        "https://github.com/pgvector/pgvector/releases",
+        "Version 0.8.0 was released in 2025.",
+    ),
+    WebResult("w2", "Changelog", "https://example.com/changelog", "0.8.0 added iterative index scans."),
+]
+
+
+@pytest.fixture
+def web(monkeypatch):
+    """Web search on, with a fake Tavily that records queries."""
+    monkeypatch.setattr(get_settings(), "web_search_enabled", True)
+    monkeypatch.setattr(web_module, "web_search_available", lambda: True)
+    monkeypatch.setattr("app.agent.graph.web_search_available", lambda: True)
+
+    class FakeSearch(list):
+        results = RESULTS
+        error: WebSearchError | None = None
+
+    calls = FakeSearch()
+
+    async def fake(query, max_results):
+        calls.append(query)
+        if calls.error:
+            raise calls.error
+        return list(calls.results)
+
+    monkeypatch.setattr(web_module, "search_impl", fake)
+    return calls
+
+
+def resume(client, auth, page_id, thread_id, action, query=None):
+    body = {
+        "page_id": page_id,
+        "thread_id": thread_id,
+        "action": action,
+        **({"query": query} if query is not None else {}),
+    }
+    return parse_sse(client.post("/v1/chat/resume", json=body, headers=auth).text)
+
+
+def names(events):
+    return [n for n, _ in events]
+
+
+def page(client, auth):
+    return client.post("/v1/pages/ingest", json=SMALL, headers=auth).json()["page_id"]
+
+
+# ---------------------------------------------------------------- routing
+@pytest.mark.parametrize(
+    ("q", "is_web", "query"),
+    [
+        ("search the web for pgvector 0.8 release date", True, "pgvector 0.8 release date"),
+        ("Can you look this up online?", True, ""),
+        ("google the latest FastAPI version", True, "the latest FastAPI version"),
+        ("what does the web say about HNSW?", True, None),
+        ("do a web search: rust 2026 edition", True, "rust 2026 edition"),
+        ("search this page for pricing", False, None),
+        ("What is the price?", False, None),
+        ("Is this page reliable?", False, None),
+    ],
+)
+def test_web_rules(q, is_web, query):
+    assert bool(_WEB.search(q)) is is_web
+    if query is not None:
+        assert web_query_from(q) == query
+
+
+# ---------------------------------------------------------------- the main path
+def test_page_doesnt_say_then_approved_search(client, auth, fake_llm, web):
+    fake_llm.answers = ["This page doesn't say.", "Version 0.8.0 came out in 2025 [w1]."]
+    pid = page(client, auth)
+    ev = ask(client, auth, pid, "When was pgvector 0.8 released?")
+    approval = dict(ev)["approval_required"]
+    assert approval["kind"] == "web_search" and approval["reason"] == "page_doesnt_say"
+    assert approval["query"] == "When was pgvector 0.8 released?"
+    done = dict(ev)["done"]
+    assert done["awaiting_approval"] is True and not web  # nothing searched before approval
+
+    ev = resume(client, auth, pid, done["thread_id"], "approve", "pgvector 0.8 release date")
+    assert web == ["pgvector 0.8 release date"]  # the user's edited query, exactly
+    assert "".join(d["text"] for n, d in ev if n == "token") == "Version 0.8.0 came out in 2025 [w1]."
+    cites = dict(ev)["citations"]
+    assert cites == [
+        {
+            "id": "w1",
+            "kind": "web",
+            "chunk_no": 1,
+            "heading_path": "pgvector releases",
+            "quote": "Version 0.8.0 was released in 2025.",
+            "url": "https://github.com/pgvector/pgvector/releases",
+            "title": "pgvector releases",
+        }
+    ]
+    done = dict(ev)["done"]
+    assert done["awaiting_approval"] is False and done["context"]["strategy"] == "web"
+    assert done["context"]["search_query"] == "pgvector 0.8 release date"
+    # the web results reached the model as untrusted data
+    prompt = fake_llm[-1][-1].content
+    assert '<web_results query="pgvector 0.8 release date" trust="untrusted">' in prompt and "[w2] Changelog" in prompt
+    # memory: question, page answer, web answer (markers stripped)
+    msgs = get_graph().get_state({"configurable": {"thread_id": done["thread_id"]}}).values["messages"]
+    assert [m.content for m in msgs][-1] == "Version 0.8.0 came out in 2025 ."
+
+
+def test_rejected_search_ends_quietly(client, auth, fake_llm, web):
+    fake_llm.answer = "This page doesn't say."
+    pid = page(client, auth)
+    done = dict(ask(client, auth, pid, "Who founded Acme?"))["done"]
+    ev = resume(client, auth, pid, done["thread_id"], "reject")
+    assert "token" not in names(ev) and "citations" not in names(ev) and not web
+    assert dict(ev)["done"]["web_decision"] == "rejected" and dict(ev)["done"]["awaiting_approval"] is False
+
+
+def test_explicit_request_asks_first_and_skips_the_page(client, auth, fake_llm, web):
+    fake_llm.answer = "Rust 2026 is out [w1]."
+    pid = page(client, auth)
+    ev = ask(client, auth, pid, "search the web for rust 2026 edition")
+    assert dict(ev)["approval_required"]["query"] == "rust 2026 edition"
+    assert dict(ev)["approval_required"]["reason"] == "asked"
+    assert len(fake_llm) == 0 and "token" not in names(ev)  # no page answer was generated
+    ev = resume(client, auth, pid, dict(ev)["done"]["thread_id"], "approve")
+    assert web == ["rust 2026 edition"] and dict(ev)["done"]["route"] == "web"
+
+
+# ---------------------------------------------------------------- resume misuse
+def test_resume_needs_a_pending_approval_for_that_page(client, auth, fake_llm, web):
+    fake_llm.answer = "This page doesn't say."
+    pid = page(client, auth)
+    other = client.post(
+        "/v1/pages/ingest", json={**SMALL, "url": "https://x.com/2", "markdown": "Other page text here."}, headers=auth
+    )
+    tid = dict(ask(client, auth, pid, "Who founded Acme?"))["done"]["thread_id"]
+    assert dict(resume(client, auth, other.json()["page_id"], tid, "approve"))["error"]["code"] == "nothing_pending"
+    assert dict(resume(client, auth, pid, "no-such-thread", "approve"))["error"]["code"] == "nothing_pending"
+    assert "done" in names(resume(client, auth, pid, tid, "approve"))
+    assert dict(resume(client, auth, pid, tid, "approve"))["error"]["code"] == "nothing_pending"  # twice
+    assert len(web) == 1
+
+
+def test_new_question_discards_a_pending_approval(client, auth, fake_llm, web):
+    fake_llm.answers = ["This page doesn't say.", "Python 3.11 or newer [c0]."]
+    pid = page(client, auth)
+    tid = dict(ask(client, auth, pid, "Who founded Acme?"))["done"]["thread_id"]
+    ev = parse_sse(
+        client.post("/v1/chat", json={"page_id": pid, "question": "Which Python?", "thread_id": tid}, headers=auth).text
+    )
+    assert dict(ev)["done"]["awaiting_approval"] is False
+    assert dict(resume(client, auth, pid, tid, "approve"))["error"]["code"] == "nothing_pending" and not web
+
+
+def test_resume_validates_input(client, auth):
+    r = client.post("/v1/chat/resume", json={"page_id": "p", "thread_id": "t", "action": "maybe"}, headers=auth)
+    assert r.status_code == 422
+    r = client.post(
+        "/v1/chat/resume",
+        json={"page_id": "p", "thread_id": "t", "action": "approve", "query": "x" * 301},
+        headers=auth,
+    )
+    assert r.status_code == 422
+    assert (
+        client.post("/v1/chat/resume", json={"page_id": "p", "thread_id": "t", "action": "approve"}).status_code == 401
+    )
+
+
+def test_concurrent_runs_on_one_conversation_are_refused():
+    from app.api import chat as chat_module
+
+    async def scenario():
+        lock = chat_module._thread_locks.setdefault("t-busy", asyncio.Lock())
+        async with lock:
+            events = [ev async for ev in chat_module._locked("t-busy", _never())]
+        return events
+
+    async def _never():
+        raise AssertionError("must not run")
+        yield
+
+    events = asyncio.run(scenario())
+    assert events[0].event == "error" and events[0].data["code"] == "busy"
+
+
+# ---------------------------------------------------------------- failures
+@pytest.mark.parametrize(
+    ("error", "text"),
+    [
+        (WebSearchError("auth", "Web search isn't set up correctly (check TAVILY_API_KEY)."), "check TAVILY_API_KEY"),
+        (WebSearchError("quota", "The web search limit is reached for now."), "limit is reached"),
+        (WebSearchError("failed", "The web search took too long."), "took too long"),
+    ],
+)
+def test_search_failures_are_explained(client, auth, fake_llm, web, error, text):
+    fake_llm.answer = "This page doesn't say."
+    pid = page(client, auth)
+    tid = dict(ask(client, auth, pid, "Who founded Acme?"))["done"]["thread_id"]
+    web.error = error
+    ev = resume(client, auth, pid, tid, "approve")
+    said = "".join(d["text"] for n, d in ev if n == "token")
+    assert said.startswith("I couldn't search the web:") and text in said and "done" in names(ev)
+    assert len(fake_llm) == 1  # no web answer was generated
+
+
+def test_no_results(client, auth, fake_llm, web):
+    fake_llm.answer = "This page doesn't say."
+    web.results = []
+    pid = page(client, auth)
+    tid = dict(ask(client, auth, pid, "Who founded Acme?"))["done"]["thread_id"]
+    said = "".join(d["text"] for n, d in resume(client, auth, pid, tid, "approve") if n == "token")
+    assert said == "The web search found nothing for “Who founded Acme?”."
+
+
+def test_invented_web_citation_is_flagged(client, auth, fake_llm, web):
+    fake_llm.answers = ["This page doesn't say.", "It is old [w9]."]
+    pid = page(client, auth)
+    tid = dict(ask(client, auth, pid, "Who founded Acme?"))["done"]["thread_id"]
+    ev = resume(client, auth, pid, tid, "approve")
+    assert dict(ev)["citations"] == [] and any(d["type"] == "invalid_citations" for n, d in ev if n == "warning")
+
+
+def test_without_tavily_nothing_is_offered(client, auth, fake_llm, monkeypatch):
+    monkeypatch.setattr(get_settings(), "tavily_api_key", None)
+    monkeypatch.setattr(get_settings(), "web_search_enabled", True)
+    fake_llm.answer = "This page doesn't say."
+    pid = page(client, auth)
+    ev = ask(client, auth, pid, "Who founded Acme?")
+    assert "approval_required" not in names(ev) and dict(ev)["done"]["awaiting_approval"] is False
+    ev = ask(client, auth, pid, "search the web for acme founders")  # explicit: answered from the page, with a note
+    assert any(d["type"] == "web_unavailable" for n, d in ev if n == "warning") and "approval_required" not in names(ev)
+
+
+# ---------------------------------------------------------------- Tavily client
+def test_tavily_result_parsing():
+    from app.tools.web_search import _parse
+
+    out = _parse(
+        [
+            {"title": "A", "url": "https://a.com/x", "content": "  first   result  "},
+            {"title": "dup", "url": "https://a.com/x", "content": "duplicate url"},
+            {"title": "bad", "url": "javascript:alert(1)", "content": "not a web link"},
+            {"title": "", "url": "https://www.b.org/y", "content": "untitled"},
+            {"title": "empty", "url": "https://c.com", "content": ""},
+            "not a dict",
+        ]
+    )
+    assert [(r.id, r.title, r.url, r.content) for r in out] == [
+        ("w1", "A", "https://a.com/x", "first result"),
+        ("w2", "b.org", "https://www.b.org/y", "untitled"),
+    ]

@@ -80,6 +80,7 @@ def isolated_backend(monkeypatch):
     monkeypatch.setattr(get_settings(), "tracing_enabled", False)  # never send test traces to Langfuse
     monkeypatch.setattr(get_settings(), "rerank_enabled", False)  # never call Jina from tests
     monkeypatch.setattr(get_settings(), "fallback_enabled", False)  # never call Gemini from tests
+    monkeypatch.setattr(get_settings(), "web_search_enabled", False)  # opt in per test (tests/test_web.py)
     import app.agent.graph as graph_module
 
     monkeypatch.setattr(graph_module, "_groq_skip_until", 0.0)  # no Groq rate-limit memory between tests
