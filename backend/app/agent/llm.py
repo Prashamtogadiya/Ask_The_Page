@@ -14,6 +14,7 @@ import groq
 from langchain_core.exceptions import OutputParserException
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
+from langchain_google_genai import ChatGoogleGenerativeAI  # imported at startup: ~1.5 s on first use (week 5)
 from langchain_groq import ChatGroq
 from pydantic import BaseModel, Field
 
@@ -43,8 +44,6 @@ def get_chat_model(model: str | None = None) -> BaseChatModel:
 
 
 def _gemini_chat(model: str | None = None) -> BaseChatModel:
-    from langchain_google_genai import ChatGoogleGenerativeAI
-
     s = get_settings()
     return ChatGoogleGenerativeAI(
         model=model or s.fallback_model,

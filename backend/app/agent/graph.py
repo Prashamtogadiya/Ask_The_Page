@@ -16,6 +16,7 @@ the verifier skips small whole-page answers and abstentions.
 import asyncio
 import logging
 import re
+import time
 from dataclasses import asdict
 from typing import Annotated, Any, TypedDict
 
@@ -38,6 +39,14 @@ log = logging.getLogger("askthepage.graph")
 MAX_RATE_LIMIT_WAITS = 2
 MAX_WAIT_S = 65.0
 QUICK_WAIT_S = 10.0  # Groq asks to wait longer than this → answer with the fallback model instead
+MAX_SKIP_S = 3600.0
+# While Groq has told us to wait, skip it and go straight to the fallback: asking again only to hear
+# "429, retry in 849 s" cost every question a round trip (week 5). Per process; the answer model only.
+_groq_skip_until = 0.0
+
+
+def groq_skip_remaining() -> float:
+    return max(0.0, _groq_skip_until - time.monotonic())
 
 
 class RateLimitedError(RuntimeError):
@@ -112,7 +121,10 @@ async def _stream_llm(model, messages, config: RunnableConfig, node: str) -> tup
     """Stream one answer (tokens reach the client via the graph's 'messages' stream) → (text, usage, model).
     A Groq 429 before any token: a short wait is waited out; a longer one (or a repeat) switches to the
     fallback model (Gemini) so the user isn't stuck; without a fallback, wait (bounded) or give up."""
+    global _groq_skip_until
     s = get_settings()
+    if groq_skip_remaining() > 0 and llm_helpers.fallback_available():
+        return await _stream_fallback(messages, config, node, groq_skip_remaining(), None)
     for attempt in range(MAX_RATE_LIMIT_WAITS + 1):
         try:
             text, usage = await _consume(model, messages, config)
@@ -122,6 +134,7 @@ async def _stream_llm(model, messages, config: RunnableConfig, node: str) -> tup
             wait = float(header) if header else 10.0
             last = attempt == MAX_RATE_LIMIT_WAITS
             if (wait > QUICK_WAIT_S or last) and llm_helpers.fallback_available():
+                _groq_skip_until = time.monotonic() + min(wait, MAX_SKIP_S)
                 return await _stream_fallback(messages, config, node, wait, e)
             if last or wait > MAX_WAIT_S:
                 raise RateLimitedError(wait) from e
@@ -130,7 +143,7 @@ async def _stream_llm(model, messages, config: RunnableConfig, node: str) -> tup
     raise RuntimeError("unreachable")
 
 
-async def _stream_fallback(messages, config: RunnableConfig, node: str, groq_wait: float, cause: Exception):
+async def _stream_fallback(messages, config: RunnableConfig, node: str, groq_wait: float, cause: Exception | None):
     s = get_settings()
     log.warning("Groq rate-limited (retry after %.0fs) → answering with %s", groq_wait, s.fallback_model)
     _status("Groq's free limit is reached, so Gemini is answering instead", node)

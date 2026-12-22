@@ -358,6 +358,26 @@ def test_groq_limit_falls_back_to_gemini(client, auth, monkeypatch):
     assert any("Gemini" in d["message"] for n, d in events if n == "status")  # the user is told
     assert events[-1][1]["model"] == get_settings().fallback_model
 
+    # Groq said "retry in 1565 s": the next question goes straight to the fallback, without asking Groq
+    import app.agent.graph as graph_module
+
+    assert graph_module.groq_skip_remaining() > 1500
+    groq_calls = {"n": 0}
+
+    class CountingGroq:
+        async def astream(self, *_a, **_k):
+            groq_calls["n"] += 1
+            yield
+
+    monkeypatch.setattr(llm_module, "chat_model_factory", lambda model=None: CountingGroq())
+    monkeypatch.setattr(
+        llm_module,
+        "fallback_model_factory",
+        lambda model=None: GenericFakeChatModel(messages=iter([AIMessage(content="Again Gemini [c0].")])),
+    )
+    done = ask(client, auth, page_id, "q2")[-1]
+    assert done[1]["model"] == get_settings().fallback_model and groq_calls["n"] == 0
+
 
 def test_fallback_failure_reports_the_groq_limit(client, auth, monkeypatch):
     llm_module = _limited_groq(monkeypatch, "1565")
