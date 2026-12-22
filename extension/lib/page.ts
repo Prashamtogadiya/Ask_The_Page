@@ -1,4 +1,5 @@
 // Reading the active tab: page-type detection, permissions, extraction.
+import { youtubeVideoId } from '@/lib/youtube';
 import type { ExtractResult } from '@/entrypoints/extract';
 import type { HighlightResult } from '@/entrypoints/highlight';
 
@@ -20,7 +21,7 @@ export function classifyUrl(url: string): PageKind {
     const u = new URL(url);
     if (RESTRICTED_HOSTS.includes(u.hostname)) return 'restricted';
     if (u.pathname.toLowerCase().endsWith('.pdf')) return 'pdf';
-    if (/(^|\.)youtube\.com$/.test(u.hostname) && u.pathname === '/watch') return 'youtube';
+    if (youtubeVideoId(url)) return 'youtube';
   } catch {
     return 'restricted';
   }
