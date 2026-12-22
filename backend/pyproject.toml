@@ -26,6 +26,7 @@ dependencies = [
     "tiktoken>=0.14.0",
     "tzdata>=2026.6",
     "uvicorn[standard]>=0.58.0",
+    "youtube-transcript-api>=1.2.6",
 ]
 
 [tool.uv]
