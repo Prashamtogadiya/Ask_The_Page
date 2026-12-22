@@ -28,3 +28,7 @@ backend/evals/results/*.tmp
 Thumbs.db
 .vscode/*
 !.vscode/extensions.json
+
+# eval page snapshots are third-party content — keep local
+backend/evals/snapshots/*.md
+backend/evals/.cache/

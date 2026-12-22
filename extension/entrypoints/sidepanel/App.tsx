@@ -471,14 +471,28 @@ const SHORT: Record<string, string> = {
 /** Human-in-the-loop: indexing a long page spends embedding quota, so the user decides. */
 function IndexCard({ page, onIndex }: { page: Extract<PageState, { kind: 'needs_index' }>; onIndex: (embed: boolean) => void }) {
   const e = page.estimate;
+  if (e.chunks_to_embed === 0) {
+    // small page: no embeddings needed — still nothing is sent until the user clicks (privacy)
+    return (
+      <section className="card index-card">
+        <div className="title">{page.body.title || 'This page'}</div>
+        <div className="muted">
+          {e.n_tokens.toLocaleString()} tokens · small page, no quota needed. Nothing has been sent yet.
+        </div>
+        <button className="primary" onClick={() => onIndex(true)}>
+          Use this page
+        </button>
+      </section>
+    );
+  }
   const model = e.planned_model;
   const u = page.usage?.find((x) => x.model === model);
   return (
     <section className="card index-card">
       <div className="title">{page.body.title || 'This page'}</div>
       <div>
-        Long page: <b>{e.n_tokens.toLocaleString()}</b> tokens → <b>{e.n_chunks}</b> chunks. Indexing it uses your
-        free embedding quota, so it's your call.
+        Long page: <b>{e.n_tokens.toLocaleString()}</b> tokens → <b>{e.n_chunks}</b> chunks. Nothing has been sent
+        yet. Indexing with embeddings uses your free quota, so it's your call.
       </div>
       <button className="primary" disabled={!model} onClick={() => onIndex(true)}>
         Index with embeddings

@@ -1,0 +1,11 @@
+[
+  {"slug": "wiki-1971-war", "type": "wikipedia (long)", "url": "https://en.wikipedia.org/wiki/India%E2%80%93Pakistan_war_of_1971"},
+  {"slug": "wiki-llm", "type": "wikipedia (long)", "url": "https://en.wikipedia.org/wiki/Large_language_model"},
+  {"slug": "mdn-highlight-api", "type": "technical docs", "url": "https://developer.mozilla.org/en-US/docs/Web/API/CSS_Custom_Highlight_API"},
+  {"slug": "github-pgvector", "type": "github readme", "url": "https://github.com/pgvector/pgvector"},
+  {"slug": "fastapi-sse", "type": "framework tutorial", "url": "https://fastapi.tiangolo.com/tutorial/server-sent-events/"},
+  {"slug": "python-zoneinfo", "type": "language reference", "url": "https://docs.python.org/3/library/zoneinfo.html"},
+  {"slug": "angolaid-rate-limits", "type": "api docs (short, tables)", "url": "https://developer.angolaid.ao/docs/rate-limits"},
+  {"slug": "angolaid-getting-started", "type": "api docs (guide)", "url": "https://developer.angolaid.ao/docs/getting-started"},
+  {"slug": "medium-embeddings-blog", "type": "blog post", "url": "https://medium.com/@saschametzger/what-are-tokens-vectors-and-embeddings-how-do-you-create-them-e2a3e698e037"}
+]

@@ -46,7 +46,8 @@ class Settings(BaseSettings):
     max_page_chars: int = 400_000  # hard cap on what the extension may send
     max_embed_chunks: int = 300  # per page; the rest stays keyword-searchable (BM25)
     query_reserve: int = 50  # per daily-capped model: texts kept free for question embeddings
-    auto_index_small_pages: bool = True  # pages needing no embeddings cost no quota
+    # Privacy (user decision 2026-12-21): nothing is stored until the user clicks, even small pages.
+    auto_index_small_pages: bool = False
 
     def configured(self) -> dict[str, bool]:
         """Which secrets are present (booleans only — safe to expose)."""

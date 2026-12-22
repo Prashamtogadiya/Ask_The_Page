@@ -164,10 +164,17 @@ def _route(monkeypatch, fake):
     monkeypatch.setattr(ctx, "get_embedder", fake.for_model)
 
 
-def test_check_reports_cost_and_auto_index_only_for_free_pages(client, auth):
+def test_check_never_auto_indexes_by_default_privacy(client, auth, monkeypatch):
+    from app.config import get_settings
+
     small = client.post("/v1/pages/check", json=SMALL, headers=auth).json()
-    assert small["indexed"] is None and small["auto_index"] is True
+    assert small["indexed"] is None and small["auto_index"] is False  # nothing stored without a click
     assert small["estimate"]["chunks_to_embed"] == 0
+    monkeypatch.setattr(get_settings(), "auto_index_small_pages", True)  # opt-in still works
+    assert client.post("/v1/pages/check", json=SMALL, headers=auth).json()["auto_index"] is True
+
+
+def test_check_reports_cost_for_big_pages(client, auth):
     big = client.post("/v1/pages/check", json=big_page(), headers=auth).json()
     assert big["auto_index"] is False  # costs quota → needs the user's click
     est = big["estimate"]
