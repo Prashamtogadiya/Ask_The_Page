@@ -26,7 +26,8 @@ async def main() -> int:
             for p in pages:
                 row = await (
                     await conn.execute(
-                        "SELECT title, markdown, n_tokens FROM pages WHERE url LIKE %s ORDER BY created_at DESC LIMIT 1",
+                        "SELECT title, markdown, n_tokens FROM pages WHERE url LIKE %s "
+                        "ORDER BY created_at DESC LIMIT 1",
                         (p["url"].split("#")[0].rstrip("/") + "%",),
                     )
                 ).fetchone()

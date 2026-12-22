@@ -18,6 +18,31 @@ export interface ExtractResult {
 const MAX_CHARS = 300_000;
 const MIN_USEFUL_CHARS = 200;
 
+/** Single-page apps change the URL before they render the new content. Wait until the DOM has been
+ *  quiet for `quietMs` (or `maxMs` passed) so we never extract the previous page's text. */
+function waitForStableDom(quietMs = 400, maxMs = 3000): Promise<void> {
+  return new Promise((resolve) => {
+    let timer = window.setTimeout(done, quietMs);
+    const hardStop = window.setTimeout(done, maxMs);
+    const obs = new MutationObserver(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(done, quietMs);
+    });
+    obs.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+    function done() {
+      obs.disconnect();
+      window.clearTimeout(timer);
+      window.clearTimeout(hardStop);
+      resolve();
+    }
+  });
+}
+
+async function extractWhenStable(): Promise<ExtractResult> {
+  await waitForStableDom();
+  return extractPage();
+}
+
 function extractPage(): ExtractResult {
   const selection = (window.getSelection()?.toString() ?? '').trim().slice(0, 20_000);
   let markdown = '';
@@ -72,5 +97,5 @@ function extractPage(): ExtractResult {
 }
 
 export default defineUnlistedScript(() => {
-  (window as unknown as { __askthepageExtract: typeof extractPage }).__askthepageExtract = extractPage;
+  (window as unknown as { __askthepageExtract: typeof extractWhenStable }).__askthepageExtract = extractWhenStable;
 });

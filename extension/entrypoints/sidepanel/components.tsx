@@ -1,0 +1,489 @@
+// Presentational components for the side panel, built on shadcn/ui (Tailwind + Radix).
+// State and data flow live in App.tsx.
+import { ArrowUp, Check, ChevronRight, Copy, RotateCw, Sparkles, Square, SquarePen } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import rehypeSanitize from 'rehype-sanitize';
+import remarkGfm from 'remark-gfm';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { Textarea } from '@/components/ui/textarea';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import type { Citation, DoneInfo, Estimate, ModelUsage, PageBody } from '@/lib/api';
+import { cn } from '@/lib/utils';
+
+export const MODEL_NAMES: Record<string, string> = {
+  'gemini-embedding-001': 'Gemini 001',
+  'gemini-embedding-2': 'Gemini 2',
+  'jina-embeddings-v5-text-nano': 'Jina',
+};
+
+export function fmtDuration(s: number): string {
+  return s < 90 ? `${Math.max(1, Math.round(s))}s` : `${Math.round(s / 60)} min`;
+}
+
+// ---------------------------------------------------------------- header
+export function Header(props: { backendOk: boolean | null; canReset: boolean; onNewChat: () => void }) {
+  const { backendOk } = props;
+  const label = backendOk ? 'Backend connected' : backendOk === false ? 'Backend offline' : 'Checking backend…';
+  return (
+    <header className="flex h-12 shrink-0 items-center justify-between border-b px-4">
+      <div className="flex items-center gap-2">
+        <span className="grid size-6 place-items-center rounded-md bg-foreground text-background">
+          <Sparkles className="size-3.5" />
+        </span>
+        <span className="text-[15px] font-semibold tracking-tight">AskThePage</span>
+      </div>
+      <div className="flex items-center gap-1">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span
+              className={cn(
+                'mr-1 size-2 rounded-full',
+                backendOk ? 'bg-success' : backendOk === false ? 'bg-destructive' : 'bg-muted-foreground/40',
+              )}
+              aria-label={label}
+            />
+          </TooltipTrigger>
+          <TooltipContent>{label}</TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-sm" disabled={!props.canReset} onClick={props.onNewChat} aria-label="New chat">
+              <SquarePen />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>New chat on this page</TooltipContent>
+        </Tooltip>
+      </div>
+    </header>
+  );
+}
+
+// ---------------------------------------------------------------- page context
+export function PageChip(props: { title: string; favicon?: string; status: React.ReactNode; onRefresh?: () => void }) {
+  return (
+    <div className="mx-3 mt-3 flex items-center gap-3 rounded-lg border bg-card px-3 py-2.5 shadow-xs">
+      {props.favicon ? (
+        <img className="size-[18px] shrink-0 rounded-sm" src={props.favicon} alt="" />
+      ) : (
+        <span className="size-[18px] shrink-0 rounded-sm bg-muted" />
+      )}
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-sm font-medium" title={props.title}>
+          {props.title || 'Untitled page'}
+        </div>
+        <div className="truncate text-xs text-muted-foreground">{props.status}</div>
+      </div>
+      {props.onRefresh && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-sm" onClick={props.onRefresh} aria-label="Re-read this page">
+              <RotateCw />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Re-read this page</TooltipContent>
+        </Tooltip>
+      )}
+    </div>
+  );
+}
+
+export function Elapsed(props: { label: string; startedAt?: number; estSeconds?: number }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const secs = props.startedAt ? Math.round((now - props.startedAt) / 1000) : null;
+  return (
+    <span className="shimmer">
+      {props.label}
+      {secs !== null ? ` ${secs}s` : ''}
+      {props.estSeconds ? ` / ~${fmtDuration(props.estSeconds)}` : ''}
+    </span>
+  );
+}
+
+// ---------------------------------------------------------------- human-in-the-loop indexing card
+export function IndexCard(props: { body: PageBody; estimate: Estimate; usage: ModelUsage[] | null; onIndex: (embed: boolean) => void }) {
+  const e = props.estimate;
+  if (e.chunks_to_embed === 0) {
+    return (
+      <Card className="gap-4 py-5">
+        <CardHeader className="px-5">
+          <CardTitle className="text-[15px]">Use this page?</CardTitle>
+          <CardDescription>Small page ({e.n_tokens.toLocaleString()} tokens). Nothing has been sent yet.</CardDescription>
+        </CardHeader>
+        <CardContent className="px-5">
+          <Button className="w-full" onClick={() => props.onIndex(true)}>
+            Use this page
+          </Button>
+          <p className="mt-2 text-xs text-muted-foreground">Free: no embedding quota needed.</p>
+        </CardContent>
+      </Card>
+    );
+  }
+  const model = e.planned_model;
+  const u = props.usage?.find((x) => x.model === model);
+  return (
+    <Card className="gap-4 py-5">
+      <CardHeader className="px-5">
+        <CardTitle className="text-[15px]">Index this page?</CardTitle>
+        <CardDescription>
+          Long page: {e.n_tokens.toLocaleString()} tokens → {e.n_chunks} chunks. Nothing has been sent yet.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3 px-5">
+        <div>
+          <Button className="w-full" disabled={!model} onClick={() => props.onIndex(true)}>
+            Index with embeddings
+          </Button>
+          <p className="mt-1.5 text-xs text-muted-foreground">
+            {model
+              ? `Best answers · ~${fmtDuration(e.est_seconds)} · ${e.chunks_to_embed} chunks on ${MODEL_NAMES[model] ?? model}` +
+                (u?.remaining != null ? ` (${u.remaining.toLocaleString()} left today)` : ' (prepaid tokens)')
+              : 'All free embedding quotas are used up today (reset: midnight Pacific ≈ 1:30 PM IST).'}
+            {e.partial ? ` Only the first ${e.chunks_to_embed} chunks get embeddings.` : ''}
+          </p>
+        </div>
+        <div>
+          <Button variant="outline" className="w-full" onClick={() => props.onIndex(false)}>
+            Keyword search only
+          </Button>
+          <p className="mt-1.5 text-xs text-muted-foreground">Free and instant · weaker when your words differ from the page's.</p>
+        </div>
+        {props.usage && (
+          <div className="flex flex-wrap items-center gap-1.5 border-t pt-3">
+            <span className="text-xs text-muted-foreground">Today</span>
+            {props.usage.map((x) => {
+              const n = MODEL_NAMES[x.model] ?? x.model;
+              const text = x.exhausted ? `${n}: used up` : x.remaining != null ? `${n}: ${x.remaining.toLocaleString()} left` : `${n}: prepaid`;
+              return (
+                <Badge key={x.model} variant={x.exhausted ? 'outline' : 'secondary'} className={cn(x.exhausted && 'text-muted-foreground')}>
+                  {text}
+                </Badge>
+              );
+            })}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+// ---------------------------------------------------------------- messages
+export interface Msg {
+  id: number;
+  role: 'user' | 'assistant';
+  text: string;
+  status?: string;
+  streaming?: boolean;
+  done?: DoneInfo;
+  error?: string;
+  citations?: Citation[];
+  note?: string;
+}
+
+/** Normalize citation markers into links. Handles [c3], [c3, c5], 【c3】, 【c3†L1-L4】, ［c3］ and \[c3\],
+ *  after removing invisible characters (the model really emitted "[\u200bc54]"). */
+const INVISIBLE = /[\u200b-\u200f\u2060\ufeff\u00ad]/g;
+const CITE = /\\?[[\u3010\uff3b]\s*(c\d+(?:\u2020[^\]\u3011\uff3d]*)?(?:\s*[,;]\s*c\d+(?:\u2020[^\]\u3011\uff3d]*)?)*)\s*\\?[\]\u3011\uff3d]/g;
+
+export function linkCitations(text: string): string {
+  return text
+    .replace(INVISIBLE, '')
+    .replace(CITE, (_m, inner: string) => [...inner.matchAll(/c(\d+)/g)].map((x) => `[c${x[1]}](#cite-${x[1]})`).join(''));
+}
+
+function plainAnswer(text: string): string {
+  return text.replace(INVISIBLE, '').replace(CITE, '').replace(/[ \t]+\n/g, '\n').trim();
+}
+
+function strategyLabel(d: DoneInfo): string {
+  const n = d.context.chunks.length;
+  if (d.context.strategy === 'stuff') return 'whole page';
+  return `${n} excerpt${n === 1 ? '' : 's'} · ${d.context.strategy === 'keyword' ? 'keyword' : 'semantic'} search`;
+}
+
+const section = (c: Citation) => c.heading_path.split(' > ').slice(-1)[0] || 'Page';
+
+export function UserMessage({ text }: { text: string }) {
+  return (
+    <div className="ml-auto max-w-[85%] rounded-2xl rounded-br-md bg-muted px-3.5 py-2 text-[15px] leading-relaxed whitespace-pre-wrap break-words">
+      {text}
+    </div>
+  );
+}
+
+function CiteChip(props: { num: number; cite?: Citation; onClick: () => void }) {
+  const chip = (
+    <button
+      onClick={props.onClick}
+      className="mx-0.5 inline-flex h-[18px] min-w-[18px] translate-y-[-1px] items-center justify-center rounded-full bg-brand-soft px-1.5 align-middle text-[10.5px] font-semibold text-brand no-underline transition-colors hover:bg-brand hover:text-white"
+      aria-label={`Source ${props.num || ''}`}
+    >
+      {props.num || '·'}
+    </button>
+  );
+  if (!props.cite) return chip;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{chip}</TooltipTrigger>
+      <TooltipContent side="top" className="max-w-72 text-left text-xs leading-snug">
+        <div className="mb-0.5 font-semibold">{section(props.cite)}</div>
+        <div className="opacity-90">“{props.cite.quote}”</div>
+        <div className="mt-1 opacity-60">Click to show it on the page</div>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+export function AssistantMessage(props: { msg: Msg; onCite: (chunkNo: number) => void }) {
+  const { msg } = props;
+  const [copied, setCopied] = useState(false);
+  const cites = msg.citations ?? [];
+  const numberOf = (chunkNo: number) => cites.findIndex((c) => c.chunk_no === chunkNo) + 1;
+
+  return (
+    <div className="w-full">
+      {msg.text && (
+        <div
+          className={cn(
+            'prose prose-neutral max-w-none text-[15px] leading-relaxed text-foreground',
+            'prose-p:my-2 prose-ul:my-2 prose-ol:my-2 prose-li:my-0.5 prose-headings:mt-4 prose-headings:mb-2 prose-headings:text-[15.5px] prose-headings:font-semibold',
+            'prose-strong:font-semibold prose-a:text-brand prose-a:no-underline hover:prose-a:underline',
+            'prose-code:rounded prose-code:bg-muted prose-code:px-1 prose-code:py-0.5 prose-code:text-[0.85em] prose-code:font-normal prose-code:before:content-none prose-code:after:content-none',
+            'prose-pre:bg-muted prose-pre:text-foreground prose-pre:text-[13px]',
+            'prose-table:my-0 prose-table:text-[13.5px] prose-th:bg-muted/60 prose-th:px-3 prose-th:py-2 prose-td:px-3 prose-td:py-2',
+            '[&>:first-child]:mt-0 [&>:last-child]:mb-0',
+          )}
+        >
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm]}
+            rehypePlugins={[rehypeSanitize]}
+            components={{
+              a: ({ href, children }) => {
+                const n = href?.match(/^#cite-(\d+)$/)?.[1];
+                if (n !== undefined) {
+                  const chunkNo = Number(n);
+                  return <CiteChip num={numberOf(chunkNo)} cite={cites.find((c) => c.chunk_no === chunkNo)} onClick={() => props.onCite(chunkNo)} />;
+                }
+                return (
+                  <a href={href} target="_blank" rel="noreferrer noopener">
+                    {children}
+                  </a>
+                );
+              },
+              table: ({ children }) => (
+                <div className="not-prose my-3 overflow-x-auto rounded-lg border">
+                  <table className="w-full border-collapse text-[13.5px] [&_td]:border-t [&_td]:px-3 [&_td]:py-2 [&_td]:align-top [&_th]:bg-muted/60 [&_th]:px-3 [&_th]:py-2 [&_th]:text-left [&_th]:font-semibold">
+                    {children}
+                  </table>
+                </div>
+              ),
+            }}
+          >
+            {linkCitations(msg.text)}
+          </ReactMarkdown>
+        </div>
+      )}
+      {msg.status && <div className="shimmer text-sm">{msg.status}</div>}
+      {msg.error && <div className="mt-1 text-sm text-destructive">{msg.error}</div>}
+      {msg.note && <div className="mt-1 text-xs text-muted-foreground">{msg.note}</div>}
+
+      {!msg.streaming && msg.text && (
+        <Collapsible>
+          <div className="mt-2 flex items-center gap-1">
+            {cites.length > 0 && (
+              <CollapsibleTrigger asChild>
+                <Button variant="outline" size="xs" className="group rounded-full text-muted-foreground">
+                  <ChevronRight className="transition-transform group-data-[state=open]:rotate-90" />
+                  {cites.length} source{cites.length === 1 ? '' : 's'}
+                </Button>
+              </CollapsibleTrigger>
+            )}
+            <span className="flex-1" />
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="text-muted-foreground"
+                  aria-label="Copy answer"
+                  onClick={() =>
+                    void navigator.clipboard.writeText(plainAnswer(msg.text)).then(() => {
+                      setCopied(true);
+                      setTimeout(() => setCopied(false), 1500);
+                    })
+                  }
+                >
+                  {copied ? <Check /> : <Copy />}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{copied ? 'Copied' : 'Copy answer'}</TooltipContent>
+            </Tooltip>
+          </div>
+          <CollapsibleContent>
+            <ol className="mt-2 flex flex-col gap-1.5">
+              {cites.map((c, i) => (
+                <li key={c.id}>
+                  <button
+                    onClick={() => props.onCite(c.chunk_no)}
+                    className="flex w-full gap-2.5 rounded-lg border bg-card p-2.5 text-left transition-colors hover:bg-accent"
+                  >
+                    <span className="mt-px grid size-[18px] shrink-0 place-items-center rounded-full bg-brand-soft text-[10.5px] font-semibold text-brand">
+                      {i + 1}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-xs font-medium">{section(c)}</span>
+                      <span className="line-clamp-3 text-xs text-muted-foreground">“{c.quote}”</span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </CollapsibleContent>
+        </Collapsible>
+      )}
+      {msg.done && (
+        <div className="mt-1.5 text-[11.5px] text-muted-foreground/80">
+          {((msg.done.ttft_ms ?? 0) / 1000).toFixed(1)}s to first word · {(msg.done.latency_ms / 1000).toFixed(1)}s total ·{' '}
+          {strategyLabel(msg.done)} · {msg.done.tokens.in?.toLocaleString() ?? '?'}→{msg.done.tokens.out ?? '?'} tokens
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- composer
+export function Composer(props: {
+  value: string;
+  disabled: boolean;
+  busy: boolean;
+  placeholder: string;
+  onChange: (v: string) => void;
+  onSend: () => void;
+  onStop: () => void;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
+  }, [props.value]);
+  return (
+    <form
+      className={cn(
+        'm-3 flex shrink-0 items-end gap-2 rounded-xl border bg-background p-2 pl-3 shadow-xs transition-[color,box-shadow]',
+        'focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/30',
+        props.disabled && 'opacity-60',
+      )}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (props.value.trim()) props.onSend();
+      }}
+    >
+      <Textarea
+        ref={ref}
+        rows={1}
+        value={props.value}
+        placeholder={props.placeholder}
+        disabled={props.disabled}
+        onChange={(e) => props.onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            if (props.value.trim() && !props.busy) props.onSend();
+          }
+        }}
+        className="max-h-[168px] min-h-0 resize-none border-0 bg-transparent px-0 py-1.5 text-[15px] shadow-none focus-visible:ring-0 dark:bg-transparent"
+      />
+      {props.busy ? (
+        <Button type="button" size="icon-sm" className="rounded-full" onClick={props.onStop} aria-label="Stop">
+          <Square className="fill-current" />
+        </Button>
+      ) : (
+        <Button type="submit" size="icon-sm" className="rounded-full" disabled={props.disabled || !props.value.trim()} aria-label="Send">
+          <ArrowUp />
+        </Button>
+      )}
+    </form>
+  );
+}
+
+// ---------------------------------------------------------------- small pieces used by App
+export function Banner({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="mx-3 mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+      {children}
+    </div>
+  );
+}
+
+export function Notice(props: { title: string; description?: string; action?: React.ReactNode; destructive?: boolean }) {
+  return (
+    <Card className="gap-3 py-5">
+      <CardHeader className="px-5">
+        <CardTitle className={cn('text-[15px]', props.destructive && 'text-destructive')}>{props.title}</CardTitle>
+        {props.description && <CardDescription>{props.description}</CardDescription>}
+      </CardHeader>
+      {props.action && <CardContent className="px-5">{props.action}</CardContent>}
+    </Card>
+  );
+}
+
+export function EmptyState(props: { suggestions: string[]; disabled: boolean; onPick: (s: string) => void }) {
+  return (
+    <div className="mt-8 flex flex-col items-center gap-3 text-center">
+      <div className="grid size-10 place-items-center rounded-xl border bg-card shadow-xs">
+        <Sparkles className="size-5 text-brand" />
+      </div>
+      <div>
+        <div className="text-[15px] font-semibold">Ask anything about this page</div>
+        <div className="text-sm text-muted-foreground">Answers cite the page, and you can click a citation to see it.</div>
+      </div>
+      <div className="mt-1 flex flex-wrap justify-center gap-2">
+        {props.suggestions.map((s) => (
+          <Button key={s} variant="outline" size="sm" className="rounded-full font-normal" disabled={props.disabled} onClick={() => props.onPick(s)}>
+            {s}
+          </Button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- token setup
+export function TokenSetup({ onSave }: { onSave: (token: string) => void }) {
+  const [value, setValue] = useState('');
+  return (
+    <main className="flex h-screen flex-col justify-center p-5">
+      <Card className="gap-4 py-6">
+        <CardHeader className="px-6">
+          <CardTitle>Connect AskThePage</CardTitle>
+          <CardDescription>
+            Paste the <code className="rounded bg-muted px-1 py-0.5 text-[0.85em]">API_TOKEN</code> value from{' '}
+            <code className="rounded bg-muted px-1 py-0.5 text-[0.85em]">backend\.env</code>. It lets this extension, and
+            only this extension, use your local backend.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3 px-6">
+          <input
+            type="password"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            placeholder="API_TOKEN"
+            className="h-9 w-full rounded-md border bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          />
+          <Button disabled={value.trim().length < 16} onClick={() => onSave(value)}>
+            Save
+          </Button>
+        </CardContent>
+      </Card>
+    </main>
+  );
+}

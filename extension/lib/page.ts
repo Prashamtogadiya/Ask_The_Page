@@ -8,6 +8,7 @@ export interface ActiveTab {
   id: number;
   url: string;
   title: string;
+  favIconUrl?: string;
 }
 
 const RESTRICTED_PREFIXES = ['chrome://', 'chrome-extension://', 'edge://', 'about:', 'view-source:', 'devtools://'];
@@ -29,7 +30,7 @@ export function classifyUrl(url: string): PageKind {
 export async function getActiveTab(): Promise<ActiveTab | null> {
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id) return null;
-  return { id: tab.id, url: tab.url ?? '', title: tab.title ?? '' };
+  return { id: tab.id, url: tab.url ?? '', title: tab.title ?? '', favIconUrl: tab.favIconUrl };
 }
 
 const ALL_URLS = { origins: ['<all_urls>'] };
@@ -46,7 +47,8 @@ export async function extractFromTab(tabId: number): Promise<ExtractResult> {
     await browser.scripting.executeScript({ target: { tabId }, files: ['/extract.js'] });
     const [res] = await browser.scripting.executeScript({
       target: { tabId },
-      func: () => (window as unknown as { __askthepageExtract: () => unknown }).__askthepageExtract(),
+      // returns a Promise: Chrome waits for it (the extractor first waits for the page to stop changing)
+      func: () => (window as unknown as { __askthepageExtract: () => Promise<unknown> }).__askthepageExtract(),
     });
     if (!res?.result) throw new Error('The page returned no content');
     return res.result as ExtractResult;

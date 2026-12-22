@@ -15,7 +15,7 @@ def _groq_chat(model: str | None = None) -> BaseChatModel:
         api_key=s.groq_api_key.get_secret_value() if s.groq_api_key else None,
         reasoning_effort="low",  # reasoning tokens count toward the 8K tokens/minute budget
         max_tokens=s.max_output_tokens,
-        max_retries=1,
+        max_retries=0,  # 429s are handled by the caller, which tells the user it is waiting
         timeout=60,
     )
 

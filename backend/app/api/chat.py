@@ -6,6 +6,7 @@ Week 3 moves this flow into a LangGraph graph (route → retrieve → answer →
 SSE events: status · token · citations · warning · done · error   (contract: PROJECT_PLAN.md §10)
 """
 
+import asyncio
 import logging
 import time
 from collections.abc import AsyncIterable
@@ -26,6 +27,8 @@ from app.retrieval.context import build_context
 
 log = logging.getLogger("askthepage.chat")
 router = APIRouter(prefix="/v1", tags=["chat"], dependencies=[Depends(verify_token)])
+MAX_RATE_LIMIT_WAITS = 2
+MAX_WAIT_S = 65.0
 
 
 class ChatRequest(BaseModel):
@@ -74,28 +77,31 @@ async def chat(req: ChatRequest) -> AsyncIterable[ServerSentEvent]:
     ttft: float | None = None
     usage: dict = {}
     answer = ""
-    try:
-        async for chunk in get_chat_model(s.answer_model).astream(messages):
-            text = chunk.content if isinstance(chunk.content, str) else ""
-            if text:
-                if ttft is None:
-                    ttft = time.perf_counter() - t0
-                answer += text
-                yield ServerSentEvent(event="token", data={"text": text})
-            if getattr(chunk, "usage_metadata", None):
-                usage = dict(chunk.usage_metadata)
-    except groq.RateLimitError as e:
-        retry_after = e.response.headers.get("retry-after") if e.response is not None else None
-        yield _error(
-            "rate_limited",
-            "Groq free-tier limit reached. Try again shortly.",
-            retry_after_s=float(retry_after) if retry_after else None,
-        )
-        return
-    except Exception as e:  # never leak a stack trace to the client
-        log.exception("chat failed")
-        yield _error("llm_error", f"The model call failed ({type(e).__name__}).")
-        return
+    for attempt in range(MAX_RATE_LIMIT_WAITS + 1):
+        try:
+            async for chunk in get_chat_model(s.answer_model).astream(messages):
+                text = chunk.content if isinstance(chunk.content, str) else ""
+                if text:
+                    if ttft is None:
+                        ttft = time.perf_counter() - t0
+                    answer += text
+                    yield ServerSentEvent(event="token", data={"text": text})
+                if getattr(chunk, "usage_metadata", None):
+                    usage = dict(chunk.usage_metadata)
+            break
+        except groq.RateLimitError as e:
+            header = e.response.headers.get("retry-after") if e.response is not None else None
+            wait = float(header) if header else 10.0
+            # Groq's free tier allows 8K tokens/minute; one question uses ~3.5K, so bursts hit it.
+            if answer or attempt == MAX_RATE_LIMIT_WAITS or wait > MAX_WAIT_S:
+                yield _error("rate_limited", "Groq free-tier limit reached. Try again shortly.", retry_after_s=wait)
+                return
+            yield _status(f"Free-tier rate limit reached — waiting {wait:.0f}s…", "answer")
+            await asyncio.sleep(wait + 0.5)
+        except Exception as e:  # never leak a stack trace to the client
+            log.exception("chat failed")
+            yield _error("llm_error", f"The model call failed ({type(e).__name__}).")
+            return
 
     cites, invalid = extract_citations(answer, ctx.chunks)
     yield ServerSentEvent(event="citations", data=as_dicts(cites))

@@ -1,0 +1,47 @@
+// Dev tool: render the side-panel components with sample data to static HTML for a visual check.
+// Run: pnpm dlx tsx scripts/preview-ui.tsx <out.html> [dark]
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { TooltipProvider } from '../components/ui/tooltip';
+import { AssistantMessage, Composer, EmptyState, Header, IndexCard, PageChip, UserMessage } from '../entrypoints/sidepanel/components';
+
+const cites = [
+  { id: 'c54', chunk_no: 54, heading_path: 'War > Surrender', quote: 'The Instrument of Surrender was signed on 16 December 1971 at the Ramna Race Course in Dhaka.' },
+  { id: 'c52', chunk_no: 52, heading_path: 'War > Ceasefire', quote: 'Hostilities officially ended at 14:30 GMT on 17 December.' },
+];
+const answer = `The war ended with a ceasefire on **17 December 1971** [\u200bc52], one day after the surrender [c54].
+
+| Event | Date | Place |
+|---|---|---|
+| Instrument of Surrender | 16 Dec 1971 | Dhaka [c54] |
+| Ceasefire | 17 Dec 1971 | Western front [c52] |
+
+- Signed by **Lt Gen Jagjit Singh Aurora** and **Lt Gen A. A. K. Niazi** [c54].`;
+const html = renderToStaticMarkup(
+  <TooltipProvider><main className="flex flex-col bg-background">
+    <Header backendOk={true} canReset={true} onNewChat={() => {}} />
+    <PageChip favicon="https://en.wikipedia.org/static/favicon/wikipedia.ico" title="India–Pakistan war of 1971 - Wikipedia" status={<span><span className="ok-text">Ready</span> · 71,730 tokens · semantic search · Gemini 2</span>} onRefresh={() => {}} />
+    <section className="flex flex-col gap-5 px-4 py-4">
+      <EmptyState suggestions={['Summarize this page', 'Key takeaways', 'Make a table of the main facts']} disabled={false} onPick={() => {}} />
+      <UserMessage text="When did the war end and who signed the surrender? Put it in a table." />
+      <AssistantMessage onCite={() => {}} msg={{ id: 1, role: 'assistant', text: answer, citations: cites,
+        done: { latency_ms: 4300, retrieve_ms: 900, ttft_ms: 2400, tokens: { in: 3378, out: 184 }, model: 'x',
+                context: { strategy: 'rag', chunks: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], tokens: 2900 } } }} />
+      <IndexCard body={{ url: '', title: 'x', markdown: '', content_hash: '', source_type: 'html', metadata: {} }}
+        estimate={{ n_tokens: 46868, n_chunks: 165, strategy: 'rag', chunks_to_embed: 165, planned_model: 'gemini-embedding-2', est_seconds: 160, partial: false }}
+        usage={[{ model: 'gemini-embedding-001', used: 0, limit: 1000, remaining: 0, exhausted: true },
+                { model: 'gemini-embedding-2', used: 250, limit: 1000, remaining: 750, exhausted: false },
+                { model: 'jina-embeddings-v5-text-nano', used: 0, limit: null, remaining: null, exhausted: false }]}
+        onIndex={() => {}} />
+    </section>
+    <Composer value="" busy={false} disabled={false} placeholder="Ask about this page…" onChange={() => {}} onSend={() => {}} onStop={() => {}} />
+  </main></TooltipProvider>,
+);
+// use the compiled Tailwind CSS from the real build (run `pnpm build` first)
+const assetsDir = '.output/chrome-mv3/assets';
+const cssFile = readdirSync(assetsDir).find((f) => f.startsWith('sidepanel') && f.endsWith('.css'));
+const css = readFileSync(`${assetsDir}/${cssFile}`, 'utf8');
+const out = process.argv[2] ?? 'preview.html';
+writeFileSync(out, `<!doctype html><html><head><meta charset="utf-8"><style>${css}
+body{width:400px;border-right:1px solid #ddd}</style></head><body>${html}</body></html>`);
+console.log('wrote', out);

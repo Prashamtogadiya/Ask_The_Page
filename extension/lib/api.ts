@@ -68,7 +68,7 @@ export interface DoneInfo {
   retrieve_ms: number;
   ttft_ms: number | null;
   tokens: { in: number | null; out: number | null };
-  context: { strategy: 'stuff' | 'rag'; chunks: number[]; tokens: number };
+  context: { strategy: 'stuff' | 'rag' | 'keyword'; chunks: number[]; tokens: number };
   model: string;
 }
 

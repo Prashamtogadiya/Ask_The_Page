@@ -241,3 +241,37 @@ def test_keyword_only_indexing_uses_no_embeddings(client, auth, fake_llm, isolat
     events = dict(ask(client, auth, r["page_id"], "How much does the Pro plan cost per month, is SSO included?"))
     assert events["done"]["context"]["strategy"] == "keyword"
     assert "twelve dollars per month" in fake_llm[0][1].content
+
+
+def test_groq_rate_limit_waits_and_tells_the_user(client, auth, monkeypatch):
+    import groq
+    import httpx
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.messages import AIMessage
+
+    import app.agent.llm as llm_module
+    import app.api.chat as chat_module
+
+    calls = {"n": 0}
+
+    def factory(model=None):
+        calls["n"] += 1
+        if calls["n"] == 1:  # first attempt: 429 with retry-after
+            resp = httpx.Response(429, headers={"retry-after": "0.01"}, request=httpx.Request("POST", "https://x"))
+
+            class Limited:
+                async def astream(self, *_a, **_k):
+                    raise groq.RateLimitError("limit", response=resp, body=None)
+                    yield  # pragma: no cover
+
+            return Limited()
+        return GenericFakeChatModel(messages=iter([AIMessage(content="Fine now [c0].")]))
+
+    monkeypatch.setattr(llm_module, "chat_model_factory", factory)
+    real_sleep = chat_module.asyncio.sleep
+    monkeypatch.setattr(chat_module.asyncio, "sleep", lambda _s: real_sleep(0))
+    page_id = client.post("/v1/pages/ingest", json=SMALL, headers=auth).json()["page_id"]
+    events = ask(client, auth, page_id, "q")
+    statuses = [d["message"] for n, d in events if n == "status"]
+    assert any("rate limit" in m.lower() for m in statuses)
+    assert events[-1][0] == "done" and calls["n"] == 2

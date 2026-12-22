@@ -1,4 +1,5 @@
 import { defineConfig } from 'wxt';
+import tailwindcss from '@tailwindcss/vite';
 
 function escapeNoncharacters() {
   // Escape ONLY Unicode noncharacters (U+FDD0–FDEF, U+xFFFE/xFFFF incl. astral ones as surrogate
@@ -34,7 +35,7 @@ export default defineConfig({
   modules: ['@wxt-dev/module-react'],
   // Chrome refuses to inject script files containing Unicode "noncharacters" (e.g. a raw U+FFFF
   // inside a library regex): "Could not load file … It isn't UTF-8 encoded".
-  vite: () => ({ plugins: [escapeNoncharacters()] }),
+  vite: () => ({ plugins: [tailwindcss(), escapeNoncharacters()] }),
   manifest: {
     name: 'AskThePage',
     description: 'Ask questions about any web page and get answers with citations.',

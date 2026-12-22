@@ -1,7 +1,8 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import App from './App';
-import './style.css';
+import '@/assets/globals.css';
 
 /** Shows a readable error instead of a blank panel if rendering ever crashes. */
 class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { error: Error | null }> {
@@ -18,12 +19,14 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { err
   override render() {
     if (!this.state.error) return this.props.children;
     return (
-      <main className="panel">
-        <section className="card warn">
+      <main className="p-4">
+        <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm">
           <b>Something went wrong in the panel.</b>
-          <pre style={{ whiteSpace: 'pre-wrap', fontSize: 11 }}>{String(this.state.error)}</pre>
-          <button onClick={() => location.reload()}>Reload panel</button>
-        </section>
+          <pre className="mt-2 text-xs whitespace-pre-wrap">{String(this.state.error)}</pre>
+          <button className="mt-2 rounded-md border px-3 py-1 text-xs" onClick={() => location.reload()}>
+            Reload panel
+          </button>
+        </div>
       </main>
     );
   }
@@ -32,7 +35,9 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { err
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ErrorBoundary>
-      <App />
+      <TooltipProvider delayDuration={200}>
+        <App />
+      </TooltipProvider>
     </ErrorBoundary>
   </React.StrictMode>,
 );
