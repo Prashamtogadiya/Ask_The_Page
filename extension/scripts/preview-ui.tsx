@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { TooltipProvider } from '../components/ui/tooltip';
-import { AssistantMessage, Composer, EmptyState, Header, IndexCard, PageChip, UserMessage } from '../entrypoints/sidepanel/components';
+import { AssistantMessage, Composer, EmptyState, Header, IndexCard, PageChip, SelectionChip, UserMessage } from '../entrypoints/sidepanel/components';
 
 const cites = [
   { id: 'c54', chunk_no: 54, heading_path: 'War > Surrender', quote: 'The Instrument of Surrender was signed on 16 December 1971 at the Ramna Race Course in Dhaka.' },
@@ -21,6 +21,10 @@ const html = renderToStaticMarkup(
   <TooltipProvider><main className="flex flex-col bg-background">
     <Header backendOk={true} canReset={true} onNewChat={() => {}} />
     <PageChip favicon="https://en.wikipedia.org/static/favicon/wikipedia.ico" title="India–Pakistan war of 1971 - Wikipedia" status={<span><span className="ok-text">Ready</span> · 71,730 tokens · semantic search · Gemini 2</span>} onRefresh={() => {}} />
+    {[false, true].map((open) => (
+      <SelectionChip key={String(open)} defaultOpen={open} onClear={() => {}} onRetry={() => {}} selection={{ tabId: 1, url: 'https://x', title: 'x', truncated: false, at: 1, status: 'ready', pageId: 'p',
+        text: Array.from({ length: 12 }, (_, i) => `Paragraph ${i + 1}: similarly to other sequence transduction models, we use learned embeddings to convert the input tokens and output tokens to vectors of dimension d_model.`).join('\n\n') }} />
+    ))}
     <section className="flex flex-col gap-5 px-4 py-4">
       <EmptyState suggestions={['Summarize this page', 'Key takeaways', 'Make a table of the main facts']} disabled={false} onPick={() => {}} />
       <UserMessage text="When did the war end and who signed the surrender? Put it in a table." />

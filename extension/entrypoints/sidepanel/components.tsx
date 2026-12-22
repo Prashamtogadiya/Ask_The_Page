@@ -1,6 +1,6 @@
 // Presentational components for the side panel, built on shadcn/ui (Tailwind + Radix).
 // State and data flow live in App.tsx.
-import { AlertCircle, AlertTriangle, ArrowUp, Check, ChevronRight, Clock, Copy, LocateFixed, TextSelect, X, RotateCw, Sparkles, Square, SquarePen, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { AlertCircle, AlertTriangle, ArrowUp, Check, ChevronDown, ChevronRight, Clock, Copy, LocateFixed, TextSelect, X, RotateCw, Sparkles, Square, SquarePen, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
@@ -14,6 +14,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupText, InputGroupTextarea } from '@/components/ui/input-group';
 import { Message, MessageContent, MessageFooter } from '@/components/ui/message';
+import { ScrollArea } from '@/components/ui/scroll-area';
 import { useMessageScroller } from '@/components/ui/message-scroller';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { Citation, DoneInfo, Estimate, ModelUsage, PageBody } from '@/lib/api';
@@ -590,34 +591,54 @@ export function Composer(props: {
 // ---------------------------------------------------------------- ask about selection
 export type SelectionView = PendingSelection & { status: 'loading' | 'ready' | 'error'; pageId?: string; error?: string };
 
-export function SelectionChip(props: { selection: SelectionView; onClear: () => void; onRetry: () => void }) {
+/** Collapsible (shadcn): a 2-line preview of the selection; expand to read all of it. */
+export function SelectionChip(props: { selection: SelectionView; onClear: () => void; onRetry: () => void; defaultOpen?: boolean }) {
   const s = props.selection;
+  const [open, setOpen] = useState(props.defaultOpen ?? false);
   const words = wordCount(s.text);
   return (
-    <div className="mx-3 mt-2 rounded-lg border border-brand/25 bg-brand-soft/50 px-3 py-2">
-      <div className="flex items-center gap-2 text-xs">
+    <Collapsible open={open} onOpenChange={setOpen} className="mx-3 mt-2 rounded-lg border border-brand/25 bg-brand-soft/50">
+      <div className="flex items-center gap-1 py-1 pr-1 pl-3">
         <TextSelect className="size-3.5 shrink-0 text-brand" />
-        <span className={cn('font-medium text-brand', s.status === 'loading' && 'shimmer')}>
-          {s.status === 'loading' ? 'Preparing your selection…' : s.status === 'error' ? "Couldn't use the selection" : 'Asking about your selection'}
-        </span>
-        <span className="truncate text-muted-foreground">
-          · {words.toLocaleString()} word{words === 1 ? '' : 's'}
-          {s.truncated ? ' (trimmed to the first 100,000 characters)' : ''}
-        </span>
+        <CollapsibleTrigger asChild>
+          <Button
+            variant="ghost"
+            size="xs"
+            className="group min-w-0 flex-1 justify-start gap-1.5 px-1.5 font-normal hover:bg-brand-soft"
+            aria-label={open ? 'Hide the selected text' : 'Show the selected text'}
+          >
+            <span className={cn('font-medium text-brand', s.status === 'loading' && 'shimmer')}>
+              {s.status === 'loading' ? 'Preparing your selection…' : s.status === 'error' ? "Couldn't use the selection" : 'Asking about your selection'}
+            </span>
+            <span className="truncate text-muted-foreground">
+              · {words.toLocaleString()} word{words === 1 ? '' : 's'}
+              {s.truncated ? ' (trimmed)' : ''}
+            </span>
+            <ChevronDown className="ml-auto text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
+          </Button>
+        </CollapsibleTrigger>
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon-sm" className="ml-auto size-6 text-muted-foreground" onClick={props.onClear} aria-label="Back to the whole page">
+            <Button variant="ghost" size="icon-sm" className="size-6 shrink-0 text-muted-foreground" onClick={props.onClear} aria-label="Back to the whole page">
               <X />
             </Button>
           </TooltipTrigger>
           <TooltipContent>Back to the whole page</TooltipContent>
         </Tooltip>
       </div>
-      <blockquote className="mt-1 line-clamp-2 border-l-2 border-brand/40 pl-2 text-xs leading-relaxed text-muted-foreground">
-        {s.text}
-      </blockquote>
+      {!open && (
+        <p className="mx-3 mb-2 line-clamp-2 border-l-2 border-brand/40 pl-2 text-xs leading-relaxed text-muted-foreground">{s.text}</p>
+      )}
+      <CollapsibleContent>
+        <ScrollArea className="mx-3 mb-2 border-l-2 border-brand/40 [&_[data-slot=scroll-area-viewport]]:max-h-60">
+          <p className="pr-3 pl-2 text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground">{s.text}</p>
+          {s.truncated && (
+            <p className="mt-1.5 pl-2 text-[11px] text-muted-foreground/80">Trimmed to the first 100,000 characters.</p>
+          )}
+        </ScrollArea>
+      </CollapsibleContent>
       {s.status === 'error' && (
-        <div className="mt-1.5 flex items-center gap-2 text-xs text-destructive">
+        <div className="mx-3 mb-2 flex items-center gap-2 text-xs text-destructive">
           <span className="min-w-0 flex-1 truncate" title={s.error}>
             {s.error}
           </span>
@@ -626,7 +647,7 @@ export function SelectionChip(props: { selection: SelectionView; onClear: () => 
           </Button>
         </div>
       )}
-    </div>
+    </Collapsible>
   );
 }
 
