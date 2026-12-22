@@ -37,6 +37,18 @@ Decisions, each backed by the table:
 Small chunks help first-stage ranking. Once the reranker re-reads the candidates, the size no longer matters.
 **Keep 400**: the same final quality as 200 with about half the embedding quota, and smaller rerank inputs than 600.
 
+### Embedding model (E12), chunk size 400
+
+| Embeddings | Vector Hit@1 / Hit@5 / MRR | Hybrid Hit@1 / MRR | Hybrid + rerank Hit@1 / Hit@5 / MRR |
+|---|---|---|---|
+| **gemini-embedding-001** (first in the chain) | **0.86 / 1.00 / 0.91** | 0.75 / 0.85 | 0.96 / 1.00 / 0.98 |
+| gemini-embedding-2 | 0.82 / 0.96 / 0.90 | 0.82 / 0.89 | 0.96 / 1.00 / 0.98 |
+| jina-embeddings-v5-text-nano | 0.68 / 0.93 / 0.80 | 0.71 / 0.83 | 0.96 / 1.00 / 0.98 |
+
+Gemini 001 is the strongest first stage, which supports the fallback order 001 → 2 → Jina.
+With 001 alone, hybrid scored below pure vector (0.85 vs 0.91 MRR). BM25 adds noise to a strong embedding model.
+Reranking makes all three equal, so the embedding choice matters mainly when Jina rerank is unavailable.
+
 ## Answer quality (first 23 of 34 questions; the rest hit Groq's free daily token cap)
 
 | Metric | Result |
@@ -50,11 +62,10 @@ Small chunks help first-stage ranking. Once the reranker re-reads the candidates
 
 Caveats:
 - A small set (one question ≈ 4–5 points).
-- An AI wrote the questions (to be reviewed by a human).
+- The questions are synthetic (drafted automatically) and still need a human review.
 - The judge isn't calibrated yet: compare it with your own grades in `*_judge_calibration.csv`.
 - Latency from this run is not meaningful, because it includes rate-limit waits.
 
 Pending:
 - The 11 remaining questions (after Groq's daily reset).
-- E12: Gemini vs Jina embeddings (after the Gemini quota reset).
 - Judge calibration.
