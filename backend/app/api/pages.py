@@ -19,6 +19,7 @@ from app.ingestion.embed import QuotaExhaustedError
 from app.ingestion.pdf import MAX_PDF_BYTES, PdfError, pdf_to_markdown
 from app.ingestion.quota import today_pt, usage_snapshot
 from app.ingestion.service import content_hash_of, estimate, ingest_page
+from app.ingestion.youtube import YouTubeError, fetch_transcript, video_id_from_url
 from app.repository import PageRecord, get_repository
 
 router = APIRouter(prefix="/v1", tags=["pages"], dependencies=[Depends(verify_token)])
@@ -161,6 +162,43 @@ async def extract_pdf(request: Request, filename: str = Query(default="", max_le
     except TimeoutError as e:
         raise _pdf_error(422, "pdf_timeout", "Reading this PDF took too long.") from e
     return PdfOut(**result.__dict__)
+
+
+YOUTUBE_TIMEOUT_S = 30
+
+
+class YouTubeIn(BaseModel):
+    url: str = Field(max_length=4096)
+    languages: list[str] = Field(default_factory=list, max_length=5)  # e.g. the browser's language
+
+
+class YouTubeOut(BaseModel):
+    video_id: str
+    canonical_url: str
+    markdown: str
+    language: str
+    language_code: str
+    is_generated: bool
+    duration_s: int
+    n_segments: int
+
+
+@router.post("/youtube/transcript", response_model=YouTubeOut)
+async def youtube_transcript(body: YouTubeIn) -> YouTubeOut:
+    """Video URL → transcript Markdown with "## m:ss" sections. Nothing is stored.
+    422 codes: invalid_video, video_unavailable, no_transcript, blocked (the last two → the panel falls
+    back to the page's title and description)."""
+    video_id = video_id_from_url(body.url)
+    if not video_id:
+        raise HTTPException(422, detail={"code": "invalid_video", "message": "That isn't a YouTube video link."})
+    langs = [code[:20] for code in body.languages if code and code.strip()]
+    try:
+        t = await asyncio.wait_for(run_in_threadpool(fetch_transcript, video_id, langs), YOUTUBE_TIMEOUT_S)
+    except YouTubeError as e:
+        raise HTTPException(422, detail={"code": e.code, "message": e.message}) from e
+    except TimeoutError as e:
+        raise HTTPException(422, detail={"code": "blocked", "message": "YouTube took too long to answer."}) from e
+    return YouTubeOut(canonical_url=f"https://www.youtube.com/watch?v={video_id}", **t.__dict__)
 
 
 @router.delete("/pages/{page_id}")
