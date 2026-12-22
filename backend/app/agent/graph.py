@@ -26,13 +26,21 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
+from langgraph.types import interrupt
 
 from app.agent import llm as llm_helpers
-from app.agent.citations import CITE_RE, clean_invisible, extract_citations
-from app.agent.prompts import build_chitchat_messages, build_messages, format_context
+from app.agent.citations import CITE_RE, clean_invisible, extract_citations, extract_web_citations, strip_all_citations
+from app.agent.prompts import (
+    build_chitchat_messages,
+    build_messages,
+    build_web_messages,
+    format_context,
+    format_web_results,
+)
 from app.config import get_settings
 from app.repository import ChunkRecord, PageRecord
 from app.retrieval.context import build_context
+from app.tools.web_search import WebSearchError, clean_query, web_search, web_search_available
 
 log = logging.getLogger("askthepage.graph")
 
@@ -61,7 +69,7 @@ class AgentState(TypedDict, total=False):
     page: dict  # the page record, loaded once by the endpoint (no DB round trip per node)
     question: str
     search_query: str
-    route: str  # page_qa | summarize | chitchat
+    route: str  # page_qa | summarize | chitchat | web
     route_source: str  # rules | llm | fallback
     chunks: list[dict]  # retrieved excerpts (serializable for the checkpointer)
     strategy: str  # stuff | rag | hybrid | keyword | summary
@@ -75,6 +83,11 @@ class AgentState(TypedDict, total=False):
     retry: bool
     citations: list[dict]
     warnings: list[dict]
+    # web search (week 5): offered when the page doesn't answer, run only after the user approves
+    web_reason: str  # asked | page_doesnt_say
+    web_query: str
+    web_decision: str  # approved | rejected
+    web_results: list[dict]  # {id: "w1", title, url, content}
 
 
 # ---------------------------------------------------------------- routing rules
@@ -87,12 +100,33 @@ _SUMMARY = re.compile(r"\b(summari[sz]e|summary|tl;?dr|overview|key (points|take
 _META = re.compile(r"\b(next page|move on|you|your|this chat|anything else|what (else|more)|help me)\b", re.I)
 _FOLLOWUP = re.compile(r"\b(it|its|that|this|they|them|those|these|again|more|why|simpler|elaborate|explain)\b", re.I)
 _ABSTAIN = re.compile(r"this page doesn['’]t say", re.I)
+# Explicit requests to search the web. "search this page for X" must NOT match.
+_WEB = re.compile(
+    r"\b(search|look\s*(it|this|that)?\s*up|google|check|find)\b[^.?!]{0,40}?\b(the\s+)?(web|internet|online)\b"
+    r"|\b(on|from|across)\s+the\s+(web|internet)\b|\bthe\s+(web|internet)\s+says?\b|\bweb\s+search\b|^\s*google\b",
+    re.I,
+)
+_WEB_COMMAND = re.compile(
+    r"^\s*(please\s+)?(can|could|would)?\s*(you\s+)?(please\s+)?"
+    r"(do\s+a\s+web\s+search|search|look\s*(it|this|that)?\s*up|google|check|find)"
+    r"(\s+(on\s+)?(the\s+)?(web|internet|online))?(\s+(for|about))?\s*[:,]?\s*",
+    re.I,
+)
+_WEB_TAIL = re.compile(r"\s*(\b(on|in|from|across)\s+(the\s+)?(web|internet)|\bonline)\s*[?.!]*\s*$", re.I)
+
+
+def web_query_from(question: str) -> str:
+    """'search the web for pgvector 0.8 release date' → 'pgvector 0.8 release date'."""
+    q = _WEB_TAIL.sub("", _WEB_COMMAND.sub("", question)).strip(" ?.!")
+    return clean_query(q)
 
 
 def rule_route(question: str) -> str | None:
     """None = ambiguous → ask the small model."""
     if _CHITCHAT.match(question):
         return "chitchat"
+    if _WEB.search(question):
+        return "web"
     if _SUMMARY.search(question):
         return "summarize"
     if len(question.split()) <= 10 and _META.search(question):
@@ -176,6 +210,10 @@ async def guard(state: AgentState) -> dict:
         "usage": {},
         "model": "",
         "chunks": [],
+        "web_reason": "",
+        "web_query": "",
+        "web_decision": "",
+        "web_results": [],
     }
 
 
@@ -188,6 +226,9 @@ async def route(state: AgentState) -> dict:
         except Exception as e:  # router must never block answering
             log.warning("router LLM failed (%s); defaulting to page_qa", type(e).__name__)
             decision, source = "page_qa", "fallback"
+    if decision == "web" and not web_search_available():
+        warning = {"type": "web_unavailable", "message": "Web search isn't set up, so this answer uses the page only."}
+        return {"route": "page_qa", "route_source": source, "warnings": [warning]}
     return {"route": decision, "route_source": source}
 
 
@@ -290,8 +331,111 @@ async def finalize(state: AgentState) -> dict:
     }
 
 
+async def plan_search(state: AgentState) -> dict:
+    """Work out the query to propose. Separate from offer_search, which re-runs from the top on resume."""
+    if state["route"] == "web":
+        query = web_query_from(state["question"])
+        history = state.get("messages", [])
+        if history and (not query or needs_rewrite(query)):
+            try:  # "search the web for it" → a standalone query from the conversation
+                query = web_query_from(await llm_helpers.rewrite_query(state["question"], history))
+            except Exception as e:
+                log.warning("search query rewrite failed (%s); using the question", type(e).__name__)
+        return {"web_reason": "asked", "web_query": query or clean_query(state["question"])}
+    return {"web_reason": "page_doesnt_say", "web_query": clean_query(state.get("search_query") or state["question"])}
+
+
+async def offer_search(state: AgentState) -> dict:
+    """Human in the loop: pause until the user approves (possibly editing) or declines the search.
+    Must stay side-effect free before interrupt(): the node runs again from the top on resume."""
+    decision = interrupt({"kind": "web_search", "query": state["web_query"], "reason": state["web_reason"]})
+    if not isinstance(decision, dict) or decision.get("action") != "approve":
+        return {"web_decision": "rejected"}
+    query = clean_query(str(decision.get("query") or "")) or state["web_query"]
+    return {"web_decision": "approved", "web_query": query}
+
+
+def _emit_text(text: str) -> None:
+    """Send non-LLM answer text to the client as tokens (e.g. why the web search failed)."""
+    get_stream_writer()({"type": "text", "text": text})
+
+
+async def search_web(state: AgentState) -> dict:
+    query = state["web_query"]
+    _status(f"Searching the web for “{query}”…", "search_web")
+    try:
+        results = await web_search(query, get_settings().web_max_results)
+    except WebSearchError as e:
+        log.warning("web search failed: %s (%s)", e.code, e.message)
+        text = f"I couldn't search the web: {e.message}"
+        _emit_text(text)
+        return {"web_results": [], "answer": text, "model": "", "usage": {}}
+    if not results:
+        text = f"The web search found nothing for “{query}”."
+        _emit_text(text)
+        return {"web_results": [], "answer": text, "model": "", "usage": {}}
+    return {"web_results": [asdict(r) for r in results]}
+
+
+async def answer_web(state: AgentState, config: RunnableConfig) -> dict:
+    results = state["web_results"]
+    _status(f"Answering from {len(results)} web result(s)…", "answer_web")
+    msgs = build_web_messages(
+        question=state["question"], query=state["web_query"], results=results, history=state.get("messages", [])
+    )
+    text, usage, model = await _stream_llm(
+        llm_helpers.get_chat_model(get_settings().answer_model), msgs, config, "answer_web"
+    )
+    verdict, warnings = "skipped", []
+    if get_settings().verify_answers and text.strip() and "web results don't say" not in text.lower():
+        _status("Checking the answer against the sources…", "answer_web")
+        try:
+            v = await llm_helpers.verify_answer(state["question"], text, format_web_results(results))
+            verdict = v.verdict
+            if v.verdict != "supported":
+                warnings.append(
+                    {
+                        "type": "low_confidence",
+                        "message": "Parts of this answer may not be supported by the web results.",
+                    }
+                )
+        except Exception as e:
+            log.warning("web answer verifier failed (%s); left unchecked", type(e).__name__)
+            verdict = "unchecked"
+    return {"answer": text, "usage": usage, "model": model, "verdict": verdict, "warnings": warnings}
+
+
+async def finalize_web(state: AgentState) -> dict:
+    text = state.get("answer", "")
+    cites, invalid = extract_web_citations(text, state.get("web_results", []))
+    warnings = list(state.get("warnings", []))
+    if invalid:
+        warnings.append({"type": "invalid_citations", "message": f"Ignored unknown citations: {invalid}"})
+    memory = [AIMessage(strip_all_citations(text))]
+    if state["route"] == "web":  # the question itself wasn't stored by a page turn
+        memory.insert(0, HumanMessage(state["question"]))
+    return {"citations": cites, "warnings": warnings, "messages": memory, "strategy": "web"}
+
+
 def _after_route(state: AgentState) -> str:
-    return "direct_reply" if state["route"] == "chitchat" else "retrieve"
+    if state["route"] == "chitchat":
+        return "direct_reply"
+    return "plan_search" if state["route"] == "web" else "retrieve"
+
+
+def _after_finalize(state: AgentState) -> str:
+    """The page didn't answer → offer a web search (only for questions about facts, when set up)."""
+    if state["route"] == "page_qa" and web_search_available() and _ABSTAIN.search(state.get("answer", "")):
+        return "plan_search"
+    return END
+
+
+def _after_offer(state: AgentState) -> str:
+    return "search_web" if state.get("web_decision") == "approved" else END
+
+
+def _after_search(state: AgentState) -> str:
+    return "answer_web" if state.get("web_results") else "finalize_web"
 
 
 def _after_verify(state: AgentState) -> str:
@@ -307,14 +451,26 @@ def build_graph(checkpointer: Any):
     g.add_node("verify", verify)
     g.add_node("direct_reply", direct_reply)
     g.add_node("finalize", finalize)
+    g.add_node("plan_search", plan_search)
+    g.add_node("offer_search", offer_search)
+    g.add_node("search_web", search_web)
+    g.add_node("answer_web", answer_web)
+    g.add_node("finalize_web", finalize_web)
     g.add_edge(START, "guard")
     g.add_edge("guard", "route")
-    g.add_conditional_edges("route", _after_route, {"direct_reply": "direct_reply", "retrieve": "retrieve"})
+    g.add_conditional_edges(
+        "route", _after_route, {"direct_reply": "direct_reply", "retrieve": "retrieve", "plan_search": "plan_search"}
+    )
     g.add_edge("retrieve", "answer")
     g.add_edge("answer", "verify")
     g.add_conditional_edges("verify", _after_verify, {"retrieve": "retrieve", "finalize": "finalize"})
     g.add_edge("direct_reply", "finalize")
-    g.add_edge("finalize", END)
+    g.add_conditional_edges("finalize", _after_finalize, {"plan_search": "plan_search", END: END})
+    g.add_edge("plan_search", "offer_search")
+    g.add_conditional_edges("offer_search", _after_offer, {"search_web": "search_web", END: END})
+    g.add_conditional_edges("search_web", _after_search, {"answer_web": "answer_web", "finalize_web": "finalize_web"})
+    g.add_edge("answer_web", "finalize_web")
+    g.add_edge("finalize_web", END)
     return g.compile(checkpointer=checkpointer)
 
 
