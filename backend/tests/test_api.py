@@ -389,3 +389,31 @@ def test_chunk_text_and_usage_handle_gemini_shapes():
     ):
         add_usage(total, u)
     assert total == {"input_tokens": 7, "output_tokens": 7, "total_tokens": 11}
+
+
+def test_selection_pages_never_use_embedding_quota(client, auth, isolated_backend, fake_llm):
+    """'Ask about selection' sends the selected text as its own page with embed=False:
+    small → used whole (stuff), large → keyword search. Neither touches the embedding quota."""
+    _, emb = isolated_backend
+    small = {
+        "url": "https://example.com/doc#askthepage-selection",
+        "title": "Selection · Doc",
+        "markdown": "The Pro plan costs twelve dollars per month and includes SSO.",
+        "source_type": "selection",
+        "embed": False,
+    }
+    r = client.post("/v1/pages/ingest", json=small, headers=auth).json()
+    assert r["strategy"] == "stuff" and getattr(emb, "doc_calls", 0) == 0
+    events = ask(client, auth, r["page_id"], "How much is Pro?")
+    assert events[-1][0] == "done" and "twelve dollars" in fake_llm[0][-1].content
+
+    large = {
+        **big_page(),
+        "url": "https://example.com/big#askthepage-selection",
+        "source_type": "selection",
+        "embed": False,
+    }
+    r = client.post("/v1/pages/ingest", json=large, headers=auth).json()
+    assert r["strategy"] == "rag" and r["keyword_only"] is True and getattr(emb, "doc_calls", 0) == 0
+    done = ask(client, auth, r["page_id"], "How much does the Pro plan cost per month?")[-1]
+    assert done[0] == "done" and done[1]["context"]["strategy"] == "keyword"
