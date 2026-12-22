@@ -6,6 +6,7 @@
   over the page's chunks, so answering still works. (Week 4 combines both: hybrid search + RRF.)
 """
 
+import asyncio
 import logging
 import re
 from dataclasses import dataclass
@@ -19,6 +20,23 @@ from app.repository import ChunkRecord, PageRecord, get_repository
 from app.tokens import count_tokens
 
 log = logging.getLogger("askthepage.retrieval")
+_pending: set[asyncio.Task] = set()
+
+
+def _background(coro) -> None:
+    """Run bookkeeping off the critical path; errors are logged, never raised to the user."""
+
+    async def run() -> None:
+        try:
+            await coro
+        except Exception:
+            log.exception("background task failed")
+
+    task = asyncio.create_task(run())
+    _pending.add(task)
+    task.add_done_callback(_pending.discard)
+
+
 TOP_K = 20
 _TOKEN = re.compile(r"[a-z0-9]+")
 
@@ -31,9 +49,14 @@ class Context:
     candidates: int  # how many chunks retrieval looked at
 
 
-def budget_fill(ranked: list[ChunkRecord], budget: int) -> list[ChunkRecord]:
-    """Take chunks best-first until the token budget is used; skip ones that don't fit."""
+def budget_fill(ranked: list[ChunkRecord], budget: int, lead: ChunkRecord | None = None) -> list[ChunkRecord]:
+    """Take chunks best-first until the token budget is used; skip ones that don't fit.
+    `lead`: the page's opening chunk, always included (articles and docs usually define/summarize
+    the topic there — keyword search misses it for "what is X?" questions, verified week 3)."""
     picked, used = [], 0
+    if lead is not None and lead.token_count <= budget // 3:
+        picked, used = [lead], lead.token_count
+        ranked = [c for c in ranked if c.chunk_no != lead.chunk_no]
     for c in ranked:
         if used + c.token_count > budget:
             continue
@@ -44,6 +67,8 @@ def budget_fill(ranked: list[ChunkRecord], budget: int) -> list[ChunkRecord]:
 
 def bm25_rank(chunks: list[ChunkRecord], question: str, k: int = TOP_K) -> list[ChunkRecord]:
     def tok(t: str) -> list[str]:
+        # No stop-word removal: tried in week 3 and it LOWERED Hit@5 0.96 → 0.89 on the eval set
+        # (it dropped words like "can"/"be" that matter in questions such as "Can it be replicated?").
         return _TOKEN.findall(t.lower())
 
     if not chunks:
@@ -59,30 +84,79 @@ def bm25_rank(chunks: list[ChunkRecord], question: str, k: int = TOP_K) -> list[
     ]
 
 
-async def build_context(page: PageRecord, question: str) -> Context:
+def rrf_merge(*rankings: list[ChunkRecord], k: int = 60) -> list[ChunkRecord]:
+    """Reciprocal Rank Fusion: score = Σ 1/(k + rank). Merges rankings without tuning weights."""
+    score: dict[int, float] = {}
+    by_no: dict[int, ChunkRecord] = {}
+    for ranking in rankings:
+        for rank, c in enumerate(ranking):
+            score[c.chunk_no] = score.get(c.chunk_no, 0.0) + 1 / (k + rank + 1)
+            by_no.setdefault(c.chunk_no, c)
+    return [by_no[n] for n in sorted(score, key=lambda n: score[n], reverse=True)]
+
+
+def spread_for_summary(chunks: list[ChunkRecord], budget: int) -> list[ChunkRecord]:
+    """For "summarize": cover the whole page instead of one topic — the first chunk of every section,
+    then evenly spaced chunks, until the budget is used."""
+    firsts, seen = [], set()
+    for c in chunks:
+        if c.heading_path not in seen:
+            seen.add(c.heading_path)
+            firsts.append(c)
+    picked = budget_fill(firsts, budget)
+    used = sum(c.token_count for c in picked)
+    if used < budget * 0.8:
+        step = max(1, len(chunks) // 12)
+        rest = [c for c in chunks[::step] if c not in picked]
+        picked = budget_fill(picked + rest, budget)
+    return sorted(picked, key=lambda c: c.chunk_no)
+
+
+async def build_context(
+    page: PageRecord, question: str, *, mode: str = "qa", top_k: int = TOP_K, hybrid: bool = False
+) -> Context:
+    """mode: "qa" (targeted retrieval) or "summary" (spread over the page).
+    hybrid=True: BM25 + vector fused with RRF (used for the retry when an answer wasn't supported)."""
     s = get_settings()
     repo = get_repository()
     if page.strategy == "stuff":
         chunks = await repo.all_chunks(page.id)
         return Context(chunks, "stuff", sum(c.token_count for c in chunks), len(chunks))
 
+    if mode == "summary":
+        chunks = await repo.all_chunks(page.id)
+        chosen = spread_for_summary(chunks, s.context_budget_tokens)
+        return Context(chosen, "summary", sum(c.token_count for c in chosen), len(chunks))
+
     if page.embed_model is None:  # keyword-only page (user chose free indexing)
-        ranked = bm25_rank(await repo.all_chunks(page.id), question)
-        chosen = budget_fill(ranked, s.context_budget_tokens)
+        all_chunks = await repo.all_chunks(page.id)
+        ranked = bm25_rank(all_chunks, question, k=top_k)
+        chosen = budget_fill(ranked, s.context_budget_tokens, all_chunks[0] if all_chunks else None)
         return Context(chosen, "keyword", sum(c.token_count for c in chosen), len(ranked))
 
+    # Embedding the question (an API call) and fetching data from Postgres run in parallel (week-3 latency fix).
+    needs_all = hybrid
+    data_task = asyncio.create_task(repo.all_chunks(page.id) if needs_all else repo.first_chunk(page.id))
     try:
         qvec = await get_embedder(page.embed_model).embed_query(question)
-        try:
-            await repo.add_usage(today_pt(), page.embed_model or "", 1, count_tokens(question))
-        except Exception:  # bookkeeping must never break answering
-            log.exception("could not record query embedding usage")
-        ranked = await repo.vector_search(page.id, qvec, TOP_K)
+        _background(repo.add_usage(today_pt(), page.embed_model or "", 1, count_tokens(question)))
+        ranked = await repo.vector_search(page.id, qvec, top_k)
         strategy = "rag"
+        data = await data_task
+        if needs_all:
+            lead = data[0] if data else None
+        else:
+            lead = data
+        if hybrid:
+            ranked = rrf_merge(ranked, bm25_rank(data, question, k=top_k))[:top_k]
+            strategy = "hybrid"
     except QuotaExhaustedError as e:
         log.warning("%s → keyword (BM25) retrieval for this question", e)
+        data_task.cancel()
         await repo.mark_exhausted(today_pt(), page.embed_model or "")
-        ranked = bm25_rank(await repo.all_chunks(page.id), question)
+        all_chunks = await repo.all_chunks(page.id)
+        ranked = bm25_rank(all_chunks, question, k=top_k)
+        lead = all_chunks[0] if all_chunks else None
         strategy = "keyword"
-    chosen = budget_fill(ranked, s.context_budget_tokens)
+    chosen = budget_fill(ranked, s.context_budget_tokens, lead)
     return Context(chosen, strategy, sum(c.token_count for c in chosen), len(ranked))

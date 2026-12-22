@@ -249,29 +249,69 @@ def test_groq_rate_limit_waits_and_tells_the_user(client, auth, monkeypatch):
     from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
     from langchain_core.messages import AIMessage
 
+    import app.agent.graph as graph_module
     import app.agent.llm as llm_module
-    import app.api.chat as chat_module
 
     calls = {"n": 0}
+    resp = httpx.Response(429, headers={"retry-after": "0.01"}, request=httpx.Request("POST", "https://x"))
+
+    class FlakyModel:
+        """Like a real ChatGroq client: the same object is retried; the first call hits the limit."""
+
+        async def astream(self, messages, *_a, **_k):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise groq.RateLimitError("limit", response=resp, body=None)
+            async for c in GenericFakeChatModel(messages=iter([AIMessage(content="Fine now [c0].")])).astream(messages):
+                yield c
 
     def factory(model=None):
-        calls["n"] += 1
-        if calls["n"] == 1:  # first attempt: 429 with retry-after
-            resp = httpx.Response(429, headers={"retry-after": "0.01"}, request=httpx.Request("POST", "https://x"))
-
-            class Limited:
-                async def astream(self, *_a, **_k):
-                    raise groq.RateLimitError("limit", response=resp, body=None)
-                    yield  # pragma: no cover
-
-            return Limited()
-        return GenericFakeChatModel(messages=iter([AIMessage(content="Fine now [c0].")]))
+        return FlakyModel()
 
     monkeypatch.setattr(llm_module, "chat_model_factory", factory)
-    real_sleep = chat_module.asyncio.sleep
-    monkeypatch.setattr(chat_module.asyncio, "sleep", lambda _s: real_sleep(0))
+    real_sleep = graph_module.asyncio.sleep
+    monkeypatch.setattr(graph_module.asyncio, "sleep", lambda _s: real_sleep(0))
     page_id = client.post("/v1/pages/ingest", json=SMALL, headers=auth).json()["page_id"]
     events = ask(client, auth, page_id, "q")
     statuses = [d["message"] for n, d in events if n == "status"]
     assert any("rate limit" in m.lower() for m in statuses)
     assert events[-1][0] == "done" and calls["n"] == 2
+
+
+def test_upgrade_keyword_only_page_to_embeddings(client, auth, isolated_backend):
+    _, emb = isolated_backend
+    kw = client.post("/v1/pages/ingest", json={**big_page(), "embed": False}, headers=auth).json()
+    assert kw["keyword_only"] is True and getattr(emb, "doc_calls", 0) == 0
+    # check with reindex → an estimate (HITL) even though the page is already indexed
+    chk = client.post("/v1/pages/check", json={**big_page(), "reindex": True}, headers=auth).json()
+    assert chk["indexed"] is None and chk["estimate"]["chunks_to_embed"] > 0
+    up = client.post("/v1/pages/ingest", json={**big_page(), "reindex": True}, headers=auth).json()
+    assert up["keyword_only"] is False and up["embed_model"] and up["page_id"] != kw["page_id"]
+    assert emb.doc_calls == 1
+    # the old keyword-only version is gone
+    again = client.post("/v1/pages/check", json=big_page(), headers=auth).json()
+    assert again["indexed"]["page_id"] == up["page_id"]
+
+
+def test_stale_flag_for_old_chunker_and_delete(client, auth, isolated_backend):
+    repo, _ = isolated_backend
+    r = client.post("/v1/pages/ingest", json=SMALL, headers=auth).json()
+    assert r["stale"] is False
+    repo.pages[r["page_id"]].metadata["chunker"] = 1  # pretend it was indexed before cleaning existed
+    assert client.post("/v1/pages/check", json=SMALL, headers=auth).json()["indexed"]["stale"] is True
+    assert client.delete(f"/v1/pages/{r['page_id']}", headers=auth).json() == {"deleted": True}
+    assert client.post("/v1/pages/check", json=SMALL, headers=auth).json()["indexed"] is None
+
+
+def test_cleaning_removes_link_urls_and_reference_markers():
+    from app.ingestion.chunk import clean_markdown
+
+    md = (
+        'A **large language model** (**LLM**) is a [machine learning model](https://x.org/wiki/ML#Models "ML")'
+        "—a [neural network](https://x.org/wiki/NN_(machine_learning)).[[1]](https://x.org/#cite-1) "
+        "![diagram](https://x.org/a.png) [edit]"
+    )
+    assert (
+        clean_markdown(md)
+        == "A **large language model** (**LLM**) is a machine learning model—a neural network. diagram"
+    )

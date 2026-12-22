@@ -14,6 +14,7 @@ from psycopg_pool import AsyncConnectionPool
 from app.config import get_settings
 
 _pool: AsyncConnectionPool | None = None
+_saver_pool: AsyncConnectionPool | None = None
 
 
 async def _configure(conn: AsyncConnection) -> None:
@@ -40,17 +41,43 @@ async def open_pool() -> AsyncConnectionPool:
         open=False,
         configure=_configure,
         kwargs={"row_factory": dict_row, "connect_timeout": 15},
-        check=AsyncConnectionPool.check_connection,  # Neon scales to zero → stale connections are replaced
+        # No ping before every query (+~125 ms each to Neon); recycle idle connections instead, which also
+        # covers Neon suspending after 5 idle minutes (measured week 3).
+        max_idle=180,
+        max_lifetime=900,
     )
     await _pool.open(wait=True, timeout=30)
     return _pool
 
 
+async def open_checkpointer():
+    """LangGraph's Postgres checkpointer needs autocommit + dict rows + no prepared-statement cache issues."""
+    global _saver_pool
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+
+    _saver_pool = AsyncConnectionPool(
+        get_settings().database_url.get_secret_value(),
+        min_size=1,
+        max_size=3,
+        open=False,
+        kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row, "connect_timeout": 15},
+        max_idle=180,
+        max_lifetime=900,
+    )
+    await _saver_pool.open(wait=True, timeout=30)
+    saver = AsyncPostgresSaver(_saver_pool)
+    await saver.setup()  # creates/migrates the checkpoint tables (idempotent)
+    return saver
+
+
 async def close_pool() -> None:
-    global _pool
+    global _pool, _saver_pool
     if _pool is not None:
         await _pool.close()
         _pool = None
+    if _saver_pool is not None:
+        await _saver_pool.close()
+        _saver_pool = None
 
 
 def get_pool() -> AsyncConnectionPool:

@@ -1,6 +1,6 @@
 // Presentational components for the side panel, built on shadcn/ui (Tailwind + Radix).
 // State and data flow live in App.tsx.
-import { ArrowUp, Check, ChevronRight, Copy, RotateCw, Sparkles, Square, SquarePen } from 'lucide-react';
+import { AlertTriangle, ArrowUp, Check, ChevronRight, Copy, RotateCw, Sparkles, Square, SquarePen, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
@@ -108,7 +108,13 @@ export function Elapsed(props: { label: string; startedAt?: number; estSeconds?:
 }
 
 // ---------------------------------------------------------------- human-in-the-loop indexing card
-export function IndexCard(props: { body: PageBody; estimate: Estimate; usage: ModelUsage[] | null; onIndex: (embed: boolean) => void }) {
+export function IndexCard(props: {
+  body: PageBody;
+  estimate: Estimate;
+  usage: ModelUsage[] | null;
+  reindex?: boolean;
+  onIndex: (embed: boolean) => void;
+}) {
   const e = props.estimate;
   if (e.chunks_to_embed === 0) {
     return (
@@ -131,9 +137,10 @@ export function IndexCard(props: { body: PageBody; estimate: Estimate; usage: Mo
   return (
     <Card className="gap-4 py-5">
       <CardHeader className="px-5">
-        <CardTitle className="text-[15px]">Index this page?</CardTitle>
+        <CardTitle className="text-[15px]">{props.reindex ? 'Re-index this page?' : 'Index this page?'}</CardTitle>
         <CardDescription>
-          Long page: {e.n_tokens.toLocaleString()} tokens → {e.n_chunks} chunks. Nothing has been sent yet.
+          Long page: {e.n_tokens.toLocaleString()} tokens → {e.n_chunks} chunks.{' '}
+          {props.reindex ? 'The current version stays until you choose.' : 'Nothing has been sent yet.'}
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3 px-5">
@@ -185,6 +192,8 @@ export interface Msg {
   error?: string;
   citations?: Citation[];
   note?: string;
+  warnings?: { type: string; message: string }[];
+  feedback?: 0 | 1;
 }
 
 /** Normalize citation markers into links. Handles [c3], [c3, c5], 【c3】, 【c3†L1-L4】, ［c3］ and \[c3\],
@@ -204,8 +213,15 @@ function plainAnswer(text: string): string {
 
 function strategyLabel(d: DoneInfo): string {
   const n = d.context.chunks.length;
+  const kind: Record<string, string> = { rag: 'semantic search', hybrid: 'hybrid search', keyword: 'keyword search', summary: 'whole-page overview' };
   if (d.context.strategy === 'stuff') return 'whole page';
-  return `${n} excerpt${n === 1 ? '' : 's'} · ${d.context.strategy === 'keyword' ? 'keyword' : 'semantic'} search`;
+  if (d.context.strategy === 'none') return 'no page lookup';
+  return `${n} excerpt${n === 1 ? '' : 's'} · ${kind[d.context.strategy] ?? d.context.strategy}`;
+}
+
+function verdictLabel(d: DoneInfo): string | null {
+  if (d.verdict === 'supported') return d.attempts > 0 ? 'checked ✓ (after a wider search)' : 'checked ✓';
+  return null;
 }
 
 const section = (c: Citation) => c.heading_path.split(' > ').slice(-1)[0] || 'Page';
@@ -241,7 +257,7 @@ function CiteChip(props: { num: number; cite?: Citation; onClick: () => void }) 
   );
 }
 
-export function AssistantMessage(props: { msg: Msg; onCite: (chunkNo: number) => void }) {
+export function AssistantMessage(props: { msg: Msg; onCite: (chunkNo: number) => void; onFeedback: (value: 0 | 1) => void }) {
   const { msg } = props;
   const [copied, setCopied] = useState(false);
   const cites = msg.citations ?? [];
@@ -291,6 +307,14 @@ export function AssistantMessage(props: { msg: Msg; onCite: (chunkNo: number) =>
         </div>
       )}
       {msg.status && <div className="shimmer text-sm">{msg.status}</div>}
+      {msg.warnings
+        ?.filter((w) => w.type === 'low_confidence')
+        .map((w) => (
+          <div key={w.message} className="mt-2 flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900">
+            <AlertTriangle className="mt-px size-3.5 shrink-0" />
+            {w.message}
+          </div>
+        ))}
       {msg.error && <div className="mt-1 text-sm text-destructive">{msg.error}</div>}
       {msg.note && <div className="mt-1 text-xs text-muted-foreground">{msg.note}</div>}
 
@@ -306,6 +330,40 @@ export function AssistantMessage(props: { msg: Msg; onCite: (chunkNo: number) =>
               </CollapsibleTrigger>
             )}
             <span className="flex-1" />
+            {msg.done?.trace_id && (
+              <>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className={cn('text-muted-foreground', msg.feedback === 1 && 'text-foreground')}
+                      aria-label="Good answer"
+                      disabled={msg.feedback !== undefined}
+                      onClick={() => props.onFeedback(1)}
+                    >
+                      <ThumbsUp className={cn(msg.feedback === 1 && 'fill-current')} />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Good answer</TooltipContent>
+                </Tooltip>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className={cn('text-muted-foreground', msg.feedback === 0 && 'text-foreground')}
+                      aria-label="Bad answer"
+                      disabled={msg.feedback !== undefined}
+                      onClick={() => props.onFeedback(0)}
+                    >
+                      <ThumbsDown className={cn(msg.feedback === 0 && 'fill-current')} />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Bad answer</TooltipContent>
+                </Tooltip>
+              </>
+            )}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
@@ -352,6 +410,7 @@ export function AssistantMessage(props: { msg: Msg; onCite: (chunkNo: number) =>
         <div className="mt-1.5 text-[11.5px] text-muted-foreground/80">
           {((msg.done.ttft_ms ?? 0) / 1000).toFixed(1)}s to first word · {(msg.done.latency_ms / 1000).toFixed(1)}s total ·{' '}
           {strategyLabel(msg.done)} · {msg.done.tokens.in?.toLocaleString() ?? '?'}→{msg.done.tokens.out ?? '?'} tokens
+          {verdictLabel(msg.done) ? ` · ${verdictLabel(msg.done)}` : ''}
         </div>
       )}
     </div>

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from app.api.deps import verify_token
 from app.config import get_settings
+from app.ingestion.chunk import CHUNKER_VERSION
 from app.ingestion.embed import QuotaExhaustedError
 from app.ingestion.quota import today_pt, usage_snapshot
 from app.ingestion.service import content_hash_of, estimate, ingest_page
@@ -28,6 +29,7 @@ class PageIn(BaseModel):
     source_type: Literal["html", "pdf", "youtube", "selection"] = "html"
     metadata: dict = Field(default_factory=dict)
     embed: bool = True  # False = keyword-only indexing (free, no embedding quota)
+    reindex: bool = False  # /check: estimate re-indexing even if indexed; /ingest: replace the old version
 
 
 class IngestResponse(BaseModel):
@@ -39,6 +41,7 @@ class IngestResponse(BaseModel):
     embed_model: str | None = None
     embedded_chunks: int | None = None
     keyword_only: bool = False
+    stale: bool = False  # indexed with an older cleaning/chunking version → offer re-index
     embed_ms: int | None = None
 
 
@@ -76,6 +79,7 @@ def _out(p: PageRecord, cached: bool, embed_ms: int | None = None) -> IngestResp
         embed_model=p.embed_model,
         embedded_chunks=p.metadata.get("embedded_chunks"),
         keyword_only=bool(p.metadata.get("keyword_only")),
+        stale=p.metadata.get("chunker", 1) < CHUNKER_VERSION,
         embed_ms=embed_ms,
     )
 
@@ -83,7 +87,8 @@ def _out(p: PageRecord, cached: bool, embed_ms: int | None = None) -> IngestResp
 @router.post("/pages/check", response_model=CheckResponse)
 async def check(req: PageIn) -> CheckResponse:
     _validate(req)
-    if existing := await get_repository().get_page_by_hash(content_hash_of(req.markdown)):
+    existing = await get_repository().get_page_by_hash(content_hash_of(req.markdown))
+    if existing and not req.reindex:
         return CheckResponse(indexed=_out(existing, True), estimate=None, auto_index=False)
     est = await estimate(req.markdown, req.title)
     return CheckResponse(
@@ -104,12 +109,19 @@ async def ingest(req: PageIn) -> IngestResponse:
             source_type=req.source_type,
             metadata=req.metadata,
             embed=req.embed,
+            replace=req.reindex,
         )
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
     except QuotaExhaustedError as e:
         raise HTTPException(429, str(e)) from None
     return _out(res.page, res.cached, res.embed_ms)
+
+
+@router.delete("/pages/{page_id}")
+async def delete_page(page_id: str) -> dict:
+    """Forget a page (and its chunks). Conversation memory is kept by thread id."""
+    return {"deleted": await get_repository().delete_page(page_id)}
 
 
 @router.get("/usage")

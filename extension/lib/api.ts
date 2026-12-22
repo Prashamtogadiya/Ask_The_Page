@@ -20,6 +20,7 @@ export interface IngestResult {
   embed_model: string | null;
   embedded_chunks: number | null;
   keyword_only: boolean;
+  stale: boolean;
   embed_ms: number | null;
 }
 
@@ -64,11 +65,16 @@ export interface Citation {
 }
 
 export interface DoneInfo {
+  thread_id: string;
+  trace_id: string | null;
+  route: 'page_qa' | 'summarize' | 'chitchat' | null;
+  verdict: 'supported' | 'partial' | 'unsupported' | 'skipped' | 'unchecked' | null;
+  attempts: number;
   latency_ms: number;
   retrieve_ms: number;
   ttft_ms: number | null;
   tokens: { in: number | null; out: number | null };
-  context: { strategy: 'stuff' | 'rag' | 'keyword'; chunks: number[]; tokens: number };
+  context: { strategy: 'stuff' | 'rag' | 'hybrid' | 'keyword' | 'summary' | 'none'; chunks: number[]; tokens: number; search_query?: string };
   model: string;
 }
 
@@ -116,11 +122,16 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
 }
 
 /** Free: is this page already indexed, and what would indexing it cost? (no embeddings spent) */
-export const checkPage = (body: PageBody) => postJson<CheckResult>('/v1/pages/check', body);
+export const checkPage = (body: PageBody, reindex = false) =>
+  postJson<CheckResult>('/v1/pages/check', { ...body, reindex });
 
 /** embed=false → keyword-only indexing: free and instant, no embedding quota. */
-export const ingestPage = (body: PageBody, embed = true) =>
-  postJson<IngestResult>('/v1/pages/ingest', { ...body, embed });
+export const ingestPage = (body: PageBody, embed = true, reindex = false) =>
+  postJson<IngestResult>('/v1/pages/ingest', { ...body, embed, reindex });
+
+/** 👍 = 1, 👎 = 0 — stored as a score on the answer's Langfuse trace. */
+export const sendFeedback = (trace_id: string, value: 0 | 1, comment?: string) =>
+  postJson<{ recorded: boolean }>('/v1/feedback', { trace_id, value, comment });
 
 export async function getUsage(): Promise<ModelUsage[]> {
   const res = await fetch(`${BACKEND_URL}/v1/usage`, { headers: await authHeaders() });
@@ -132,7 +143,8 @@ export interface ChatHandlers {
   onStatus?: (message: string) => void;
   onToken: (text: string) => void;
   onCitations?: (cites: Citation[]) => void;
-  onWarning?: (message: string) => void;
+  onWarning?: (warning: { type: string; message: string }) => void;
+  onAnswerReset?: () => void;
   onDone: (info: DoneInfo) => void;
   onError: (err: ChatError) => void;
 }
@@ -180,7 +192,8 @@ function dispatch(block: string, h: ChatHandlers): void {
   if (event === 'token') h.onToken(data.text);
   else if (event === 'status') h.onStatus?.(data.message);
   else if (event === 'citations') h.onCitations?.(data as Citation[]);
-  else if (event === 'warning') h.onWarning?.(data.message);
+  else if (event === 'warning') h.onWarning?.(data as { type: string; message: string });
+  else if (event === 'answer_reset') h.onAnswerReset?.();
   else if (event === 'done') h.onDone(data as DoneInfo);
   else if (event === 'error') h.onError(data as ChatError);
 }

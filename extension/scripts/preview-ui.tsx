@@ -24,8 +24,10 @@ const html = renderToStaticMarkup(
     <section className="flex flex-col gap-5 px-4 py-4">
       <EmptyState suggestions={['Summarize this page', 'Key takeaways', 'Make a table of the main facts']} disabled={false} onPick={() => {}} />
       <UserMessage text="When did the war end and who signed the surrender? Put it in a table." />
-      <AssistantMessage onCite={() => {}} msg={{ id: 1, role: 'assistant', text: answer, citations: cites,
-        done: { latency_ms: 4300, retrieve_ms: 900, ttft_ms: 2400, tokens: { in: 3378, out: 184 }, model: 'x',
+      <AssistantMessage onCite={() => {}} onFeedback={() => {}} msg={{ id: 1, role: 'assistant', text: answer, citations: cites,
+        feedback: 1,
+        warnings: [{ type: 'low_confidence', message: 'Parts of this answer may not be supported by the page.' }],
+        done: { thread_id: 't', trace_id: 'abc', route: 'page_qa', verdict: 'partial', attempts: 0, latency_ms: 4300, retrieve_ms: 900, ttft_ms: 2400, tokens: { in: 3378, out: 184 }, model: 'x',
                 context: { strategy: 'rag', chunks: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], tokens: 2900 } } }} />
       <IndexCard body={{ url: '', title: 'x', markdown: '', content_hash: '', source_type: 'html', metadata: {} }}
         estimate={{ n_tokens: 46868, n_chunks: 165, strategy: 'rag', chunks_to_embed: 165, planned_model: 'gemini-embedding-2', est_seconds: 160, partial: false }}

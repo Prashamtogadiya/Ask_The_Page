@@ -43,14 +43,53 @@ class FakeEmbedder:
         return self._vec(text)
 
 
+class SmallModelFakes:
+    """Controls the small-model helpers (router / rewrite / verifier) and records calls."""
+
+    def __init__(self):
+        self.route = "page_qa"
+        self.verdicts = ["supported"]  # consumed one per verify call; last one repeats
+        self.calls: list[tuple[str, str]] = []
+
+    async def classify_route(self, question, history):
+        self.calls.append(("route", question))
+        return self.route
+
+    async def rewrite_query(self, question, history):
+        self.calls.append(("rewrite", question))
+        return f"standalone: {question}"
+
+    async def verify_answer(self, question, answer, context_text):
+        from app.agent.llm import Verdict
+
+        self.calls.append(("verify", question))
+        v = self.verdicts.pop(0) if len(self.verdicts) > 1 else self.verdicts[0]
+        return Verdict(verdict=v, unsupported_claims=[] if v == "supported" else ["claim"])
+
+
 @pytest.fixture(autouse=True)
-def isolated_backend():
+def isolated_backend(monkeypatch):
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    from app.agent.graph import init_graph
+
     repo, emb = InMemoryRepository(), FakeEmbedder()
     set_repository(repo)
     set_embedder(emb)
+    init_graph(InMemorySaver())  # conversation memory in memory for tests
+    monkeypatch.setattr(get_settings(), "tracing_enabled", False)  # never send test traces to Langfuse
     yield repo, emb
     set_repository(None)
     set_embedder(None)
+
+
+@pytest.fixture(autouse=True)
+def small_model(monkeypatch):
+    fakes = SmallModelFakes()
+    monkeypatch.setattr(llm_module, "classify_route", fakes.classify_route)
+    monkeypatch.setattr(llm_module, "rewrite_query", fakes.rewrite_query)
+    monkeypatch.setattr(llm_module, "verify_answer", fakes.verify_answer)
+    return fakes
 
 
 @pytest.fixture
@@ -69,11 +108,13 @@ def fake_llm(monkeypatch):
 
     class Spy(list):
         answer = "The answer is 42 [c0]."
+        answers: list[str] = []  # optional: one answer per call (for retries / multi-turn)
 
     calls = Spy()
 
     def factory(model=None):
-        fake = GenericFakeChatModel(messages=iter([AIMessage(content=calls.answer)]))
+        text = calls.answers.pop(0) if calls.answers else calls.answer
+        fake = GenericFakeChatModel(messages=iter([AIMessage(content=text)]))
         orig = fake.astream
 
         async def spy(messages, *a, **kw):

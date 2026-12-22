@@ -52,10 +52,19 @@ class Repository(Protocol):
         self, page: PageRecord, chunks: list[Chunk], vectors: list[list[float]] | None, embed: tuple[str, int] | None
     ) -> PageRecord: ...
     async def all_chunks(self, page_id: str) -> list[ChunkRecord]: ...
+    async def first_chunk(self, page_id: str) -> ChunkRecord | None: ...
     async def vector_search(self, page_id: str, query_vec: list[float], k: int) -> list[ChunkRecord]: ...
     async def get_usage(self, day: dt.date) -> dict[str, UsageRow]: ...
     async def add_usage(self, day: dt.date, model: str, texts: int, tokens: int) -> None: ...
     async def mark_exhausted(self, day: dt.date, model: str) -> None: ...
+    async def delete_page(self, page_id: str) -> bool: ...
+
+
+# Everything except `markdown` (up to ~1 MB): pages are read several times per question.
+_PAGE_COLS = (
+    "id, url, title, content_hash, source_type, metadata, n_tokens, n_chunks, strategy, embed_model, "
+    "''::text AS markdown"
+)
 
 
 def _page(row: dict) -> PageRecord:
@@ -91,7 +100,8 @@ class PgRepository:
         async with get_pool().connection() as conn:
             row = await (
                 await conn.execute(
-                    "UPDATE pages SET last_used_at = now() WHERE content_hash = %s RETURNING *", (content_hash,)
+                    f"UPDATE pages SET last_used_at = now() WHERE content_hash = %s RETURNING {_PAGE_COLS}",
+                    (content_hash,),
                 )
             ).fetchone()
         return _page(row) if row else None
@@ -100,7 +110,7 @@ class PgRepository:
         if not _valid_uuid(page_id):
             return None
         async with get_pool().connection() as conn:
-            row = await (await conn.execute("SELECT * FROM pages WHERE id = %s", (page_id,))).fetchone()
+            row = await (await conn.execute(f"SELECT {_PAGE_COLS} FROM pages WHERE id = %s", (page_id,))).fetchone()
         return _page(row) if row else None
 
     async def insert_page(self, page, chunks, vectors, embed):
@@ -160,6 +170,17 @@ class PgRepository:
             ).fetchall()
         return [ChunkRecord(**r) for r in rows]
 
+    async def first_chunk(self, page_id: str) -> ChunkRecord | None:
+        async with get_pool().connection() as conn:
+            row = await (
+                await conn.execute(
+                    "SELECT chunk_no, heading_path, content, token_count FROM chunks "
+                    "WHERE page_id = %s ORDER BY chunk_no LIMIT 1",
+                    (page_id,),
+                )
+            ).fetchone()
+        return ChunkRecord(**row) if row else None
+
     async def vector_search(self, page_id: str, query_vec: list[float], k: int) -> list[ChunkRecord]:
         async with get_pool().connection() as conn:
             rows = await (
@@ -174,6 +195,13 @@ class PgRepository:
                 )
             ).fetchall()
         return [ChunkRecord(**r) for r in rows]
+
+    async def delete_page(self, page_id: str) -> bool:
+        if not _valid_uuid(page_id):
+            return False
+        async with get_pool().connection() as conn:
+            row = await (await conn.execute("DELETE FROM pages WHERE id = %s RETURNING id", (page_id,))).fetchone()
+        return row is not None  # chunks go with it (ON DELETE CASCADE)
 
     async def get_usage(self, day: dt.date) -> dict[str, UsageRow]:
         async with get_pool().connection() as conn:
@@ -226,6 +254,10 @@ class InMemoryRepository:
     async def all_chunks(self, page_id):
         return [ChunkRecord(c.chunk_no, c.heading_path, c.content, c.token_count) for c, _ in self.chunks[page_id]]
 
+    async def first_chunk(self, page_id):
+        chunks = await self.all_chunks(page_id)
+        return chunks[0] if chunks else None
+
     async def vector_search(self, page_id, query_vec, k):
         def cos(a, b):
             return sum(x * y for x, y in zip(a, b, strict=True)) / (
@@ -238,6 +270,10 @@ class InMemoryRepository:
             if v is not None
         ]
         return sorted(scored, key=lambda r: r.score, reverse=True)[:k]
+
+    async def delete_page(self, page_id):
+        self.chunks.pop(page_id, None)
+        return self.pages.pop(page_id, None) is not None
 
     async def get_usage(self, day):
         return {m: u for (d, m), u in self.usage.items() if d == day}

@@ -9,6 +9,7 @@ import {
   type IngestResult,
   type ModelUsage,
   type PageBody,
+  sendFeedback,
   setToken,
   streamChat,
   UnauthorizedError,
@@ -46,7 +47,7 @@ type PageState =
   | { kind: 'restricted'; reason: string }
   | { kind: 'needs_permission' }
   | { kind: 'error'; message: string }
-  | { kind: 'needs_index'; body: PageBody; estimate: Estimate; method: string; usage: ModelUsage[] | null }
+  | { kind: 'needs_index'; body: PageBody; estimate: Estimate; method: string; usage: ModelUsage[] | null; reindex: boolean }
   | {
       kind: 'ready';
       pageId: string;
@@ -60,6 +61,7 @@ type PageState =
       embedModel: string | null;
       keywordOnly: boolean;
       embeddedChunks: number | null;
+      stale: boolean;
     };
 
 const SUGGESTIONS = ['Summarize this page', 'What are the key takeaways?', 'Explain it simply', 'Make a table of the main facts'];
@@ -74,6 +76,8 @@ export default function App() {
   // Conversations are keyed by page_id (= the page CONTENT), not the URL: single-page apps can show
   // different content at one URL, and an answer must stay with the content it was about.
   const [chats, setChats] = useState<Record<string, Msg[]>>({});
+  // conversation memory lives in the backend (LangGraph checkpointer), addressed by thread id
+  const [threads, setThreads] = useState<Record<string, string>>({});
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
@@ -113,6 +117,7 @@ export default function App() {
     embedModel: res.embed_model,
     keywordOnly: res.keyword_only,
     embeddedChunks: res.embedded_chunks,
+    stale: res.stale,
   });
 
   const handleError = (e: unknown, set: (s: PageState) => void) => {
@@ -124,7 +129,7 @@ export default function App() {
     } else set({ kind: 'error', message: e instanceof Error ? e.message : String(e) });
   };
 
-  const loadPage = useCallback(async (t: ActiveTab | null, force = false): Promise<string | null> => {
+  const loadPage = useCallback(async (t: ActiveTab | null, force = false, reindex = false): Promise<string | null> => {
     // Don't re-send a page that is already loading/loaded (title changes, #anchors, re-activations).
     const key = t ? `${t.id}|${t.url.split('#')[0]}` : null;
     if (!force && key && key === loadedKey.current) return null;
@@ -150,7 +155,7 @@ export default function App() {
         metadata: { ...ex.metadata, method: ex.method, truncated: ex.truncated },
       };
       set({ kind: 'loading', step: 'Checking…' });
-      const chk = await checkPage(body);
+      const chk = await checkPage(body, reindex);
       if (chk.indexed) return set(readyState(chk.indexed, ex.url, ex.title, ex.method)), chk.indexed.page_id;
       if (chk.auto_index) {
         set({ kind: 'loading', step: 'Preparing…' });
@@ -158,7 +163,7 @@ export default function App() {
         return set(readyState(res, ex.url, ex.title, ex.method)), res.page_id;
       }
       const usage = await getUsage().catch(() => null);
-      set({ kind: 'needs_index', body, estimate: chk.estimate!, method: ex.method, usage });
+      set({ kind: 'needs_index', body, estimate: chk.estimate!, method: ex.method, usage, reindex });
       return null;
     } catch (e) {
       handleError(e, set);
@@ -168,7 +173,7 @@ export default function App() {
 
   const indexPage = async (embed: boolean) => {
     if (page.kind !== 'needs_index') return;
-    const { body, estimate, method } = page;
+    const { body, estimate, method, reindex } = page;
     const seq = ++loadSeq.current;
     const set = (s: PageState) => seq === loadSeq.current && setPage(s);
     const needsEmbeddings = embed && estimate.chunks_to_embed > 0;
@@ -179,7 +184,7 @@ export default function App() {
       estSeconds: needsEmbeddings ? estimate.est_seconds : undefined,
     });
     try {
-      const res = await ingestPage(body, embed);
+      const res = await ingestPage(body, embed, reindex);
       set(readyState(res, body.url, body.title, method));
     } catch (e) {
       handleError(e, set);
@@ -251,12 +256,18 @@ export default function App() {
     const run = async (pageId: string, retried: boolean): Promise<void> => {
       let needsRetry = false;
       await streamChat(
-        { page_id: pageId, question },
+        { page_id: pageId, question, ...(threads[key] ? { thread_id: threads[key] } : {}) },
         {
           onStatus: (s) => updateLast(key, (m) => ({ ...m, status: s })),
           onToken: (t) => updateLast(key, (m) => ({ ...m, text: m.text + t, status: undefined })),
+          // the checker found the first draft unsupported → a better answer replaces it
+          onAnswerReset: () => updateLast(key, (m) => ({ ...m, text: '', citations: undefined, status: 'Double-checking…' })),
           onCitations: (c) => updateLast(key, (m) => ({ ...m, citations: c })),
-          onDone: (d) => updateLast(key, (m) => ({ ...m, done: d, streaming: false, status: undefined })),
+          onWarning: (w) => updateLast(key, (m) => ({ ...m, warnings: [...(m.warnings ?? []), w] })),
+          onDone: (d) => {
+            setThreads((t) => ({ ...t, [key]: d.thread_id }));
+            updateLast(key, (m) => ({ ...m, done: d, streaming: false, status: undefined }));
+          },
           onError: (err) => {
             if (err.code === 'page_not_found' && !retried) {
               needsRetry = true;
@@ -307,6 +318,19 @@ export default function App() {
     }
   };
 
+  const giveFeedback = async (msg: Msg, value: 0 | 1) => {
+    if (!msg.done?.trace_id || !chatKey) return;
+    const mark = (feedback: 0 | 1 | undefined) =>
+      setChats((c) => ({ ...c, [chatKey]: (c[chatKey] ?? []).map((m) => (m.id === msg.id ? { ...m, feedback } : m)) }));
+    mark(value);
+    try {
+      await sendFeedback(msg.done.trace_id, value);
+    } catch (e) {
+      console.warn('[AskThePage] feedback failed', e);
+      mark(undefined);
+    }
+  };
+
   // ---------- render
   if (hasToken === false)
     return (
@@ -328,7 +352,11 @@ export default function App() {
       <Header
         backendOk={backendOk}
         canReset={messages.length > 0 && !busy}
-        onNewChat={() => chatKey && setChats((c) => ({ ...c, [chatKey]: [] }))}
+        onNewChat={() => {
+          if (!chatKey) return;
+          setChats((c) => ({ ...c, [chatKey]: [] }));
+          setThreads(({ [chatKey]: _old, ...rest }) => rest); // next question starts a fresh memory thread
+        }}
       />
 
       {backendOk === false && (
@@ -338,6 +366,19 @@ export default function App() {
           </span>
           <Button variant="outline" size="xs" onClick={() => void checkBackend().then(() => loadPage(tab, true))}>
             Retry
+          </Button>
+        </Banner>
+      )}
+
+      {page.kind === 'ready' && (page.keywordOnly || page.stale) && page.strategy !== 'stuff' && (
+        <Banner>
+          <span className="flex-1">
+            {page.keywordOnly
+              ? 'This page uses keyword search only. Semantic search answers reworded questions better.'
+              : 'This page was indexed before the improved cleaning (about half the chunks now).'}
+          </span>
+          <Button variant="outline" size="xs" disabled={busy} onClick={() => void loadPage(tab, true, true)}>
+            {page.keywordOnly ? 'Upgrade' : 'Re-index'}
           </Button>
         </Banner>
       )}
@@ -364,7 +405,13 @@ export default function App() {
           />
         )}
         {page.kind === 'needs_index' && (
-          <IndexCard body={page.body} estimate={page.estimate} usage={page.usage} onIndex={(embed) => void indexPage(embed)} />
+          <IndexCard
+            body={page.body}
+            estimate={page.estimate}
+            usage={page.usage}
+            reindex={page.reindex}
+            onIndex={(embed) => void indexPage(embed)}
+          />
         )}
         {page.kind === 'error' && (
           <Notice
@@ -387,7 +434,12 @@ export default function App() {
           m.role === 'user' ? (
             <UserMessage key={m.id} text={m.text} />
           ) : (
-            <AssistantMessage key={m.id} msg={m} onCite={(n) => void showCitation(m, n)} />
+            <AssistantMessage
+              key={m.id}
+              msg={m}
+              onCite={(n) => void showCitation(m, n)}
+              onFeedback={(v) => void giveFeedback(m, v)}
+            />
           ),
         )}
         <div ref={bottomRef} />

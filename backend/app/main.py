@@ -6,9 +6,11 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app import observability
+from app.agent.graph import init_graph
 from app.api import chat, pages
 from app.config import get_settings
-from app.db import close_pool, open_pool
+from app.db import close_pool, open_checkpointer, open_pool
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 settings = get_settings()
@@ -17,14 +19,16 @@ settings = get_settings()
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     await open_pool()
+    init_graph(await open_checkpointer())  # conversation memory in Postgres
     try:
         yield
     finally:
+        observability.shutdown()
         await close_pool()
 
 
 def create_app(*, with_db: bool = True) -> FastAPI:
-    app = FastAPI(title="AskThePage backend", version="0.2.0", lifespan=lifespan if with_db else None)
+    app = FastAPI(title="AskThePage backend", version="0.3.0", lifespan=lifespan if with_db else None)
     app.include_router(pages.router)
     app.include_router(chat.router)
 

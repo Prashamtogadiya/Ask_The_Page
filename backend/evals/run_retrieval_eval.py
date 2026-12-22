@@ -151,7 +151,7 @@ def main() -> int:
         for name, order in orders.items():
             top = [int(i) for i in order[:TOP_K]]
             first = next((r for r, i in enumerate(top) if i in gold[q["id"]]), None)
-            kept = budget_fill([recs[i] for i in top], budget)
+            kept = budget_fill([recs[i] for i in top], budget, recs[0] if recs else None)  # as in production
             per_q[q["id"]][name] = {
                 "rank": None if first is None else first + 1,
                 "budget_hit": any(c.chunk_no in gold[q["id"]] for c in kept),

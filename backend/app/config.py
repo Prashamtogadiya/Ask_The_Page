@@ -48,6 +48,8 @@ class Settings(BaseSettings):
     query_reserve: int = 50  # per daily-capped model: texts kept free for question embeddings
     # Privacy (user decision 2026-12-21): nothing is stored until the user clicks, even small pages.
     auto_index_small_pages: bool = False
+    verify_answers: bool = True  # answer checker on search-based answers (uses the small model's quota)
+    tracing_enabled: bool = True  # Langfuse tracing when keys are configured
 
     def configured(self) -> dict[str, bool]:
         """Which secrets are present (booleans only — safe to expose)."""

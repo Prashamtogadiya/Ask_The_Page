@@ -8,13 +8,14 @@
 """
 
 import asyncio
+import dataclasses
 import hashlib
 import logging
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from app.config import get_settings
-from app.ingestion.chunk import Chunk, chunk_markdown, embedding_text
+from app.ingestion.chunk import CHUNKER_VERSION, Chunk, chunk_markdown, clean_markdown, embedding_text
 from app.ingestion.embed import QuotaExhaustedError, get_embedder
 from app.ingestion.quota import estimate_seconds, plan_models, today_pt
 from app.repository import PageRecord, get_repository
@@ -47,7 +48,7 @@ def content_hash_of(markdown: str) -> str:
 
 def _prepare(markdown: str) -> tuple[int, list[Chunk], str, int]:
     s = get_settings()
-    n_tokens = count_tokens(markdown)
+    n_tokens = count_tokens(clean_markdown(markdown))  # what the model would actually read
     chunks = chunk_markdown(markdown)
     strategy = "stuff" if n_tokens <= s.stuff_limit_tokens else "rag"
     n_embed = min(len(chunks), s.max_embed_chunks) if strategy == "rag" else 0
@@ -75,12 +76,24 @@ _inflight: dict[str, asyncio.Task[IngestResult]] = {}
 
 
 async def ingest_page(
-    *, url: str, title: str, markdown: str, source_type: str, metadata: dict, embed: bool = True
+    *,
+    url: str,
+    title: str,
+    markdown: str,
+    source_type: str,
+    metadata: dict,
+    embed: bool = True,
+    replace: bool = False,
 ) -> IngestResult:
+    """replace=True: re-index an already indexed page (upgrade keyword-only → embeddings, or apply a
+    newer chunker). The old version is deleted only now, after the user chose how to re-index."""
     # Identity = hash of the content we actually store (never trust a client-supplied hash).
     content_hash = content_hash_of(markdown)
     if existing := await get_repository().get_page_by_hash(content_hash):
-        return IngestResult(existing, cached=True)
+        if not replace:
+            return IngestResult(existing, cached=True)
+        await get_repository().delete_page(existing.id)
+        log.info("re-indexing %s (embed=%s)", url, embed)
 
     task = _inflight.get(content_hash)
     joined = task is not None
@@ -92,7 +105,7 @@ async def ingest_page(
         log.info("joining in-flight ingestion of %s", url)
     # shield: if this HTTP request is cancelled (client gave up), the shared job keeps running
     result = await asyncio.shield(task)
-    return replace(result, cached=True) if joined else result
+    return dataclasses.replace(result, cached=True) if joined else result
 
 
 async def _embed_with_fallback(texts: list[str], url: str) -> tuple[list[list[float]], str]:
@@ -122,6 +135,7 @@ async def _ingest(
     content_hash: str, url: str, title: str, markdown: str, source_type: str, metadata: dict, embed_on: bool = True
 ) -> IngestResult:
     n_tokens, chunks, strategy, n_embed = _prepare(markdown)
+    metadata = {**metadata, "chunker": CHUNKER_VERSION}
     if strategy == "rag" and not embed_on:  # user chose free keyword-only indexing
         n_embed, metadata = 0, {**metadata, "keyword_only": True}
     if not chunks:

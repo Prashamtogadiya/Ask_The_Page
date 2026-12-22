@@ -16,6 +16,27 @@ from langchain_text_splitters import MarkdownHeaderTextSplitter, RecursiveCharac
 from app.tokens import count_tokens
 
 HEADERS = [("#", "h1"), ("##", "h2"), ("###", "h3")]
+CHUNKER_VERSION = 2  # bump when cleaning/chunking changes → older pages are flagged "stale"
+
+_IMAGE = re.compile(r"!\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)")
+_REF_LINK = re.compile(r"\[\[(?:\d+|[a-z]|note \d+|citation needed)\]\]\((?:[^()]|\([^()]*\))*\)", re.I)
+_LINK = re.compile(r"\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)")  # [text](url "title"), URLs may contain (...)
+_EDIT = re.compile(r"\[\s*edit\s*\]", re.I)
+_AUTOLINK = re.compile(r"<https?://[^>\s]+>")
+
+
+def clean_markdown(md: str) -> str:
+    """Keep what a reader sees, drop what only a browser needs (PROJECT_PLAN.md §12.1).
+    Link URLs, Wikipedia reference markers ([1]) and [edit] links add tokens and noise for both
+    keyword and vector search (verified week 3: the LLM article's intro ranked 49/165 for "what is llm")."""
+    s = _IMAGE.sub(lambda m: m.group(1), md)
+    s = _REF_LINK.sub("", s)
+    s = _LINK.sub(lambda m: m.group(1), s)
+    s = _AUTOLINK.sub("", s)
+    s = _EDIT.sub("", s)
+    s = re.sub(r"\[\s*\]", "", s)  # empty link texts left behind
+    s = re.sub(r"[ \t]+\n", "\n", s)
+    return re.sub(r"\n{3,}", "\n\n", s).strip()
 
 
 @dataclass(frozen=True)
@@ -36,7 +57,7 @@ class _Piece:
 def chunk_markdown(
     markdown: str, *, chunk_size: int = 400, chunk_overlap: int = 50, min_tokens: int = 120
 ) -> list[Chunk]:
-    sections = MarkdownHeaderTextSplitter(HEADERS, strip_headers=True).split_text(markdown)
+    sections = MarkdownHeaderTextSplitter(HEADERS, strip_headers=True).split_text(clean_markdown(markdown))
     splitter = RecursiveCharacterTextSplitter.from_tiktoken_encoder(
         encoding_name="o200k_base",  # same tokenizer family as gpt-oss
         chunk_size=chunk_size,
