@@ -26,11 +26,20 @@ import {
 } from '@/lib/page';
 import { Button } from '@/components/ui/button';
 import {
+  MessageScroller,
+  MessageScrollerButton,
+  MessageScrollerContent,
+  MessageScrollerItem,
+  MessageScrollerProvider,
+  MessageScrollerViewport,
+} from '@/components/ui/message-scroller';
+import {
   AssistantMessage,
   Banner,
   Composer,
   Elapsed,
   EmptyState,
+  JumpToNewQuestion,
   Header,
   IndexCard,
   MODEL_NAMES,
@@ -83,7 +92,6 @@ export default function App() {
   const abortRef = useRef<AbortController | null>(null);
   const loadSeq = useRef(0);
   const loadedKey = useRef<string | null>(null); // tabId + URL (without #hash) of the last load started
-  const bottomRef = useRef<HTMLDivElement>(null);
 
   const chatKey = page.kind === 'ready' ? page.pageId : null;
   const messages = chatKey ? (chats[chatKey] ?? []) : [];
@@ -221,13 +229,20 @@ export default function App() {
     };
   }, [hasToken, loadPage]);
 
-  // Braces matter: an effect's return value is its cleanup function. Newer Chrome makes
-  // scrollIntoView() return a Promise, which React would later try to call → crash.
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages]);
-
   // ---------- chat
+  const lastQuestionId = [...messages].reverse().find((m) => m.role === 'user')?.id;
+
+  /** Retry a failed answer: drop the failed question/answer pair and ask the same question again. */
+  const retry = (failed: Msg) => {
+    if (!chatKey) return;
+    const list = chats[chatKey] ?? [];
+    const i = list.findIndex((m) => m.id === failed.id);
+    const prev = list[i - 1];
+    if (prev?.role !== 'user') return;
+    setChats((c) => ({ ...c, [chatKey]: (c[chatKey] ?? []).filter((m) => m.id !== failed.id && m.id !== prev.id) }));
+    const question = prev.text;
+    void ask(question);
+  };
   const updateLast = (key: string, patch: (m: Msg) => Msg) =>
     setChats((c) => {
       const list = [...(c[key] ?? [])];
@@ -258,8 +273,9 @@ export default function App() {
       await streamChat(
         { page_id: pageId, question, ...(threads[key] ? { thread_id: threads[key] } : {}) },
         {
-          onStatus: (s) => updateLast(key, (m) => ({ ...m, status: s })),
-          onToken: (t) => updateLast(key, (m) => ({ ...m, text: m.text + t, status: undefined })),
+          onStatus: (s, waitS) =>
+            updateLast(key, (m) => ({ ...m, status: s, statusUntil: waitS ? Date.now() + waitS * 1000 : undefined })),
+          onToken: (t) => updateLast(key, (m) => ({ ...m, text: m.text + t, status: undefined, statusUntil: undefined })),
           // the checker found the first draft unsupported → a better answer replaces it
           onAnswerReset: () => updateLast(key, (m) => ({ ...m, text: '', citations: undefined, status: 'Double-checking…' })),
           onCitations: (c) => updateLast(key, (m) => ({ ...m, citations: c })),
@@ -273,8 +289,17 @@ export default function App() {
               needsRetry = true;
               return;
             }
-            const wait = err.retry_after_s ? ` (retry in ~${Math.ceil(err.retry_after_s)}s)` : '';
-            updateLast(key, (m) => ({ ...m, error: err.message + wait, streaming: false, status: undefined }));
+            const wait = err.retry_after_s ?? undefined;
+            updateLast(key, (m) => ({
+              ...m,
+              error: err.message,
+              errorCode: err.code,
+              retryAfterS: wait,
+              retryAt: wait ? Date.now() + wait * 1000 : undefined,
+              streaming: false,
+              status: undefined,
+              statusUntil: undefined,
+            }));
           },
         },
         ac.signal,
@@ -392,7 +417,13 @@ export default function App() {
         />
       )}
 
-      <section className="flex flex-1 flex-col gap-5 overflow-y-auto px-4 py-4">
+      {/* Message Scroller (shadcn AI Elements): follows a streaming answer, stops following when the user
+          scrolls up, and shows a jump-to-latest button. No scroll anchors: pinning the question to the top
+          stopped following long answers (week 4 test). */}
+      <MessageScrollerProvider autoScroll key={chatKey ?? 'none'}>
+        <MessageScroller className="flex-1">
+          <MessageScrollerViewport aria-label="Conversation">
+            <MessageScrollerContent className="gap-5 px-4 py-4">
         {page.kind === 'needs_permission' && (
           <Notice
             title="Allow AskThePage to read pages"
@@ -430,20 +461,26 @@ export default function App() {
           <EmptyState suggestions={SUGGESTIONS} disabled={busy} onPick={(s) => void ask(s)} />
         )}
 
-        {messages.map((m) =>
-          m.role === 'user' ? (
-            <UserMessage key={m.id} text={m.text} />
-          ) : (
-            <AssistantMessage
-              key={m.id}
-              msg={m}
-              onCite={(n) => void showCitation(m, n)}
-              onFeedback={(v) => void giveFeedback(m, v)}
-            />
-          ),
-        )}
-        <div ref={bottomRef} />
-      </section>
+        {messages.map((m) => (
+          <MessageScrollerItem key={m.id} messageId={String(m.id)}>
+            {m.role === 'user' ? (
+              <UserMessage text={m.text} />
+            ) : (
+              <AssistantMessage
+                msg={m}
+                onCite={(n) => void showCitation(m, n)}
+                onFeedback={(v) => void giveFeedback(m, v)}
+                onRetry={m.error && !busy ? () => retry(m) : undefined}
+              />
+            )}
+          </MessageScrollerItem>
+        ))}
+        <JumpToNewQuestion id={lastQuestionId} />
+            </MessageScrollerContent>
+          </MessageScrollerViewport>
+          <MessageScrollerButton className="rounded-full border bg-background shadow-md hover:bg-muted" />
+        </MessageScroller>
+      </MessageScrollerProvider>
 
       <Composer
         value={input}

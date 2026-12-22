@@ -5,6 +5,8 @@ Windows: psycopg's async mode needs a SelectorEventLoop — start the server wit
 
 import asyncio
 import sys
+import time
+from weakref import WeakKeyDictionary
 
 from pgvector.psycopg import register_vector_async
 from psycopg import AsyncConnection
@@ -16,9 +18,27 @@ from app.config import get_settings
 _pool: AsyncConnectionPool | None = None
 _saver_pool: AsyncConnectionPool | None = None
 
+# Neon suspends the database after 5 idle minutes and kills open connections ("AdminShutdown").
+# max_idle doesn't help: the pool never closes its last (min_size) connection. Pinging on every
+# checkout costs ~125 ms per query (measured week 3), so ping only connections idle for a while.
+IDLE_PING_SECONDS = 60
+_returned_at: WeakKeyDictionary[AsyncConnection, float] = WeakKeyDictionary()
+
+
+async def _check_if_idle(conn: AsyncConnection) -> None:
+    """Pool `check` hook: raising here makes the pool discard the connection and hand out a fresh one."""
+    if time.monotonic() - _returned_at.get(conn, 0.0) > IDLE_PING_SECONDS:
+        await AsyncConnectionPool.check_connection(conn)
+
+
+async def _mark_returned(conn: AsyncConnection) -> None:
+    """Pool `reset` hook, called when a connection goes back to the pool."""
+    _returned_at[conn] = time.monotonic()
+
 
 async def _configure(conn: AsyncConnection) -> None:
     await register_vector_async(conn)  # vector <-> Python list / numpy
+    _returned_at[conn] = time.monotonic()  # brand-new connections don't need a ping
 
 
 def check_event_loop() -> None:
@@ -41,8 +61,8 @@ async def open_pool() -> AsyncConnectionPool:
         open=False,
         configure=_configure,
         kwargs={"row_factory": dict_row, "connect_timeout": 15},
-        # No ping before every query (+~125 ms each to Neon); recycle idle connections instead, which also
-        # covers Neon suspending after 5 idle minutes (measured week 3).
+        check=_check_if_idle,
+        reset=_mark_returned,
         max_idle=180,
         max_lifetime=900,
     )
@@ -61,6 +81,8 @@ async def open_checkpointer():
         max_size=3,
         open=False,
         kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row, "connect_timeout": 15},
+        check=_check_if_idle,
+        reset=_mark_returned,
         max_idle=180,
         max_lifetime=900,
     )

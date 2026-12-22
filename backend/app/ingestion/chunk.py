@@ -16,20 +16,30 @@ from langchain_text_splitters import MarkdownHeaderTextSplitter, RecursiveCharac
 from app.tokens import count_tokens
 
 HEADERS = [("#", "h1"), ("##", "h2"), ("###", "h3")]
-CHUNKER_VERSION = 2  # bump when cleaning/chunking changes → older pages are flagged "stale"
+CHUNKER_VERSION = 3  # bump when cleaning/chunking changes → older pages are flagged "stale"
 
 _IMAGE = re.compile(r"!\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)")
 _REF_LINK = re.compile(r"\[\[(?:\d+|[a-z]|note \d+|citation needed)\]\]\((?:[^()]|\([^()]*\))*\)", re.I)
 _LINK = re.compile(r"\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)")  # [text](url "title"), URLs may contain (...)
 _EDIT = re.compile(r"\[\s*edit\s*\]", re.I)
 _AUTOLINK = re.compile(r"<https?://[^>\s]+>")
+# Defuddle writes Wikipedia references as Markdown footnotes: "[^34]" in the text plus a "[^34]: …"
+# definition per reference (306 on the 1971 war page). Inline HTML (<sup>2</sup>, <span>) also survives.
+_FOOTNOTE_REF = re.compile(r"\[\^[^\]\s]+\]")
+_FOOTNOTE_DEF = re.compile(r"(?m)^\[\^[^\]\s]+\]:.*(?:\n(?:[ \t]+.*)?)*?(?=\n\S|\Z)")
+_INLINE_HTML = re.compile(
+    r"</?(?:sup|sub|span|small|abbr|cite|br|wbr|bdi|i|b|em|strong|u|s|mark|time|data)\b[^>]*>", re.I
+)
 
 
 def clean_markdown(md: str) -> str:
     """Keep what a reader sees, drop what only a browser needs (PROJECT_PLAN.md §12.1).
     Link URLs, Wikipedia reference markers ([1]) and [edit] links add tokens and noise for both
     keyword and vector search (verified week 3: the LLM article's intro ranked 49/165 for "what is llm")."""
-    s = _IMAGE.sub(lambda m: m.group(1), md)
+    s = _FOOTNOTE_DEF.sub("", md)  # before removing refs: definitions start with "[^n]:"
+    s = _FOOTNOTE_REF.sub("", s)
+    s = _INLINE_HTML.sub("", s)
+    s = _IMAGE.sub(lambda m: m.group(1), s)
     s = _REF_LINK.sub("", s)
     s = _LINK.sub(lambda m: m.group(1), s)
     s = _AUTOLINK.sub("", s)

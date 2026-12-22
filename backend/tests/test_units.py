@@ -134,3 +134,42 @@ def test_salvage_schema_echo_from_small_model():
     assert salvage(Verdict, echoed) == Verdict(verdict="supported", unsupported_claims=[])
     assert salvage(Verdict, "not json") is None
     assert salvage(Verdict, '{"properties": {"verdict": "maybe"}}') is None  # invalid value stays rejected
+
+
+def test_clean_markdown_drops_footnotes_and_inline_html():
+    from app.ingestion.chunk import clean_markdown
+
+    md = (
+        "The surrender was signed[^34] on 16 December 1971.[^35][^note-a] Area 15,010 km<sup>2</sup>.\n\n"
+        "## Notes\n\n"
+        "[^34]: Smith, J. (2001). *The War*. Publisher.\n"
+        "    continued reference text\n"
+        "[^35]: Another ref.\n"
+        "[^note-a]: A note.\n\n"
+        "After the references."
+    )
+    out = clean_markdown(md)
+    assert out.startswith("The surrender was signed on 16 December 1971. Area 15,010 km2.")
+    assert "[^" not in out and "Smith" not in out and "continued reference" not in out and "<sup>" not in out
+    assert "After the references." in out  # text after the footnote block is kept
+
+
+async def test_pool_pings_only_idle_connections(monkeypatch):
+    import app.db as db
+
+    pings = []
+
+    class Conn:  # weakref-able stand-in for a psycopg connection
+        pass
+
+    async def fake_check(conn):
+        pings.append(conn)
+
+    monkeypatch.setattr(db.AsyncConnectionPool, "check_connection", staticmethod(fake_check))
+    conn = Conn()
+    await db._mark_returned(conn)
+    await db._check_if_idle(conn)
+    assert pings == []  # just used: no round trip
+    db._returned_at[conn] -= db.IDLE_PING_SECONDS + 1
+    await db._check_if_idle(conn)
+    assert pings == [conn]  # idle for a while (Neon may have suspended): ping first

@@ -1,15 +1,20 @@
 // Presentational components for the side panel, built on shadcn/ui (Tailwind + Radix).
 // State and data flow live in App.tsx.
-import { AlertTriangle, ArrowUp, Check, ChevronRight, Copy, RotateCw, Sparkles, Square, SquarePen, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { AlertCircle, AlertTriangle, ArrowUp, Check, ChevronRight, Clock, Copy, LocateFixed, RotateCw, Sparkles, Square, SquarePen, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Bubble, BubbleContent } from '@/components/ui/bubble';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { Textarea } from '@/components/ui/textarea';
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupText, InputGroupTextarea } from '@/components/ui/input-group';
+import { Message, MessageContent, MessageFooter } from '@/components/ui/message';
+import { useMessageScroller } from '@/components/ui/message-scroller';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { Citation, DoneInfo, Estimate, ModelUsage, PageBody } from '@/lib/api';
 import { cn } from '@/lib/utils';
@@ -187,9 +192,13 @@ export interface Msg {
   role: 'user' | 'assistant';
   text: string;
   status?: string;
+  statusUntil?: number; // epoch ms: show a live countdown after the status (rate-limit waits)
   streaming?: boolean;
   done?: DoneInfo;
   error?: string;
+  errorCode?: string; // e.g. 'rate_limited'
+  retryAfterS?: number;
+  retryAt?: number; // epoch ms
   citations?: Citation[];
   note?: string;
   warnings?: { type: string; message: string }[];
@@ -227,45 +236,141 @@ function verdictLabel(d: DoneInfo): string | null {
 
 const section = (c: Citation) => c.heading_path.split(' > ').slice(-1)[0] || 'Page';
 
-export function UserMessage({ text }: { text: string }) {
+/** Seconds left until `until` (epoch ms), re-rendering every second; null without a deadline. */
+function useSecondsLeft(until?: number): number | null {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!until) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [until]);
+  return until ? Math.max(0, Math.ceil((until - now) / 1000)) : null;
+}
+
+const clock = (s: number) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`);
+
+function StatusLine({ text, until }: { text: string; until?: number }) {
+  const left = useSecondsLeft(until);
   return (
-    <div className="ml-auto max-w-[85%] rounded-2xl rounded-br-md bg-muted px-3.5 py-2 text-[15px] leading-relaxed whitespace-pre-wrap break-words">
+    <div className="shimmer text-sm">
       {text}
+      {left !== null ? (left > 0 ? ` in ${clock(left)}…` : '…') : ''}
     </div>
   );
 }
 
-function CiteChip(props: { num: number; cite?: Citation; onClick: () => void }) {
-  const chip = (
-    <button
-      onClick={props.onClick}
-      className="mx-0.5 inline-flex h-[18px] min-w-[18px] translate-y-[-1px] items-center justify-center rounded-full bg-brand-soft px-1.5 align-middle text-[10.5px] font-semibold text-brand no-underline transition-colors hover:bg-brand hover:text-white"
-      aria-label={`Source ${props.num || ''}`}
-    >
-      {props.num || '·'}
-    </button>
-  );
-  if (!props.cite) return chip;
+/** Errors as a shadcn Alert. Rate limits say what happened in plain words, count down, and offer a retry. */
+function ErrorAlert({ msg, onRetry }: { msg: Msg; onRetry?: () => void }) {
+  const left = useSecondsLeft(msg.retryAt);
+  if (msg.errorCode === 'rate_limited') {
+    const daily = (msg.retryAfterS ?? 0) > 120;
+    return (
+      <Alert className="mt-1">
+        <Clock />
+        <AlertTitle>{daily ? "Groq's free daily limit is used up for now" : "Groq's per-minute limit reached"}</AlertTitle>
+        <AlertDescription>
+          <p>
+            {daily ? 'It refills gradually, a little every few minutes. ' : ''}
+            {left ? (
+              <>
+                You can try again in <span className="font-medium text-foreground tabular-nums">{clock(left)}</span>.
+              </>
+            ) : (
+              'You can try again now.'
+            )}
+          </p>
+          {onRetry && (
+            <Button variant="outline" size="sm" className="mt-2" disabled={!!left} onClick={onRetry}>
+              <RotateCw />
+              Try again
+            </Button>
+          )}
+        </AlertDescription>
+      </Alert>
+    );
+  }
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>{chip}</TooltipTrigger>
-      <TooltipContent side="top" className="max-w-72 text-left text-xs leading-snug">
-        <div className="mb-0.5 font-semibold">{section(props.cite)}</div>
-        <div className="opacity-90">“{props.cite.quote}”</div>
-        <div className="mt-1 opacity-60">Click to show it on the page</div>
-      </TooltipContent>
-    </Tooltip>
+    <Alert variant="destructive" className="mt-1">
+      <AlertCircle />
+      <AlertTitle>Couldn't answer</AlertTitle>
+      <AlertDescription>
+        <p>{msg.error}</p>
+        {onRetry && (
+          <Button variant="outline" size="sm" className="mt-2 text-foreground" onClick={onRetry}>
+            <RotateCw />
+            Try again
+          </Button>
+        )}
+      </AlertDescription>
+    </Alert>
   );
 }
 
-export function AssistantMessage(props: { msg: Msg; onCite: (chunkNo: number) => void; onFeedback: (value: 0 | 1) => void }) {
+// Chat parts follow shadcn AI Elements (Message, Bubble, Inline Citation, Sources, Prompt Input), Radix variant.
+export function UserMessage({ text }: { text: string }) {
+  return (
+    <Message align="end">
+      <MessageContent>
+        <Bubble variant="muted" align="end" className="max-w-[85%]">
+          <BubbleContent className="rounded-2xl rounded-br-md px-3.5 text-[15px] whitespace-pre-wrap">{text}</BubbleContent>
+        </Bubble>
+      </MessageContent>
+    </Message>
+  );
+}
+
+/** Inline Citation pattern: a numbered chip that opens a hover card with the quoted passage.
+ *  Unlike the web-link version, our sources are passages of the current page: clicking highlights it there. */
+function CiteChip(props: { num: number; cite?: Citation; onClick: () => void }) {
+  // shadcn Inline Citation: the trigger is a small secondary Button, tinted with our brand colour.
+  const chip = (
+    <Button
+      variant="secondary"
+      size="xs"
+      onClick={props.onClick}
+      className="mx-0.5 h-[18px] min-w-[18px] translate-y-[-1px] rounded-full bg-brand-soft px-1.5 align-middle text-[10.5px] font-semibold text-brand no-underline shadow-none hover:bg-brand hover:text-white data-[state=open]:bg-brand data-[state=open]:text-white"
+      aria-label={`Source ${props.num || ''}: show on page`}
+    >
+      {props.num || '·'}
+    </Button>
+  );
+  if (!props.cite) return chip;
+  return (
+    <HoverCard openDelay={150} closeDelay={100}>
+      <HoverCardTrigger asChild>{chip}</HoverCardTrigger>
+      <HoverCardContent side="top" className="w-72 p-3">
+        <div className="flex items-center gap-2">
+          <span className="grid size-[18px] shrink-0 place-items-center rounded-full bg-brand-soft text-[10.5px] font-semibold text-brand">
+            {props.num}
+          </span>
+          <span className="truncate text-xs font-semibold">{section(props.cite)}</span>
+        </div>
+        <blockquote className="mt-2 border-l-2 border-brand/40 pl-2.5 text-xs leading-relaxed text-muted-foreground">
+          {props.cite.quote}
+        </blockquote>
+        <Button variant="secondary" size="xs" className="mt-2.5" onClick={props.onClick}>
+          <LocateFixed />
+          Show on page
+        </Button>
+      </HoverCardContent>
+    </HoverCard>
+  );
+}
+
+export function AssistantMessage(props: {
+  msg: Msg;
+  onCite: (chunkNo: number) => void;
+  onFeedback: (value: 0 | 1) => void;
+  onRetry?: () => void;
+}) {
   const { msg } = props;
   const [copied, setCopied] = useState(false);
   const cites = msg.citations ?? [];
   const numberOf = (chunkNo: number) => cites.findIndex((c) => c.chunk_no === chunkNo) + 1;
 
   return (
-    <div className="w-full">
+    <Message align="start">
+      <MessageContent className="gap-0">
       {msg.text && (
         <div
           className={cn(
@@ -307,7 +412,7 @@ export function AssistantMessage(props: { msg: Msg; onCite: (chunkNo: number) =>
           </ReactMarkdown>
         </div>
       )}
-      {msg.status && <div className="shimmer text-sm">{msg.status}</div>}
+      {msg.status && <StatusLine text={msg.status} until={msg.statusUntil} />}
       {msg.warnings
         ?.filter((w) => w.type === 'low_confidence')
         .map((w) => (
@@ -316,17 +421,17 @@ export function AssistantMessage(props: { msg: Msg; onCite: (chunkNo: number) =>
             {w.message}
           </div>
         ))}
-      {msg.error && <div className="mt-1 text-sm text-destructive">{msg.error}</div>}
+      {msg.error && <ErrorAlert msg={msg} onRetry={props.onRetry} />}
       {msg.note && <div className="mt-1 text-xs text-muted-foreground">{msg.note}</div>}
 
       {!msg.streaming && msg.text && (
         <Collapsible>
-          <div className="mt-2 flex items-center gap-1">
+          <MessageFooter className="mt-2 gap-1 px-0 font-normal">
             {cites.length > 0 && (
               <CollapsibleTrigger asChild>
-                <Button variant="outline" size="xs" className="group rounded-full text-muted-foreground">
+                <Button variant="ghost" size="xs" className="group -ml-2 text-muted-foreground">
+                  Used {cites.length} source{cites.length === 1 ? '' : 's'}
                   <ChevronRight className="transition-transform group-data-[state=open]:rotate-90" />
-                  {cites.length} source{cites.length === 1 ? '' : 's'}
                 </Button>
               </CollapsibleTrigger>
             )}
@@ -384,14 +489,14 @@ export function AssistantMessage(props: { msg: Msg; onCite: (chunkNo: number) =>
               </TooltipTrigger>
               <TooltipContent>{copied ? 'Copied' : 'Copy answer'}</TooltipContent>
             </Tooltip>
-          </div>
+          </MessageFooter>
           <CollapsibleContent>
-            <ol className="mt-2 flex flex-col gap-1.5">
+            <ol className="mt-1 ml-1 flex flex-col gap-1 border-l pl-3">
               {cites.map((c, i) => (
                 <li key={c.id}>
                   <button
                     onClick={() => props.onCite(c.chunk_no)}
-                    className="flex w-full gap-2.5 rounded-lg border bg-card p-2.5 text-left transition-colors hover:bg-accent"
+                    className="flex w-full gap-2.5 rounded-md p-2 text-left transition-colors hover:bg-accent"
                   >
                     <span className="mt-px grid size-[18px] shrink-0 place-items-center rounded-full bg-brand-soft text-[10.5px] font-semibold text-brand">
                       {i + 1}
@@ -414,7 +519,8 @@ export function AssistantMessage(props: { msg: Msg; onCite: (chunkNo: number) =>
           {verdictLabel(msg.done) ? ` · ${verdictLabel(msg.done)}` : ''}
         </div>
       )}
-    </div>
+      </MessageContent>
+    </Message>
   );
 }
 
@@ -435,42 +541,46 @@ export function Composer(props: {
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
   }, [props.value]);
+  const canSend = !props.disabled && !!props.value.trim();
   return (
     <form
-      className={cn(
-        'm-3 flex shrink-0 items-end gap-2 rounded-xl border bg-background p-2 pl-3 shadow-xs transition-[color,box-shadow]',
-        'focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/30',
-        props.disabled && 'opacity-60',
-      )}
+      className="m-3 shrink-0"
       onSubmit={(e) => {
         e.preventDefault();
-        if (props.value.trim()) props.onSend();
+        if (canSend && !props.busy) props.onSend();
       }}
     >
-      <Textarea
-        ref={ref}
-        rows={1}
-        value={props.value}
-        placeholder={props.placeholder}
-        disabled={props.disabled}
-        onChange={(e) => props.onChange(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            if (props.value.trim() && !props.busy) props.onSend();
-          }
-        }}
-        className="max-h-[168px] min-h-0 resize-none border-0 bg-transparent px-0 py-1.5 text-[15px] shadow-none focus-visible:ring-0 dark:bg-transparent"
-      />
-      {props.busy ? (
-        <Button type="button" size="icon-sm" className="rounded-full" onClick={props.onStop} aria-label="Stop">
-          <Square className="fill-current" />
-        </Button>
-      ) : (
-        <Button type="submit" size="icon-sm" className="rounded-full" disabled={props.disabled || !props.value.trim()} aria-label="Send">
-          <ArrowUp />
-        </Button>
-      )}
+      <InputGroup className={cn('rounded-xl bg-background shadow-xs', props.disabled && 'opacity-60')}>
+        <InputGroupTextarea
+          ref={ref}
+          rows={1}
+          value={props.value}
+          placeholder={props.placeholder}
+          disabled={props.disabled}
+          onChange={(e) => props.onChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              if (canSend && !props.busy) props.onSend();
+            }
+          }}
+          className="max-h-[168px] min-h-0 px-3 pt-3 pb-1 text-[15px]"
+        />
+        <InputGroupAddon align="block-end" className="gap-1 px-2 pb-2">
+          <InputGroupText className="pl-1 text-[11.5px] font-normal text-muted-foreground/80">
+            {props.busy ? 'Answering…' : 'Enter to send · Shift+Enter for a new line'}
+          </InputGroupText>
+          {props.busy ? (
+            <InputGroupButton type="button" variant="default" size="icon-sm" className="ml-auto rounded-full" onClick={props.onStop} aria-label="Stop">
+              <Square className="fill-current" />
+            </InputGroupButton>
+          ) : (
+            <InputGroupButton type="submit" variant="default" size="icon-sm" className="ml-auto rounded-full" disabled={!canSend} aria-label="Send">
+              <ArrowUp />
+            </InputGroupButton>
+          )}
+        </InputGroupAddon>
+      </InputGroup>
     </form>
   );
 }
@@ -546,4 +656,16 @@ export function TokenSetup({ onSave }: { onSave: (token: string) => void }) {
       </Card>
     </main>
   );
+}
+
+/** Sending a question jumps to it wherever you were scrolled; after that the scroller follows the answer
+ *  until you scroll up. Must render inside MessageScrollerProvider. */
+export function JumpToNewQuestion({ id }: { id?: number }) {
+  const { scrollToEnd } = useMessageScroller();
+  const scrollRef = useRef(scrollToEnd);
+  scrollRef.current = scrollToEnd;
+  useEffect(() => {
+    if (id !== undefined) scrollRef.current({ behavior: 'instant' });
+  }, [id]);
+  return null;
 }

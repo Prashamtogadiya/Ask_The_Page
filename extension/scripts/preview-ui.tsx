@@ -29,6 +29,10 @@ const html = renderToStaticMarkup(
         warnings: [{ type: 'low_confidence', message: 'Parts of this answer may not be supported by the page.' }],
         done: { thread_id: 't', trace_id: 'abc', route: 'page_qa', verdict: 'partial', attempts: 0, latency_ms: 4300, retrieve_ms: 900, ttft_ms: 2400, tokens: { in: 3378, out: 184 }, model: 'x',
                 context: { strategy: 'rag', chunks: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], tokens: 2900 } } }} />
+      <UserMessage text="give me time line of this war" />
+      <AssistantMessage onCite={() => {}} onFeedback={() => {}} msg={{ id: 2, role: 'assistant', text: '', status: "Groq's free per-minute limit reached. Retrying automatically", statusUntil: Date.now() + 37000 }} />
+      <AssistantMessage onCite={() => {}} onFeedback={() => {}} onRetry={() => {}} msg={{ id: 3, role: 'assistant', text: '', error: "Groq's free usage limit is reached.", errorCode: 'rate_limited', retryAfterS: 1565, retryAt: Date.now() + 1565000 }} />
+      <AssistantMessage onCite={() => {}} onFeedback={() => {}} onRetry={() => {}} msg={{ id: 4, role: 'assistant', text: '', error: 'Answering failed (AdminShutdown).', errorCode: 'llm_error' }} />
       <IndexCard body={{ url: '', title: 'x', markdown: '', content_hash: '', source_type: 'html', metadata: {} }}
         estimate={{ n_tokens: 46868, n_chunks: 165, strategy: 'rag', chunks_to_embed: 165, planned_model: 'gemini-embedding-2', est_seconds: 160, partial: false }}
         usage={[{ model: 'gemini-embedding-001', used: 0, limit: 1000, remaining: 0, exhausted: true },

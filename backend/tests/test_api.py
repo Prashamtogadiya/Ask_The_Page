@@ -273,8 +273,9 @@ def test_groq_rate_limit_waits_and_tells_the_user(client, auth, monkeypatch):
     monkeypatch.setattr(graph_module.asyncio, "sleep", lambda _s: real_sleep(0))
     page_id = client.post("/v1/pages/ingest", json=SMALL, headers=auth).json()["page_id"]
     events = ask(client, auth, page_id, "q")
-    statuses = [d["message"] for n, d in events if n == "status"]
-    assert any("rate limit" in m.lower() for m in statuses)
+    waits = [d for n, d in events if n == "status" and d.get("wait_s") is not None]
+    assert waits and "limit" in waits[0]["message"].lower()
+    assert waits[0]["wait_s"] == 0.01  # seconds from Groq's retry-after header → the panel counts down
     assert events[-1][0] == "done" and calls["n"] == 2
 
 

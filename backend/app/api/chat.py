@@ -79,7 +79,10 @@ async def chat(req: ChatRequest) -> AsyncIterable[ServerSentEvent]:
                     yield ServerSentEvent(event="token", data={"text": text})
             elif kind == "custom":
                 if data.get("type") == "status":
-                    yield ServerSentEvent(event="status", data={"node": data["node"], "message": data["message"]})
+                    yield ServerSentEvent(
+                        event="status",
+                        data={"node": data["node"], "message": data["message"], "wait_s": data.get("wait_s")},
+                    )
                 elif data.get("type") == "answer_reset":
                     yield ServerSentEvent(event="answer_reset", data={"reason": "unsupported_first_answer"})
             elif kind == "updates":
@@ -87,7 +90,7 @@ async def chat(req: ChatRequest) -> AsyncIterable[ServerSentEvent]:
                     if isinstance(update, dict):
                         final.update({k: v for k, v in update.items() if k != "messages"})
     except RateLimitedError as e:
-        yield _error("rate_limited", "Groq free-tier limit reached. Try again shortly.", retry_after_s=e.retry_after)
+        yield _error("rate_limited", "Groq's free usage limit is reached.", retry_after_s=e.retry_after)
         return
     except QuotaExhaustedError as e:
         yield _error("embedding_quota", str(e))

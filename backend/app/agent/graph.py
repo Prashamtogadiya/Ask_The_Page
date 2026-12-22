@@ -93,8 +93,9 @@ def needs_rewrite(question: str) -> bool:
     return len(question.split()) <= 6 or bool(_FOLLOWUP.search(question))
 
 
-def _status(message: str, node: str) -> None:
-    get_stream_writer()({"type": "status", "node": node, "message": message})
+def _status(message: str, node: str, wait_s: float | None = None) -> None:
+    """wait_s: the client shows a live countdown after the message (the text itself stays fixed)."""
+    get_stream_writer()({"type": "status", "node": node, "message": message, "wait_s": wait_s})
 
 
 async def _stream_llm(model, messages, config: RunnableConfig, node: str) -> tuple[str, dict]:
@@ -114,7 +115,7 @@ async def _stream_llm(model, messages, config: RunnableConfig, node: str) -> tup
             wait = float(header) if header else 10.0
             if text or attempt == MAX_RATE_LIMIT_WAITS or wait > MAX_WAIT_S:
                 raise RateLimitedError(wait) from e
-            _status(f"Free-tier rate limit reached — waiting {wait:.0f}s…", node)
+            _status("Groq's free per-minute limit reached. Retrying automatically", node, wait_s=wait)
             await asyncio.sleep(wait + 0.5)
     raise RuntimeError("unreachable")
 

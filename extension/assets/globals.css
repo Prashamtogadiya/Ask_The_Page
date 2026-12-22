@@ -64,6 +64,9 @@
   * { @apply border-border outline-ring/50; }
   html { color-scheme: light; }
   body { @apply bg-background text-foreground antialiased; font-feature-settings: "cv11", "ss01"; }
+  /* Tailwind v4 dropped the pointer cursor on buttons; this is shadcn/ui's documented fix. */
+  button:not(:disabled),
+  [role="button"]:not(:disabled) { cursor: pointer; }
 }
 
 /* "thinking" shimmer for status text */
