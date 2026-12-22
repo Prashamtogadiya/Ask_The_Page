@@ -1,18 +1,22 @@
-"""Chat endpoint: runs the LangGraph agent and streams its progress as Server-Sent Events.
+"""Chat endpoints: run the LangGraph agent and stream its progress as Server-Sent Events.
 
 SSE events (contract: PROJECT_PLAN.md §10):
-  status · token · answer_reset · citations · warning · done · error
-`done` carries thread_id (send it back for follow-ups: conversation memory) and trace_id (for feedback).
+  status · token · answer_reset · approval_required · citations · warning · done · error
+`done` carries thread_id (send it back for follow-ups: conversation memory), trace_id (for feedback)
+and awaiting_approval (true when the agent paused for a web-search approval → POST /v1/chat/resume).
 """
 
+import asyncio
 import dataclasses
 import logging
 import time
 import uuid
 from collections.abc import AsyncIterable
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends
 from fastapi.sse import EventSourceResponse, ServerSentEvent
+from langgraph.types import Command
 from pydantic import BaseModel, Field
 
 from app import observability
@@ -23,10 +27,13 @@ from app.api.deps import verify_token
 from app.config import get_settings
 from app.ingestion.embed import QuotaExhaustedError
 from app.repository import get_repository
+from app.tools.web_search import MAX_QUERY_CHARS
 
 log = logging.getLogger("askthepage.chat")
 router = APIRouter(prefix="/v1", tags=["chat"], dependencies=[Depends(verify_token)])
-STREAMED_NODES = {"answer", "direct_reply"}
+STREAMED_NODES = {"answer", "direct_reply", "answer_web"}
+# one run per conversation at a time (a double-clicked "Search" must not search twice)
+_thread_locks: dict[str, asyncio.Lock] = {}
 
 
 class ChatRequest(BaseModel):
@@ -35,40 +42,42 @@ class ChatRequest(BaseModel):
     thread_id: str | None = Field(default=None, max_length=128)  # conversation memory; new one if omitted
 
 
+class ResumeRequest(BaseModel):
+    page_id: str = Field(max_length=64)
+    thread_id: str = Field(min_length=1, max_length=128)
+    action: Literal["approve", "reject"]
+    query: str | None = Field(default=None, max_length=MAX_QUERY_CHARS)  # the user may edit the query
+
+
 def _error(code: str, message: str, **extra) -> ServerSentEvent:
     return ServerSentEvent(event="error", data={"code": code, "message": message, **extra})
 
 
-@router.post("/chat", response_class=EventSourceResponse)
-async def chat(req: ChatRequest) -> AsyncIterable[ServerSentEvent]:
-    s = get_settings()
-    t0 = time.perf_counter()
-    page = await get_repository().get_page(req.page_id)
-    if page is None:
-        yield _error("page_not_found", "Page is not indexed on the server. Re-sending it.")
-        return
-
-    thread_id = req.thread_id or str(uuid.uuid4())
+def _config(thread_id: str, page_id: str, trace_name: str) -> tuple[dict, str | None]:
     handler, trace_id = observability.new_trace_handler()
-    config = {
+    return {
         "configurable": {"thread_id": thread_id},
         "recursion_limit": 25,
         "callbacks": [handler] if handler else [],
         "metadata": {
             "langfuse_session_id": thread_id,
-            "langfuse_trace_name": "chat",
+            "langfuse_trace_name": trace_name,
             "langfuse_tags": ["askthepage", PROMPT_VERSION],
-            "page_id": req.page_id,
+            "page_id": page_id,
         },
-    }
+    }, trace_id
+
+
+async def _run(graph_input: Any, config: dict, thread_id: str, trace_id: str | None) -> AsyncIterable[ServerSentEvent]:
+    """Stream one graph run (a new question, or a resume after an approval) as SSE events."""
+    s = get_settings()
+    t0 = time.perf_counter()
+    graph = get_graph()
     ttft: float | None = None
-    final: dict = {}
+    this_run: dict = {}  # updates from THIS run only (citations/warnings of earlier runs aren't repeated)
     try:
-        async for part in get_graph().astream(
-            {"page_id": req.page_id, "page": dataclasses.asdict(page), "question": req.question},
-            config,
-            stream_mode=["messages", "updates", "custom"],
-            version="v2",
+        async for part in graph.astream(
+            graph_input, config, stream_mode=["messages", "updates", "custom"], version="v2"
         ):
             kind, data = part["type"], part["data"]
             if kind == "messages":
@@ -84,12 +93,17 @@ async def chat(req: ChatRequest) -> AsyncIterable[ServerSentEvent]:
                         event="status",
                         data={"node": data["node"], "message": data["message"], "wait_s": data.get("wait_s")},
                     )
+                elif data.get("type") == "text":
+                    yield ServerSentEvent(event="token", data={"text": data["text"]})
                 elif data.get("type") == "answer_reset":
                     yield ServerSentEvent(event="answer_reset", data={"reason": "unsupported_first_answer"})
             elif kind == "updates":
-                for update in data.values():
-                    if isinstance(update, dict):
-                        final.update({k: v for k, v in update.items() if k != "messages"})
+                for node, update in data.items():
+                    if node == "__interrupt__":
+                        for it in update:
+                            yield ServerSentEvent(event="approval_required", data={**it.value, "thread_id": thread_id})
+                    elif isinstance(update, dict):
+                        this_run.update({k: v for k, v in update.items() if k != "messages"})
     except RateLimitedError as e:
         yield _error("rate_limited", "Groq's free usage limit is reached.", retry_after_s=e.retry_after)
         return
@@ -101,31 +115,79 @@ async def chat(req: ChatRequest) -> AsyncIterable[ServerSentEvent]:
         yield _error("llm_error", f"Answering failed ({type(e).__name__}).")
         return
 
-    yield ServerSentEvent(event="citations", data=final.get("citations", []))
-    for w in final.get("warnings", []):
+    snap = await graph.aget_state(config)
+    state = {**snap.values, **this_run}
+    if "citations" in this_run:
+        yield ServerSentEvent(event="citations", data=this_run["citations"])
+    for w in this_run.get("warnings", []):
         yield ServerSentEvent(event="warning", data=w)
-    usage = final.get("usage") or {}
+    usage = this_run.get("usage") or {}
     yield ServerSentEvent(
         event="done",
         data={
             "thread_id": thread_id,
             "trace_id": trace_id,
-            "route": final.get("route"),
-            "verdict": final.get("verdict"),
-            "attempts": final.get("attempts", 0),
+            "route": state.get("route"),
+            "verdict": this_run.get("verdict"),
+            "attempts": this_run.get("attempts", 0),
             "latency_ms": round((time.perf_counter() - t0) * 1000),
             "ttft_ms": round(ttft * 1000) if ttft is not None else None,
             "tokens": {"in": usage.get("input_tokens"), "out": usage.get("output_tokens")},
             "context": {
-                "strategy": final.get("strategy", "none"),
-                "chunks": [c["chunk_no"] for c in final.get("chunks", [])],
-                "tokens": final.get("ctx_tokens", 0),
-                "search_query": final.get("search_query"),
+                "strategy": this_run.get("strategy", "none"),
+                "chunks": [c["chunk_no"] for c in this_run.get("chunks", [])],
+                "tokens": this_run.get("ctx_tokens", 0),
+                "search_query": state.get("web_query") if this_run.get("web_results") else state.get("search_query"),
             },
-            "model": final.get("model") or s.answer_model,
+            "model": this_run.get("model") or s.answer_model,
             "prompt_version": PROMPT_VERSION,
+            "awaiting_approval": bool(snap.interrupts),
+            "web_decision": this_run.get("web_decision"),
         },
     )
+
+
+async def _locked(thread_id: str, events: AsyncIterable[ServerSentEvent]) -> AsyncIterable[ServerSentEvent]:
+    lock = _thread_locks.setdefault(thread_id, asyncio.Lock())
+    if lock.locked():
+        yield _error("busy", "This conversation is still answering; wait for it to finish.")
+        return
+    async with lock:
+        async for ev in events:
+            yield ev
+    if not lock.locked():
+        _thread_locks.pop(thread_id, None)
+
+
+@router.post("/chat", response_class=EventSourceResponse)
+async def chat(req: ChatRequest) -> AsyncIterable[ServerSentEvent]:
+    page = await get_repository().get_page(req.page_id)
+    if page is None:
+        yield _error("page_not_found", "Page is not indexed on the server. Re-sending it.")
+        return
+    thread_id = req.thread_id or str(uuid.uuid4())
+    config, trace_id = _config(thread_id, req.page_id, "chat")
+    graph_input = {"page_id": req.page_id, "page": dataclasses.asdict(page), "question": req.question}
+    async for ev in _locked(thread_id, _run(graph_input, config, thread_id, trace_id)):
+        yield ev
+
+
+@router.post("/chat/resume", response_class=EventSourceResponse)
+async def resume(req: ResumeRequest) -> AsyncIterable[ServerSentEvent]:
+    """Continue a conversation paused for approval: approve (optionally with an edited query) or reject."""
+    config, trace_id = _config(req.thread_id, req.page_id, "chat_resume")
+    snap = await get_graph().aget_state(config)
+    pending = [it for it in snap.interrupts if isinstance(it.value, dict) and it.value.get("kind") == "web_search"]
+    if not pending or snap.values.get("page_id") != req.page_id:
+        yield _error("nothing_pending", "There is nothing waiting for approval (it may have been answered already).")
+        return
+    query = (req.query or "").strip() or pending[0].value.get("query", "")
+    if req.action == "approve" and not query:
+        yield _error("invalid_query", "The search query is empty.")
+        return
+    command = Command(resume={"action": req.action, "query": query})
+    async for ev in _locked(req.thread_id, _run(command, config, req.thread_id, trace_id)):
+        yield ev
 
 
 class FeedbackIn(BaseModel):
