@@ -1,6 +1,6 @@
 // Presentational components for the side panel, built on shadcn/ui (Tailwind + Radix).
 // State and data flow live in App.tsx.
-import { AlertCircle, AlertTriangle, ArrowUp, Check, ChevronRight, Clock, Copy, LocateFixed, RotateCw, Sparkles, Square, SquarePen, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { AlertCircle, AlertTriangle, ArrowUp, Check, ChevronRight, Clock, Copy, LocateFixed, TextSelect, X, RotateCw, Sparkles, Square, SquarePen, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
@@ -17,6 +17,7 @@ import { Message, MessageContent, MessageFooter } from '@/components/ui/message'
 import { useMessageScroller } from '@/components/ui/message-scroller';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { Citation, DoneInfo, Estimate, ModelUsage, PageBody } from '@/lib/api';
+import { type PendingSelection, wordCount } from '@/lib/selection';
 import { cn } from '@/lib/utils';
 
 export const MODEL_NAMES: Record<string, string> = {
@@ -586,6 +587,49 @@ export function Composer(props: {
   );
 }
 
+// ---------------------------------------------------------------- ask about selection
+export type SelectionView = PendingSelection & { status: 'loading' | 'ready' | 'error'; pageId?: string; error?: string };
+
+export function SelectionChip(props: { selection: SelectionView; onClear: () => void; onRetry: () => void }) {
+  const s = props.selection;
+  const words = wordCount(s.text);
+  return (
+    <div className="mx-3 mt-2 rounded-lg border border-brand/25 bg-brand-soft/50 px-3 py-2">
+      <div className="flex items-center gap-2 text-xs">
+        <TextSelect className="size-3.5 shrink-0 text-brand" />
+        <span className={cn('font-medium text-brand', s.status === 'loading' && 'shimmer')}>
+          {s.status === 'loading' ? 'Preparing your selection…' : s.status === 'error' ? "Couldn't use the selection" : 'Asking about your selection'}
+        </span>
+        <span className="truncate text-muted-foreground">
+          · {words.toLocaleString()} word{words === 1 ? '' : 's'}
+          {s.truncated ? ' (trimmed to the first 100,000 characters)' : ''}
+        </span>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-sm" className="ml-auto size-6 text-muted-foreground" onClick={props.onClear} aria-label="Back to the whole page">
+              <X />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Back to the whole page</TooltipContent>
+        </Tooltip>
+      </div>
+      <blockquote className="mt-1 line-clamp-2 border-l-2 border-brand/40 pl-2 text-xs leading-relaxed text-muted-foreground">
+        {s.text}
+      </blockquote>
+      {s.status === 'error' && (
+        <div className="mt-1.5 flex items-center gap-2 text-xs text-destructive">
+          <span className="min-w-0 flex-1 truncate" title={s.error}>
+            {s.error}
+          </span>
+          <Button variant="outline" size="xs" className="text-foreground" onClick={props.onRetry}>
+            Try again
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- small pieces used by App
 export function Banner({ children }: { children: React.ReactNode }) {
   return (
@@ -607,14 +651,14 @@ export function Notice(props: { title: string; description?: string; action?: Re
   );
 }
 
-export function EmptyState(props: { suggestions: string[]; disabled: boolean; onPick: (s: string) => void }) {
+export function EmptyState(props: { suggestions: string[]; title?: string; disabled: boolean; onPick: (s: string) => void }) {
   return (
     <div className="mt-8 flex flex-col items-center gap-3 text-center">
       <div className="grid size-10 place-items-center rounded-xl border bg-card shadow-xs">
         <Sparkles className="size-5 text-brand" />
       </div>
       <div>
-        <div className="text-[15px] font-semibold">Ask anything about this page</div>
+        <div className="text-[15px] font-semibold">{props.title ?? 'Ask anything about this page'}</div>
         <div className="text-sm text-muted-foreground">Answers cite the page, and you can click a citation to see it.</div>
       </div>
       <div className="mt-1 flex flex-wrap justify-center gap-2">

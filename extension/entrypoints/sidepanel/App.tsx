@@ -24,6 +24,13 @@ import {
   requestPageAccess,
   sha256,
 } from '@/lib/page';
+import {
+  PENDING_KEY,
+  PENDING_TTL_MS,
+  type PendingSelection,
+  sameDocument,
+  selectionPageUrl,
+} from '@/lib/selection';
 import { Button } from '@/components/ui/button';
 import {
   MessageScroller,
@@ -46,6 +53,8 @@ import {
   type Msg,
   Notice,
   PageChip,
+  SelectionChip,
+  type SelectionView,
   TokenSetup,
   UserMessage,
 } from './components';
@@ -74,6 +83,7 @@ type PageState =
     };
 
 const SUGGESTIONS = ['Summarize this page', 'What are the key takeaways?', 'Explain it simply', 'Make a table of the main facts'];
+const SELECTION_SUGGESTIONS = ['Explain this simply', 'Summarize this', 'What are the key points?'];
 
 let nextId = 1;
 
@@ -92,8 +102,15 @@ export default function App() {
   const abortRef = useRef<AbortController | null>(null);
   const loadSeq = useRef(0);
   const loadedKey = useRef<string | null>(null); // tabId + URL (without #hash) of the last load started
+  // "Ask about selection": while set, questions go to the selected text (its own small page), not the page.
+  const [selection, setSelection] = useState<SelectionView | null>(null);
+  const selectionRef = useRef<SelectionView | null>(null);
+  selectionRef.current = selection;
+  const selSeq = useRef(0);
+  const lastPendingAt = useRef(0);
 
-  const chatKey = page.kind === 'ready' ? page.pageId : null;
+  const selectionId = selection?.status === 'ready' ? selection.pageId : null;
+  const chatKey = selectionId ?? (page.kind === 'ready' ? page.pageId : null);
   const messages = chatKey ? (chats[chatKey] ?? []) : [];
 
   // ---------- backend + token
@@ -229,6 +246,62 @@ export default function App() {
     };
   }, [hasToken, loadPage]);
 
+  // ---------- ask about selection (context menu → background → storage.session → here)
+  /** Sends the selection as its own small page (no embeddings: free). Returns its page id, or null. */
+  const sendSelection = async (sel: PendingSelection): Promise<string | null> => {
+    const seq = ++selSeq.current;
+    const set = (v: SelectionView | null) => seq === selSeq.current && setSelection(v);
+    set({ ...sel, status: 'loading' });
+    try {
+      const res = await ingestPage(
+        {
+          url: selectionPageUrl(sel.url),
+          title: `Selection · ${sel.title || 'page'}`.slice(0, 1000),
+          markdown: sel.text,
+          content_hash: await sha256(sel.text),
+          source_type: 'selection',
+          metadata: { from_url: sel.url, truncated: sel.truncated, chars: sel.text.length },
+        },
+        false,
+      );
+      set({ ...sel, status: 'ready', pageId: res.page_id });
+      return res.page_id;
+    } catch (e) {
+      if (e instanceof UnauthorizedError) setHasToken(false);
+      set({ ...sel, status: 'error', error: e instanceof Error ? e.message : String(e) });
+      return null;
+    }
+  };
+
+  const clearSelection = () => {
+    selSeq.current++; // ignore a send still in flight
+    setSelection(null);
+  };
+
+  useEffect(() => {
+    if (!hasToken) return;
+    const take = (p: PendingSelection | undefined) => {
+      if (!p || p.at <= lastPendingAt.current || Date.now() - p.at > PENDING_TTL_MS) return;
+      lastPendingAt.current = p.at; // the get() below and onChanged can both deliver the same one
+      void browser.storage.session.remove(PENDING_KEY);
+      void sendSelection(p);
+    };
+    void browser.storage.session.get(PENDING_KEY).then((r) => take(r[PENDING_KEY] as PendingSelection | undefined));
+    const onChanged = (changes: Record<string, { newValue?: unknown }>, area: string) => {
+      if (area === 'session' && changes[PENDING_KEY]) take(changes[PENDING_KEY].newValue as PendingSelection | undefined);
+    };
+    browser.storage.onChanged.addListener(onChanged);
+    return () => browser.storage.onChanged.removeListener(onChanged);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasToken]);
+
+  // A selection belongs to one tab and document: switching tabs or navigating ends it.
+  // Depends on `tab` only, so a selection that arrives before the panel's tab state catches up survives.
+  useEffect(() => {
+    const sel = selectionRef.current;
+    if (sel && tab && (tab.id !== sel.tabId || !sameDocument(tab.url, sel.url))) clearSelection();
+  }, [tab]);
+
   // ---------- chat
   const lastQuestionId = [...messages].reverse().find((m) => m.role === 'user')?.id;
 
@@ -253,8 +326,9 @@ export default function App() {
     });
 
   const ask = async (question: string) => {
-    if (page.kind !== 'ready' || !tab || busy) return;
-    const key = page.pageId;
+    if (!chatKey || !tab || busy) return;
+    const key = chatKey;
+    const forSelection = selectionId !== null;
     setChats((c) => ({
       ...c,
       [key]: [
@@ -305,15 +379,17 @@ export default function App() {
         ac.signal,
       );
       if (needsRetry) {
-        updateLast(key, (m) => ({ ...m, status: 'Re-reading the page…' }));
-        const newId = await loadPage(tab, true);
+        // the stored page was deleted (e.g. "Re-index"): send it again, then retry once
+        updateLast(key, (m) => ({ ...m, status: forSelection ? 'Re-sending the selection…' : 'Re-reading the page…' }));
+        const sel = selectionRef.current;
+        const newId = forSelection && sel ? await sendSelection(sel) : await loadPage(tab, true);
         if (newId) await run(newId, true);
         else updateLast(key, (m) => ({ ...m, status: undefined, error: 'The page needs to be indexed again (see above).' }));
       }
     };
 
     try {
-      await run(page.pageId, false);
+      await run(key, false);
     } catch (e) {
       const aborted = e instanceof DOMException && e.name === 'AbortError';
       if (e instanceof UnauthorizedError) setHasToken(false);
@@ -395,7 +471,7 @@ export default function App() {
         </Banner>
       )}
 
-      {page.kind === 'ready' && (page.keywordOnly || page.stale) && page.strategy !== 'stuff' && (
+      {!selection && page.kind === 'ready' && (page.keywordOnly || page.stale) && page.strategy !== 'stuff' && (
         <Banner>
           <span className="flex-1">
             {page.keywordOnly
@@ -417,6 +493,14 @@ export default function App() {
         />
       )}
 
+      {selection && (
+        <SelectionChip
+          selection={selection}
+          onClear={clearSelection}
+          onRetry={() => void sendSelection(selection)}
+        />
+      )}
+
       {/* Message Scroller (shadcn AI Elements): follows a streaming answer, stops following when the user
           scrolls up, and shows a jump-to-latest button. No scroll anchors: pinning the question to the top
           stopped following long answers (week 4 test). */}
@@ -424,7 +508,7 @@ export default function App() {
         <MessageScroller className="flex-1">
           <MessageScrollerViewport aria-label="Conversation">
             <MessageScrollerContent className="gap-5 px-4 py-4">
-        {page.kind === 'needs_permission' && (
+        {!selection && page.kind === 'needs_permission' && (
           <Notice
             title="Allow AskThePage to read pages"
             description="Chrome asks once. Pages are still only sent when you click."
@@ -435,7 +519,7 @@ export default function App() {
             }
           />
         )}
-        {page.kind === 'needs_index' && (
+        {!selection && page.kind === 'needs_index' && (
           <IndexCard
             body={page.body}
             estimate={page.estimate}
@@ -444,7 +528,7 @@ export default function App() {
             onIndex={(embed) => void indexPage(embed)}
           />
         )}
-        {page.kind === 'error' && (
+        {!selection && page.kind === 'error' && (
           <Notice
             title="Couldn't read this page"
             description={page.message}
@@ -457,8 +541,13 @@ export default function App() {
           />
         )}
 
-        {page.kind === 'ready' && messages.length === 0 && (
-          <EmptyState suggestions={SUGGESTIONS} disabled={busy} onPick={(s) => void ask(s)} />
+        {chatKey && messages.length === 0 && (
+          <EmptyState
+            suggestions={selectionId ? SELECTION_SUGGESTIONS : SUGGESTIONS}
+            title={selectionId ? 'Ask about the selected text' : undefined}
+            disabled={busy}
+            onPick={(s) => void ask(s)}
+          />
         )}
 
         {messages.map((m) => (
@@ -485,8 +574,16 @@ export default function App() {
       <Composer
         value={input}
         busy={busy}
-        disabled={page.kind !== 'ready'}
-        placeholder={page.kind === 'ready' ? 'Ask about this page…' : 'Waiting for the page…'}
+        disabled={!chatKey}
+        placeholder={
+          selectionId
+            ? 'Ask about the selected text…'
+            : selection?.status === 'loading'
+              ? 'Preparing the selection…'
+              : page.kind === 'ready'
+                ? 'Ask about this page…'
+                : 'Waiting for the page…'
+        }
         onChange={setInput}
         onSend={() => void ask(input.trim())}
         onStop={() => abortRef.current?.abort()}
