@@ -5,6 +5,7 @@ description = "AskThePage backend: FastAPI + LangGraph agent for grounded Q&A ov
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
 dependencies = [
+    "cryptography>=51.0.1",
     "fastapi>=0.135",
     "httpx>=0.29.0",
     "langchain>=1.7.1",
@@ -20,6 +21,7 @@ dependencies = [
     "psycopg-pool>=3.3.4",
     "psycopg[binary]>=3.3.10",
     "pydantic-settings>=2.16.4",
+    "pypdf>=7.4.2",
     "rank-bm25>=0.2.2",
     "tiktoken>=0.14.0",
     "tzdata>=2026.6",
