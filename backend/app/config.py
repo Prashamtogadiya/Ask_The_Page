@@ -52,6 +52,9 @@ class Settings(BaseSettings):
     rerank_enabled: bool = True
     # When Groq's free limit is hit, answer with Gemini (fallback_model) instead of making the user wait.
     fallback_enabled: bool = True
+    # Week 5: offer a web search (Tavily) when the page doesn't answer; runs only after the user approves.
+    web_search_enabled: bool = True
+    web_max_results: int = 5
     verify_answers: bool = True  # answer checker on search-based answers (uses the small model's quota)
     tracing_enabled: bool = True  # Langfuse tracing when keys are configured
 
