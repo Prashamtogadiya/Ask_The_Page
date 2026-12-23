@@ -173,3 +173,16 @@ async def test_pool_pings_only_idle_connections(monkeypatch):
     db._returned_at[conn] -= db.IDLE_PING_SECONDS + 1
     await db._check_if_idle(conn)
     assert pings == [conn]  # idle for a while (Neon may have suspended): ping first
+
+
+def test_citations_are_case_insensitive():
+    """Regression (week 5 eval): the model wrote [C5]; the citation was lost."""
+    from app.agent.citations import extract_citations, extract_web_citations, strip_all_citations
+    from app.repository import ChunkRecord
+
+    chunk = ChunkRecord(5, "Styling", "Use the ::highlight() pseudo-element to style a registered highlight.", 12)
+    cites, invalid = extract_citations("Use the `::highlight()` pseudo-element [C5].", [chunk])
+    assert [c.id for c in cites] == ["c5"] and invalid == []
+    web = [{"id": "w2", "title": "T", "url": "https://x.com", "content": "Released in 2025."}]
+    assert extract_web_citations("Released in 2025 [W2].", web)[0][0]["id"] == "w2"
+    assert strip_all_citations("A [C5]. B [W2].") == "A . B ."

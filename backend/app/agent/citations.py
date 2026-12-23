@@ -13,7 +13,8 @@ from app.repository import ChunkRecord
 # Accepts [c3], [c3, c5], [c3][c5], gpt-oss's native 【c3】 / 【c3†L1-L4】, full-width ［c3］ and
 # markdown-escaped \[c3\]. Invisible characters (zero-width spaces etc.) are removed first: the model
 # really emitted "[\u200bc54]" (verified week 2).
-CITE_RE = re.compile(r"\\?[\[【［]\s*c\d+(?:†[^\]】］]*)?(?:\s*[,;]\s*c\d+(?:†[^\]】］]*)?)*\s*\\?[\]】］]")
+# Case-insensitive: the model also wrote [C5] (week 5 eval).
+CITE_RE = re.compile(r"\\?[\[【［]\s*c\d+(?:†[^\]】］]*)?(?:\s*[,;]\s*c\d+(?:†[^\]】］]*)?)*\s*\\?[\]】］]", re.I)
 _INVISIBLE = re.compile(r"[\u200b-\u200f\u2060\ufeff\u00ad]")
 
 
@@ -21,7 +22,7 @@ def clean_invisible(text: str) -> str:
     return _INVISIBLE.sub("", text)
 
 
-_ID_RE = re.compile(r"c(\d+)")
+_ID_RE = re.compile(r"c(\d+)", re.I)
 _WORD = re.compile(r"[a-z0-9]+")
 _STOP = set("the a an and or of to in on for is are was were be by with as at it this that from which".split())
 
@@ -101,8 +102,8 @@ def extract_citations(answer: str, chunks: list[ChunkRecord]) -> tuple[list[Cita
 
 
 # Web results are cited [w1], [w1, w3], 【w2】 … (same forms as page citations).
-WEB_CITE_RE = re.compile(r"\\?[\[【［]\s*w\d+(?:†[^\]】］]*)?(?:\s*[,;]\s*w\d+(?:†[^\]】］]*)?)*\s*\\?[\]】］]")
-_WEB_ID_RE = re.compile(r"w(\d+)")
+WEB_CITE_RE = re.compile(r"\\?[\[【［]\s*w\d+(?:†[^\]】］]*)?(?:\s*[,;]\s*w\d+(?:†[^\]】］]*)?)*\s*\\?[\]】］]", re.I)
+_WEB_ID_RE = re.compile(r"w(\d+)", re.I)
 
 
 def strip_all_citations(text: str) -> str:

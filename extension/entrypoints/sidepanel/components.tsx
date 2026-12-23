@@ -222,14 +222,14 @@ export interface Msg {
 /** Normalize citation markers into links. Handles [c3], [c3, c5], 【c3】, 【c3†L1-L4】, ［c3］ and \[c3\],
  *  after removing invisible characters (the model really emitted "[\u200bc54]"). */
 const INVISIBLE = /[\u200b-\u200f\u2060\ufeff\u00ad]/g;
-const CITE = /\\?[[\u3010\uff3b]\s*([cw]\d+(?:\u2020[^\]\u3011\uff3d]*)?(?:\s*[,;]\s*[cw]\d+(?:\u2020[^\]\u3011\uff3d]*)?)*)\s*\\?[\]\u3011\uff3d]/g;
+const CITE = /\\?[[\u3010\uff3b]\s*([cw]\d+(?:\u2020[^\]\u3011\uff3d]*)?(?:\s*[,;]\s*[cw]\d+(?:\u2020[^\]\u3011\uff3d]*)?)*)\s*\\?[\]\u3011\uff3d]/gi; // models also write [C5]
 
 export function linkCitations(text: string): string {
   return text
     .replace(INVISIBLE, '')
     .replace(CITE, (_m, inner: string) =>
-      [...inner.matchAll(/([cw])(\d+)/g)]
-        .map((x) => (x[1] === 'w' ? `[w${x[2]}](#web-${x[2]})` : `[c${x[2]}](#cite-${x[2]})`))
+      [...inner.matchAll(/([cw])(\d+)/gi)]
+        .map((x) => (x[1]?.toLowerCase() === 'w' ? `[w${x[2]}](#web-${x[2]})` : `[c${x[2]}](#cite-${x[2]})`))
         .join(''),
     );
 }

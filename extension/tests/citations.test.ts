@@ -8,6 +8,10 @@ describe('linkCitations', () => {
     );
   });
 
+  it('accepts upper-case ids (seen in the week 5 eval)', () => {
+    expect(linkCitations('Use ::highlight() [C5]. See [W2].')).toBe('Use ::highlight() [c5](#cite-5). See [w2](#web-2).');
+  });
+
   it('removes invisible characters the model inserts', () => {
     expect(linkCitations('X [\u200bc54].')).toBe('X [c54](#cite-54).');
   });
