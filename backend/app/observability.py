@@ -20,10 +20,13 @@ def _get_client():
         from langfuse import Langfuse
 
         s = get_settings()
+        from app.security.redact import mask
+
         _client = Langfuse(
             public_key=s.langfuse_public_key,
             secret_key=s.langfuse_secret_key.get_secret_value(),
             base_url=s.langfuse_base_url,
+            mask=mask,  # emails, card/phone numbers and keys are masked before traces leave the machine
         )
     return _client
 
