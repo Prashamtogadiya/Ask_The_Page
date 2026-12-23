@@ -1,10 +1,22 @@
-// The composer (shadcn AI Elements "Prompt Input" anatomy: Input Group + textarea + block-start/block-end addons).
-// Patterns from Shape of AI: the scope is visible at the input ("Set a clear default scope"), context shows as a
-// removable chip (Attachments), quick actions scaffold the input (Initial CTA), stop stays in one place (Controls).
-import { ArrowUp, ClipboardPaste, FileText, Globe, Lightbulb, ListChecks, Newspaper, Square, SquarePlay, Table2, TextSelect, X } from 'lucide-react';
-import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
+// The composer. Context chip + quick actions sit in a slim toolbar above a single-line pill input with a
+// light-catching top rim. Patterns (Shape of AI): scope visible at the input, context as a removable chip,
+// quick actions as scaffolding, stop always in the send button's place. Icons: Radix Icons (15px grid: crisp
+// at small sizes; shadcn's original "new-york" set).
+import {
+  ArrowUpIcon,
+  ClipboardIcon,
+  Cross2Icon,
+  FileTextIcon,
+  GlobeIcon,
+  ListBulletIcon,
+  MagicWandIcon,
+  ReaderIcon,
+  TableIcon,
+  TextIcon,
+  VideoIcon,
+} from '@radix-ui/react-icons';
+import { type RefObject, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '@/components/ui/input-group';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -14,6 +26,7 @@ import { cn, glass } from '@/lib/utils';
 export const MAX_QUESTION_CHARS = 2000; // the backend's limit
 const LONG_PASTE_CHARS = 1200; // longer pastes become a "Pasted text" chip (Claude's pattern)
 const COUNTER_FROM = 1600;
+const ONE_LINE_PX = 40;
 
 export interface ComposerContext {
   kind: 'page' | 'pdf' | 'video' | 'selection' | 'pasted';
@@ -26,45 +39,45 @@ export interface ComposerContext {
   onRetry?: () => void;
 }
 
-const COMMAND_ICON: Record<Command['id'], typeof FileText> = {
-  summarize: Newspaper,
-  keypoints: ListChecks,
-  simple: Lightbulb,
-  table: Table2,
-  web: Globe,
+type IconType = typeof ReaderIcon;
+const COMMAND_ICON: Record<Command['id'], IconType> = {
+  summarize: ReaderIcon,
+  keypoints: ListBulletIcon,
+  simple: MagicWandIcon,
+  table: TableIcon,
+  web: GlobeIcon,
 };
-
-const CONTEXT_ICON: Record<ComposerContext['kind'], typeof FileText> = {
-  page: FileText,
-  pdf: FileText,
-  video: SquarePlay,
-  selection: TextSelect,
-  pasted: ClipboardPaste,
+const CONTEXT_ICON: Record<ComposerContext['kind'], IconType> = {
+  page: FileTextIcon,
+  pdf: FileTextIcon,
+  video: VideoIcon,
+  selection: TextIcon,
+  pasted: ClipboardIcon,
 };
 
 function ContextChip({ ctx }: { ctx: ComposerContext }) {
   const Icon = CONTEXT_ICON[ctx.kind];
   const attached = ctx.kind === 'selection' || ctx.kind === 'pasted';
-  const body: ReactNode = (
+  const label = (
     <>
       <Icon className={cn('size-3.5 shrink-0', attached ? 'text-brand' : 'text-muted-foreground')} />
-      <span className={cn('truncate font-medium', ctx.status === 'loading' && 'shimmer', ctx.status === 'error' && 'text-destructive')}>
+      <span className={cn('max-w-full shrink-0 truncate font-medium', ctx.status === 'loading' && 'shimmer', ctx.status === 'error' && 'text-destructive')}>
         {ctx.status === 'loading' ? 'Preparing…' : ctx.title}
       </span>
-      {ctx.detail && ctx.status !== 'loading' && <span className="shrink-0 text-muted-foreground">· {ctx.detail}</span>}
+      {ctx.detail && ctx.status !== 'loading' && <span className="min-w-0 truncate text-muted-foreground">· {ctx.detail}</span>}
     </>
   );
   const pill = cn(
-    'flex h-6 max-w-full min-w-0 items-center gap-1.5 rounded-full border px-2 text-[11.5px]',
-    attached ? 'border-brand/25 bg-brand-soft/60' : 'bg-muted/60',
+    'flex h-6 max-w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-md border px-2 text-[11.5px] backdrop-blur-xl',
+    attached ? 'border-brand/25 bg-brand-soft' : 'border-[var(--glass-edge)] bg-[var(--glass-bg)]',
   );
   return (
     <div className="flex min-w-0 items-center gap-1">
       {attached && ctx.text ? (
         <Popover>
           <PopoverTrigger asChild>
-            <button type="button" className={cn(pill, 'transition-colors hover:bg-brand-soft')} aria-label="Show the attached text">
-              {body}
+            <button type="button" className={cn(pill, 'transition-colors hover:border-brand/40')} aria-label="Show the attached text">
+              {label}
             </button>
           </PopoverTrigger>
           <PopoverContent side="top" align="start" className="w-80 p-0">
@@ -75,7 +88,7 @@ function ContextChip({ ctx }: { ctx: ComposerContext }) {
         </Popover>
       ) : (
         <div className={pill} title={ctx.title}>
-          {body}
+          {label}
         </div>
       )}
       {ctx.status === 'error' && ctx.onRetry && (
@@ -86,9 +99,14 @@ function ContextChip({ ctx }: { ctx: ComposerContext }) {
       {ctx.onRemove && (
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button type="button" variant="ghost" size="icon-sm" className="size-6 shrink-0 text-muted-foreground" onClick={ctx.onRemove} aria-label="Back to the whole page">
-              <X />
-            </Button>
+            <button
+              type="button"
+              onClick={ctx.onRemove}
+              aria-label="Back to the whole page"
+              className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            >
+              <Cross2Icon className="size-3.5" />
+            </button>
           </TooltipTrigger>
           <TooltipContent>Back to the whole page</TooltipContent>
         </Tooltip>
@@ -113,6 +131,7 @@ export function Composer(props: {
   const ref = props.inputRef;
   const [menuIndex, setMenuIndex] = useState(0);
   const [menuDismissed, setMenuDismissed] = useState(false);
+  const [multiline, setMultiline] = useState(false);
   const scope = props.context?.kind === 'selection' || props.context?.kind === 'pasted' ? 'selection' : 'page';
   const menu = menuDismissed ? [] : matchCommands(props.value);
   const resolved = resolveInput(props.value, scope);
@@ -124,7 +143,8 @@ export function Composer(props: {
     const el = ref.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
+    setMultiline(el.scrollHeight > ONE_LINE_PX); // a long question grows the pill and softens its corners
   }, [props.value, ref]);
   useEffect(() => setMenuIndex(0), [menu.length]);
   useEffect(() => setMenuDismissed(false), [props.value === '']);
@@ -148,7 +168,7 @@ export function Composer(props: {
 
   return (
     <form
-      className="relative m-3 shrink-0"
+      className="relative mx-3 mt-1.5 mb-3 flex shrink-0 flex-col gap-1.5"
       onSubmit={(e) => {
         e.preventDefault();
         if (canSend && resolved) submit(resolved, true);
@@ -177,20 +197,46 @@ export function Composer(props: {
           })}
         </div>
       )}
-      <InputGroup
+
+      {/* toolbar: what the answer will read, and quick actions */}
+      <div className="flex min-w-0 items-center gap-2">
+        <div className="min-w-0 flex-1">{props.context && <ContextChip ctx={props.context} />}</div>
+        <div className="flex shrink-0 items-center">
+          {COMMANDS.map((c) => {
+            const Icon = COMMAND_ICON[c.id];
+            return (
+              <Tooltip key={c.id}>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    disabled={props.disabled || props.busy}
+                    onClick={() => runCommand(c)}
+                    aria-label={c.label}
+                    className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-[var(--glass-bg)] hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+                  >
+                    <Icon className="size-[15px]" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {c.label} <span className="opacity-60">/{c.id}</span>
+                </TooltipContent>
+              </Tooltip>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* the input: a single-line pill with a light-catching top rim */}
+      <div
         className={cn(
           glass,
-          'rounded-2xl transition-[box-shadow,border-color]',
-          'has-[[data-slot=input-group-control]:focus-visible]:border-brand/50 has-[[data-slot=input-group-control]:focus-visible]:ring-4 has-[[data-slot=input-group-control]:focus-visible]:ring-brand/10',
+          'shine-rim flex items-end gap-1.5 py-1 pr-1 pl-4 transition-[border-radius,box-shadow,border-color]',
+          multiline ? 'rounded-[20px]' : 'rounded-full',
+          'focus-within:border-brand/40 focus-within:ring-4 focus-within:ring-brand/10',
           props.disabled && 'opacity-60',
         )}
       >
-        {props.context && (
-          <InputGroupAddon align="block-start" className="min-w-0 cursor-default px-2 pt-2 pb-0">
-            <ContextChip ctx={props.context} />
-          </InputGroupAddon>
-        )}
-        <InputGroupTextarea
+        <textarea
           ref={ref}
           rows={1}
           value={props.value}
@@ -239,54 +285,32 @@ export function Composer(props: {
               if (canSend && resolved) submit(resolved, true);
             }
           }}
-          className="max-h-[180px] min-h-9 px-3 pt-2 pb-0.5 text-[15px] leading-relaxed"
+          className="max-h-[132px] min-h-8 flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-5 outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
         />
-        <InputGroupAddon align="block-end" className="gap-0 px-1.5 pt-0.5 pb-1.5">
-          {COMMANDS.map((c) => {
-            const Icon = COMMAND_ICON[c.id];
-            return (
-              <Tooltip key={c.id}>
-                <TooltipTrigger asChild>
-                  <InputGroupButton
-                    type="button"
-                    size="icon-sm"
-                    className="rounded-full text-muted-foreground hover:text-foreground"
-                    disabled={props.disabled || props.busy}
-                    onClick={() => runCommand(c)}
-                    aria-label={c.label}
-                  >
-                    <Icon />
-                  </InputGroupButton>
-                </TooltipTrigger>
-                <TooltipContent>
-                  {c.label} <span className="opacity-60">/{c.id}</span>
-                </TooltipContent>
-              </Tooltip>
-            );
-          })}
-          {props.value.length >= COUNTER_FROM && (
-            <span className={cn('ml-auto pr-1 text-[11px] tabular-nums', tooLong ? 'text-destructive' : 'text-muted-foreground')}>
-              {props.value.length.toLocaleString()} / {MAX_QUESTION_CHARS.toLocaleString()}
-            </span>
-          )}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              {props.busy ? (
-                <InputGroupButton type="button" variant="default" size="icon-sm" className={cn('rounded-full', props.value.length < COUNTER_FROM && 'ml-auto')} onClick={props.onStop} aria-label="Stop">
-                  <Square className="fill-current" />
-                </InputGroupButton>
-              ) : (
-                <InputGroupButton type="submit" variant="default" size="icon-sm" className={cn('rounded-full', props.value.length < COUNTER_FROM && 'ml-auto')} disabled={!canSend} aria-label="Send">
-                  <ArrowUp />
-                </InputGroupButton>
-              )}
-            </TooltipTrigger>
-            <TooltipContent>
-              {props.busy ? 'Stop (Esc)' : 'Send (Enter) · new line: Shift+Enter · commands: /'}
-            </TooltipContent>
-          </Tooltip>
-        </InputGroupAddon>
-      </InputGroup>
+        {props.value.length >= COUNTER_FROM && (
+          <span className={cn('self-center text-[11px] tabular-nums', tooLong ? 'text-destructive' : 'text-muted-foreground')}>
+            {props.value.length.toLocaleString()}/{MAX_QUESTION_CHARS.toLocaleString()}
+          </span>
+        )}
+        <Tooltip>
+          <TooltipTrigger asChild>
+            {props.busy ? (
+              <button type="button" onClick={props.onStop} aria-label="Stop" className={SEND}>
+                <span className="size-2.5 rounded-[2px] bg-current" />
+              </button>
+            ) : (
+              <button type="submit" disabled={!canSend} aria-label="Send" className={SEND}>
+                <ArrowUpIcon className="size-4" />
+              </button>
+            )}
+          </TooltipTrigger>
+          <TooltipContent>{props.busy ? 'Stop (Esc)' : 'Send (Enter) · new line: Shift+Enter · commands: /'}</TooltipContent>
+        </Tooltip>
+      </div>
     </form>
   );
 }
+
+// a crisp 32px circle: solid fill, hairline top highlight, small shadow; dims (not greys out) when idle
+const SEND =
+  'grid size-8 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground shadow-[inset_0_1px_0_oklch(1_0_0/0.18),0_1px_2px_oklch(0_0_0/0.25)] transition-[opacity,transform] hover:opacity-90 active:scale-95 disabled:pointer-events-none disabled:opacity-35';
