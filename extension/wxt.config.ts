@@ -44,5 +44,10 @@ export default defineConfig({
     host_permissions: ['http://127.0.0.1:8000/*', 'http://localhost:8000/*'],
     optional_host_permissions: ['<all_urls>'],
     action: { default_title: 'Ask this page' },
+    // a keyboard shortcut for the toolbar button, which opens the panel (background.ts: openPanelOnActionClick).
+    // People can change it at chrome://extensions/shortcuts.
+    commands: {
+      _execute_action: { suggested_key: { default: 'Alt+Shift+A' }, description: 'Open AskThePage' },
+    },
   },
 });
