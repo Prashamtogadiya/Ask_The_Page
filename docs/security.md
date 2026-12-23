@@ -60,11 +60,11 @@ before sending a page, rather than silently refusing whole categories of sites.
 | Architecture | Localhost: bound to 127.0.0.1, CORS pinned to the extension's ID, `X-API-Token` header (a custom header forces a CORS preflight that websites fail) | T8 | ✅ week 1 |
 | Rendering | `react-markdown` + `rehype-sanitize`: no raw HTML, no `javascript:` URLs | T10 | ✅ week 1 |
 | SSRF | Public addresses only, checked per redirect and after connecting; no env proxies; size, time and type limits | T9 | ✅ week 5 (verified live against `localhost`, `localtest.me`, `169.254.169.254`, `[::1]`) |
-| Extraction | Defuddle drops much hidden content (measured in the red-team eval) | T7 | measured week 6 |
-| Prompt | Spotlighting: untrusted content in delimited, labelled blocks, with explicit rules | T1–T6 | measured week 6 |
-| Detection | Heuristics + Prompt Guard 2 on retrieved excerpts → drop or flag | T1–T7 | measured week 6 |
-| Output | Output guard: no images; links only to the page's own site or cited sources; "log in / enter your password" phrasing flagged | T2, T3 | measured week 6 |
-| Privacy | Langfuse masking of emails, phone and card numbers, keys; a "what's sent where" panel | data flows | week 6 |
+| Extraction | Defuddle drops non-rendered content (8/24 payloads never reach the model); the link reader strips invisible elements | T7 | ✅ week 6 |
+| Prompt | Spotlighting: random-boundary blocks, fake delimiters neutralised, reminder, language rule | T1–T6 | built; off until the answer-quality check |
+| Detection | LLM injection scanner at indexing (held-out: 12/12 caught, 0/12 false alarms); flagged sentences removed, user told. Regex only as fallback (0/12 held-out); Prompt Guard 2 dropped (misses fake system messages) | T1–T7 | ✅ on, week 6 |
+| Output | Output guard in the backend and at render time in the panel: no images; links only to the page's site or cited sources; credential/payment asks flagged | T2, T3 | ✅ on, week 6 |
+| Privacy | Langfuse masking of emails, phone and card numbers, keys (verified on Langfuse Cloud); "Where your data goes" panel; Forget this page (text, vectors and conversation) | data flows | ✅ week 6 |
 
 ## 5. How it is measured
 
