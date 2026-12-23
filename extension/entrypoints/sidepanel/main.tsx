@@ -1,4 +1,5 @@
 import React from 'react';
+import { applyTheme, storedTheme } from '@/lib/theme';
 import ReactDOM from 'react-dom/client';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import App from './App';
@@ -31,6 +32,8 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { err
     );
   }
 }
+
+applyTheme(storedTheme()); // before the first paint: no flash of the wrong theme
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
