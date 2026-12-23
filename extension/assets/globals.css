@@ -44,7 +44,6 @@
     radial-gradient(90% 38% at 100% 100%, oklch(0.88 0 0 / 0.65), transparent 72%),
     oklch(0.95 0 0);
   --grain-opacity: 0.08;
-  --veil: oklch(0.985 0 0 / 0.5); /* over the blurred page snapshot, for readable text */
 }
 
 .dark {
@@ -80,7 +79,114 @@
     radial-gradient(95% 42% at 100% 100%, oklch(0.32 0 0 / 0.7), transparent 72%),
     oklch(0.16 0 0);
   --grain-opacity: 0.1;
-  --veil: oklch(0.13 0 0 / 0.5);
+}
+
+/* ---- Themes (data-theme on <html>, set by lib/theme.ts). Plain = :root above. Ember and Night also get
+   .dark, so they start from the dark tokens and override. The animated scenes are drawn on a canvas. ---- */
+[data-theme="lagoon"] {
+  --background: oklch(0.95 0.035 195);
+  --foreground: oklch(0.24 0.04 220);
+  --card: oklch(1 0 0 / 0.6);
+  --card-foreground: oklch(0.24 0.04 220);
+  --popover: oklch(0.99 0.01 195 / 0.9);
+  --popover-foreground: oklch(0.24 0.04 220);
+  --primary: oklch(0.45 0.09 200);
+  --primary-foreground: oklch(0.99 0 0);
+  --secondary: oklch(0.45 0.06 200 / 0.08);
+  --secondary-foreground: oklch(0.24 0.04 220);
+  --muted: oklch(0.45 0.06 200 / 0.09);
+  --muted-foreground: oklch(0.44 0.04 215);
+  --accent: oklch(0.45 0.06 200 / 0.1);
+  --accent-foreground: oklch(0.24 0.04 220);
+  --border: oklch(0.4 0.06 200 / 0.15);
+  --input: oklch(0.4 0.06 200 / 0.18);
+  --ring: oklch(0.55 0.12 205 / 0.45);
+  --brand: oklch(0.55 0.12 205);
+  --brand-soft: oklch(0.55 0.12 205 / 0.13);
+  --glass-bg: oklch(1 0 0 / 0.55);
+  --glass-edge: oklch(1 0 0 / 0.85);
+  --glass-shadow: 0 1px 1px oklch(0.3 0.06 200 / 0.05), 0 10px 28px -14px oklch(0.35 0.08 200 / 0.32);
+  --shine: oklch(1 0 0 / 1);
+  --backdrop: #c9f1ee;
+  --grain-opacity: 0;
+}
+
+[data-theme="meadow"] {
+  --background: oklch(0.97 0.02 75);
+  --foreground: oklch(0.27 0.03 40);
+  --card: oklch(1 0 0 / 0.62);
+  --card-foreground: oklch(0.27 0.03 40);
+  --popover: oklch(0.99 0.01 75 / 0.92);
+  --popover-foreground: oklch(0.27 0.03 40);
+  --primary: oklch(0.32 0.04 40);
+  --primary-foreground: oklch(0.99 0 0);
+  --secondary: oklch(0.45 0.05 50 / 0.07);
+  --secondary-foreground: oklch(0.27 0.03 40);
+  --muted: oklch(0.45 0.05 50 / 0.08);
+  --muted-foreground: oklch(0.47 0.04 45);
+  --accent: oklch(0.45 0.05 50 / 0.09);
+  --accent-foreground: oklch(0.27 0.03 40);
+  --border: oklch(0.4 0.05 50 / 0.14);
+  --input: oklch(0.4 0.05 50 / 0.17);
+  --ring: oklch(0.6 0.17 355 / 0.4);
+  --brand: oklch(0.58 0.17 355);
+  --brand-soft: oklch(0.58 0.17 355 / 0.12);
+  --glass-bg: oklch(1 0 0 / 0.6);
+  --glass-edge: oklch(1 0 0 / 0.9);
+  --glass-shadow: 0 1px 1px oklch(0.4 0.05 50 / 0.05), 0 10px 28px -14px oklch(0.45 0.08 40 / 0.28);
+  --shine: oklch(1 0 0 / 1);
+  --backdrop: #fff1e2;
+  --grain-opacity: 0;
+}
+
+[data-theme="ember"] {
+  --background: oklch(0.15 0.005 60);
+  --foreground: oklch(0.95 0.01 70);
+  --card: oklch(1 0 0 / 0.045);
+  --card-foreground: oklch(0.95 0.01 70);
+  --popover: oklch(0.19 0.01 55 / 0.92);
+  --popover-foreground: oklch(0.95 0.01 70);
+  --primary: oklch(0.72 0.17 55);
+  --primary-foreground: oklch(0.16 0.02 50);
+  --muted: oklch(1 0 0 / 0.07);
+  --muted-foreground: oklch(0.72 0.02 60);
+  --accent: oklch(1 0 0 / 0.08);
+  --border: oklch(1 0 0 / 0.09);
+  --input: oklch(1 0 0 / 0.13);
+  --ring: oklch(0.72 0.17 55 / 0.5);
+  --brand: oklch(0.76 0.15 60);
+  --brand-soft: oklch(0.76 0.15 60 / 0.16);
+  --glass-bg: oklch(0.2 0.01 55 / 0.5);
+  --glass-edge: oklch(1 0 0 / 0.09);
+  --glass-shadow: inset 0 1px 0 oklch(1 0 0 / 0.04), 0 12px 32px -14px oklch(0 0 0 / 0.8);
+  --shine: oklch(0.8 0.15 60 / 0.75);
+  --backdrop: #0e0d0c;
+  --grain-opacity: 0;
+}
+
+[data-theme="night"] {
+  --background: oklch(0.22 0.06 275);
+  --foreground: oklch(0.95 0.02 270);
+  --card: oklch(1 0 0 / 0.05);
+  --card-foreground: oklch(0.95 0.02 270);
+  --popover: oklch(0.23 0.05 275 / 0.92);
+  --popover-foreground: oklch(0.95 0.02 270);
+  --primary: oklch(0.7 0.13 280);
+  --primary-foreground: oklch(0.99 0 0);
+  --muted: oklch(1 0 0 / 0.07);
+  --muted-foreground: oklch(0.76 0.04 270);
+  --accent: oklch(1 0 0 / 0.08);
+  --border: oklch(1 0 0 / 0.1);
+  --input: oklch(1 0 0 / 0.14);
+  --ring: oklch(0.78 0.11 250 / 0.5);
+  --brand: oklch(0.8 0.1 250);
+  --brand-soft: oklch(0.8 0.1 250 / 0.16);
+  --glass-bg: oklch(0.25 0.06 275 / 0.4);
+  --glass-edge: oklch(1 0 0 / 0.1);
+  --glass-shadow: inset 0 1px 0 oklch(1 0 0 / 0.05), 0 12px 32px -14px oklch(0 0 0 / 0.75);
+  --shine: oklch(0.88 0.07 260 / 0.75);
+  --backdrop: #121638;
+  --grain-opacity: 0;
 }
 
 @utility glass {
