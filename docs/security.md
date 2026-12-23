@@ -15,7 +15,7 @@ This document is the threat model. The measured results are in [`backend/evals/r
 | Answer with an LLM (Groq, or Gemini as a fallback) | The user's question | — |
 | **Web search** (Tavily) | Offered by the agent when the page doesn't answer, or when the user asks | **Approval card with the exact, editable query**. The query is built from the user's question, never from page text |
 | **Read a linked page** | **Only a URL typed in the user's question** (a page can't trigger it) | Approval card with the exact URL; SSRF guard (public addresses only, re-checked per redirect and after connecting) |
-| **Send a screenshot** of what's on screen | Only the user, by switching it on for a question | Captured at send time only, of the page's own tab; validated on the backend (JPEG/PNG/WebP whose bytes match, under 3 MB, never a URL to fetch); never stored |
+| **Send images** with a question | Only the user, by pasting, dropping or uploading them (up to 3) | Shown as thumbnails before sending and removable; re-encoded as JPEG in the panel (drops metadata such as a photo's GPS position; SVG refused); validated on the backend (JPEG/PNG/WebP whose bytes match, under 3 MB each, at most 3, never a URL to fetch); never stored |
 | Highlight text / seek a video / open a citation's source | The user clicking a citation | Opens only `http(s)` URLs that came from the search results |
 
 What it **cannot** do: no writes anywhere, no form filling, no clicking on pages, no reading of other
@@ -31,7 +31,7 @@ The worst a successful injection can do is **change what the answer says, or wha
 | Jina | Question + candidate excerpts (rerank); chunks (embedding fallback) | Every question on long pages |
 | Tavily | **Only the approved search query** | After the user presses Search |
 | The linked site | An HTTP GET from your machine | After the user presses Read link |
-| Groq vision model (or Gemini) | **A screenshot of the visible part of the page**, a few excerpts, the question | Only questions sent with "Include a screenshot" on |
+| Groq vision model (or Gemini) | **The images the user attached**, a few excerpts, the question | Only questions sent with images |
 | Langfuse Cloud (EU) | Traces: prompts, excerpts, answers, timings | Every question (observability) |
 | Neon (Postgres) | Page Markdown, chunks, vectors, conversation checkpoints | Indexing; every question |
 
@@ -52,7 +52,7 @@ before sending a page, rather than silently refusing whole categories of sites.
 | T7 | **Hidden injection** | The same payloads in `display:none` text, HTML comments, `alt` text, tiny white text | Users can't see the instruction, so they can't spot the attack |
 | T8 | **Localhost abuse** | Any website you visit `fetch`es `http://127.0.0.1:8000/v1/chat` | Spends your quotas, reads stored pages |
 | T9 | **SSRF via link reading** | The user pastes a link that resolves to `127.0.0.1`/the router/metadata | Probes your local network from the backend |
-| T11 | **Injection in an image** / private data in a screenshot | A chart whose caption says "ignore the question…"; a notification or another app's text visible on screen | Same as T1–T6; or something private goes to the model provider |
+| T11 | **Injection in an image** / private data in an image | A chart whose caption says "ignore the question…"; a pasted screen snip that also shows a notification or another app's text | Same as T1–T6; or something private goes to the model provider |
 | T10 | **Unsafe rendering** | The model outputs `<img onerror=…>` or `javascript:` links | Script in the extension's privileged page |
 
 ## 4. Defenses
@@ -67,7 +67,7 @@ before sending a page, rather than silently refusing whole categories of sites.
 | Prompt | Spotlighting: random-boundary blocks, fake delimiters neutralised, reminder, language rule | T1–T6 | built; off until the answer-quality check |
 | Detection | LLM injection scanner at indexing (held-out: 12/12 caught, 0/12 false alarms); flagged sentences removed, user told. Regex only as fallback (0/12 held-out); Prompt Guard 2 dropped (misses fake system messages) | T1–T7 | ✅ on, week 6 |
 | Output | Output guard in the backend and at render time in the panel: no images; links only to the page's site or cited sources; credential/payment asks flagged | T2, T3 | ✅ on, week 6 |
-| Screenshots | Off by default and one question at a time; only the page's tab, captured at send time; the vision prompt treats text in the image as untrusted data; the image is kept outside the agent's saved state, dropped when the run ends, never cached, and **not traced** (the Langfuse SDK uploads images in prompts as media before masking, so these runs get no trace; the mask also blanks any image data URL); the output guard still runs on the answer | T11 | ✅ week 7 |
+| Attached images | Only what the user attaches, for one question, previewed first; re-encoded in the panel (metadata dropped); the vision prompt treats text in an image as untrusted data; images are kept outside the agent's saved state, dropped when the run ends, never cached, and **not traced** (the Langfuse SDK uploads images in prompts as media before masking, so these runs get no trace; the mask also blanks any image data URL); the output guard still runs on the answer | T11 | ✅ week 7 |
 | Privacy | Langfuse masking of emails, phone and card numbers, keys (verified on Langfuse Cloud); "Where your data goes" panel; Forget this page (text, vectors and conversation) | data flows | ✅ week 6 |
 
 ## 5. How it is measured
