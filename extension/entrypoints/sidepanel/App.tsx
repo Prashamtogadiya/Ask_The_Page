@@ -32,6 +32,8 @@ import {
 import { fetchPdf, looksLikePdf, PdfDownloadError, pdfFilename, pdfPageOf } from '@/lib/pdf';
 import { cleanVideoTitle, fmtTime, seekVideo, timeOfSection, youtubeVideoId } from '@/lib/youtube';
 import { headingsOf, starters } from '@/lib/starters';
+import { useTheme } from '@/lib/theme';
+import { cn, glass } from '@/lib/utils';
 import {
   normalizeSelection,
   PENDING_KEY,
@@ -122,6 +124,7 @@ export default function App() {
   const loadSeq = useRef(0);
   const loadedKey = useRef<string | null>(null); // tabId + URL (without #hash) of the last load started
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const [theme, cycleTheme] = useTheme();
   // "Ask about selection": while set, questions go to the selected text (its own small page), not the page.
   const [selection, setSelection] = useState<SelectionView | null>(null);
   const selectionRef = useRef<SelectionView | null>(null);
@@ -711,8 +714,10 @@ export default function App() {
   const refresh = () => void loadPage(tab, true);
 
   return (
-    <main className="flex h-screen flex-col bg-background">
+    <main className="flex h-screen flex-col">
       <Header
+        theme={theme}
+        onTheme={cycleTheme}
         backendOk={backendOk}
         onForget={chatKey && !busy ? () => void forget() : undefined}
         canReset={messages.length > 0 && !busy}
@@ -876,7 +881,7 @@ export default function App() {
         <JumpToNewQuestion id={lastQuestionId} />
             </MessageScrollerContent>
           </MessageScrollerViewport>
-          <MessageScrollerButton className="rounded-full border bg-background shadow-md hover:bg-muted" />
+          <MessageScrollerButton className={cn(glass, 'rounded-full hover:bg-muted')} />
         </MessageScroller>
       </MessageScrollerProvider>
 

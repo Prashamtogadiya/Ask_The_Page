@@ -9,7 +9,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { type Command, COMMANDS, matchCommands, resolveInput } from '@/lib/commands';
-import { cn } from '@/lib/utils';
+import { cn, glass } from '@/lib/utils';
 
 export const MAX_QUESTION_CHARS = 2000; // the backend's limit
 const LONG_PASTE_CHARS = 1200; // longer pastes become a "Pasted text" chip (Claude's pattern)
@@ -55,7 +55,7 @@ function ContextChip({ ctx }: { ctx: ComposerContext }) {
     </>
   );
   const pill = cn(
-    'flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-full border px-2.5 text-xs',
+    'flex h-6 max-w-full min-w-0 items-center gap-1.5 rounded-full border px-2 text-[11.5px]',
     attached ? 'border-brand/25 bg-brand-soft/60' : 'bg-muted/60',
   );
   return (
@@ -155,7 +155,7 @@ export function Composer(props: {
       }}
     >
       {menu.length > 0 && (
-        <div role="listbox" aria-label="Commands" className="absolute bottom-full left-0 z-20 mb-2 w-full overflow-hidden rounded-xl border bg-popover p-1 shadow-lg">
+        <div role="listbox" aria-label="Commands" className="absolute bottom-full left-0 z-20 mb-2 w-full overflow-hidden rounded-xl border bg-popover p-1 shadow-lg backdrop-blur-xl">
           {menu.map((c, i) => {
             const Icon = COMMAND_ICON[c.id];
             return (
@@ -179,19 +179,20 @@ export function Composer(props: {
       )}
       <InputGroup
         className={cn(
-          'rounded-2xl bg-background shadow-sm transition-[box-shadow,border-color]',
+          glass,
+          'rounded-2xl transition-[box-shadow,border-color]',
           'has-[[data-slot=input-group-control]:focus-visible]:border-brand/50 has-[[data-slot=input-group-control]:focus-visible]:ring-4 has-[[data-slot=input-group-control]:focus-visible]:ring-brand/10',
           props.disabled && 'opacity-60',
         )}
       >
         {props.context && (
-          <InputGroupAddon align="block-start" className="min-w-0 cursor-default px-2.5 pt-2.5 pb-0">
+          <InputGroupAddon align="block-start" className="min-w-0 cursor-default px-2 pt-2 pb-0">
             <ContextChip ctx={props.context} />
           </InputGroupAddon>
         )}
         <InputGroupTextarea
           ref={ref}
-          rows={2}
+          rows={1}
           value={props.value}
           placeholder={props.placeholder}
           disabled={props.disabled}
@@ -238,9 +239,9 @@ export function Composer(props: {
               if (canSend && resolved) submit(resolved, true);
             }
           }}
-          className="max-h-[180px] min-h-[52px] px-3.5 pt-3 pb-1 text-[15px] leading-relaxed"
+          className="max-h-[180px] min-h-9 px-3 pt-2 pb-0.5 text-[15px] leading-relaxed"
         />
-        <InputGroupAddon align="block-end" className="gap-0.5 px-2 pb-2">
+        <InputGroupAddon align="block-end" className="gap-0 px-1.5 pt-0.5 pb-1.5">
           {COMMANDS.map((c) => {
             const Icon = COMMAND_ICON[c.id];
             return (

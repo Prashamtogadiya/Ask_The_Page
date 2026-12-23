@@ -20,8 +20,8 @@ const answer = `The war ended with a ceasefire on **17 December 1971** [\u200bc5
 
 - Signed by **Lt Gen Jagjit Singh Aurora** and **Lt Gen A. A. K. Niazi** [c54].`;
 const html = renderToStaticMarkup(
-  <TooltipProvider><main className="flex flex-col bg-background">
-    <Header backendOk={true} canReset={true} onNewChat={() => {}} />
+  <TooltipProvider><main className="flex flex-col">
+    <Header backendOk={true} canReset={true} onNewChat={() => {}} theme="system" onTheme={() => {}} />
     <PageChip favicon="https://en.wikipedia.org/static/favicon/wikipedia.ico" title="India–Pakistan war of 1971 - Wikipedia" status={<span><span className="ok-text">Ready</span> · 71,730 tokens · semantic search · Gemini 2</span>} onRefresh={() => {}} />
     <section className="flex flex-col gap-5 px-4 py-4">
       <EmptyState suggestions={starters('page', ['History', 'Training cost'])} disabled={false} onPick={() => {}} />
@@ -73,9 +73,10 @@ const html = renderToStaticMarkup(
 );
 // use the compiled Tailwind CSS from the real build (run `pnpm build` first)
 // `composer` as a second argument renders only the composer variants (easier to inspect).
-const onlyComposer = process.argv[3] === 'composer';
+const onlyComposer = process.argv.includes('composer');
+const dark = process.argv.includes('dark');
 const composerHtml = renderToStaticMarkup(
-  <TooltipProvider><main className="flex flex-col gap-1 bg-background py-2">
+  <TooltipProvider><main className="flex flex-col gap-1 py-2">
     {([
       [{ kind: 'page', title: 'Large language model', detail: 'semantic search' }, '', 'Ask about “Large language model”…', false],
       [{ kind: 'selection', title: 'Selection', detail: '165 words', text: 'Similarly to other sequence transduction models…', status: 'ready', onRemove: () => {} }, 'Explain the embedding sharing', '', false],
@@ -92,6 +93,6 @@ const assetsDir = '.output/chrome-mv3/assets';
 const cssFile = readdirSync(assetsDir).find((f) => f.startsWith('sidepanel') && f.endsWith('.css'));
 const css = readFileSync(`${assetsDir}/${cssFile}`, 'utf8');
 const out = process.argv[2] ?? 'preview.html';
-writeFileSync(out, `<!doctype html><html><head><meta charset="utf-8"><style>${css}
+writeFileSync(out, `<!doctype html><html${dark ? ' class="dark"' : ''}><head><meta charset="utf-8"><style>${css}
 body{width:400px;border-right:1px solid #ddd}</style></head><body>${onlyComposer ? composerHtml : html}</body></html>`);
 console.log('wrote', out);

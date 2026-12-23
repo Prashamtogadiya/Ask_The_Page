@@ -1,6 +1,6 @@
 // Presentational components for the side panel, built on shadcn/ui (Tailwind + Radix).
 // State and data flow live in App.tsx.
-import { AlertCircle, AlertTriangle, ArrowUp, Check, Shield, ShieldAlert, Trash2, ChevronDown, ChevronRight, Clock, Copy, ExternalLink, Globe, LocateFixed, Search, TextSelect, X, RotateCw, Sparkles, Square, SquarePen, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { AlertCircle, AlertTriangle, ArrowUp, Check, Monitor, Moon, Shield, Sun, ShieldAlert, Trash2, ChevronDown, ChevronRight, Clock, Copy, ExternalLink, Globe, LocateFixed, Search, TextSelect, X, RotateCw, Sparkles, Square, SquarePen, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
@@ -22,7 +22,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import type { Citation, DoneInfo, Estimate, ModelUsage, PageBody } from '@/lib/api';
 import { faviconUrl, hostOf as linkHost, isAllowedLink } from '@/lib/safe-links';
 import { type PendingSelection, wordCount } from '@/lib/selection';
-import { cn } from '@/lib/utils';
+import { type Theme } from '@/lib/theme';
+import { cn, glass } from '@/lib/utils';
 
 export const MODEL_NAMES: Record<string, string> = {
   'gemini-embedding-001': 'Gemini 001',
@@ -40,11 +41,13 @@ export function Header(props: {
   canReset: boolean;
   onNewChat: () => void;
   onForget?: () => void; // set when the open page (or selection) is stored on the server
+  theme: Theme;
+  onTheme: () => void;
 }) {
   const { backendOk } = props;
   const label = backendOk ? 'Backend connected' : backendOk === false ? 'Backend offline' : 'Checking backend…';
   return (
-    <header className="flex h-12 shrink-0 items-center justify-between border-b px-4">
+    <header className="glass-bar flex h-12 shrink-0 items-center justify-between px-4">
       <div className="flex items-center gap-2">
         <span className="grid size-6 place-items-center rounded-md bg-foreground text-background">
           <Sparkles className="size-3.5" />
@@ -52,6 +55,14 @@ export function Header(props: {
         <span className="text-[15px] font-semibold tracking-tight">AskThePage</span>
       </div>
       <div className="flex items-center gap-1">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-sm" onClick={props.onTheme} aria-label={`Theme: ${props.theme}`}>
+              {props.theme === 'light' ? <Sun /> : props.theme === 'dark' ? <Moon /> : <Monitor />}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Theme: {props.theme === 'system' ? 'System' : props.theme === 'light' ? 'Light' : 'Dark'} (click to change)</TooltipContent>
+        </Tooltip>
         <DataPopover onForget={props.onForget} />
         <Tooltip>
           <TooltipTrigger asChild>
@@ -146,7 +157,7 @@ function DataPopover(props: { onForget?: () => void }) {
 // ---------------------------------------------------------------- page context
 export function PageChip(props: { title: string; favicon?: string; status: React.ReactNode; onRefresh?: () => void }) {
   return (
-    <div className="mx-3 mt-3 flex items-center gap-3 rounded-lg border bg-card px-3 py-2.5 shadow-xs">
+    <div className={cn(glass, 'mx-3 mt-3 flex items-center gap-3 rounded-xl px-3 py-2.5')}>
       {props.favicon ? (
         <img className="size-[18px] shrink-0 rounded-sm" src={props.favicon} alt="" />
       ) : (
@@ -199,7 +210,7 @@ export function IndexCard(props: {
   const e = props.estimate;
   if (e.chunks_to_embed === 0) {
     return (
-      <Card className="gap-4 py-5">
+      <Card className={cn(glass, 'gap-4 py-5')}>
         <CardHeader className="px-5">
           <CardTitle className="text-[15px]">Use this page?</CardTitle>
           <CardDescription>Small page ({e.n_tokens.toLocaleString()} tokens). Nothing has been sent yet.</CardDescription>
@@ -216,7 +227,7 @@ export function IndexCard(props: {
   const model = e.planned_model;
   const u = props.usage?.find((x) => x.model === model);
   return (
-    <Card className="gap-4 py-5">
+    <Card className={cn(glass, 'gap-4 py-5')}>
       <CardHeader className="px-5">
         <CardTitle className="text-[15px]">{props.reindex ? 'Re-index this page?' : 'Index this page?'}</CardTitle>
         <CardDescription>
@@ -399,13 +410,17 @@ function ErrorAlert({ msg, onRetry }: { msg: Msg; onRetry?: () => void }) {
 }
 
 // Chat parts follow shadcn AI Elements (Message, Bubble, Inline Citation, Sources, Prompt Input), Radix variant.
+const AMBER = 'border-amber-300/60 bg-amber-50/80 text-amber-900 dark:border-amber-300/25 dark:bg-amber-300/10 dark:text-amber-100';
+const SKY = 'border-sky-300/60 bg-sky-50/80 text-sky-900 dark:border-sky-300/25 dark:bg-sky-300/10 dark:text-sky-100';
+const RED = 'border-red-300/60 bg-red-50/80 text-red-900 dark:border-red-300/25 dark:bg-red-300/10 dark:text-red-100';
+
 /** Warnings shown under an answer (others, like invalid_citations, are for logs only). */
 const WARNING_STYLE: Record<string, { icon: typeof AlertTriangle; className: string }> = {
-  low_confidence: { icon: AlertTriangle, className: 'border-amber-200 bg-amber-50 text-amber-900' },
-  injection_removed: { icon: ShieldAlert, className: 'border-sky-200 bg-sky-50 text-sky-900' },
-  output_guard: { icon: ShieldAlert, className: 'border-sky-200 bg-sky-50 text-sky-900' },
-  suspicious_request: { icon: ShieldAlert, className: 'border-red-200 bg-red-50 text-red-900' },
-  web_unavailable: { icon: AlertTriangle, className: 'border-amber-200 bg-amber-50 text-amber-900' },
+  low_confidence: { icon: AlertTriangle, className: AMBER },
+  injection_removed: { icon: ShieldAlert, className: SKY },
+  output_guard: { icon: ShieldAlert, className: SKY },
+  suspicious_request: { icon: ShieldAlert, className: RED },
+  web_unavailable: { icon: AlertTriangle, className: AMBER },
 };
 
 /** Site icon for a web source; a globe when Chrome has no icon cached (or outside the extension). */
@@ -453,7 +468,7 @@ function ApprovalCard(props: {
   const busy = a.status === 'sending' || !props.onDecide;
   if (isLink) {
     return (
-      <div className="mt-3 rounded-lg border bg-card p-3 shadow-xs">
+      <div className={cn(glass, 'mt-3 rounded-xl p-3')}>
         <div className="flex items-center gap-2 text-sm font-medium">
           <Globe className="size-4 text-brand" />
           Read this link?
@@ -475,7 +490,7 @@ function ApprovalCard(props: {
     );
   }
   return (
-    <div className="mt-3 rounded-lg border bg-card p-3 shadow-xs">
+    <div className={cn(glass, 'mt-3 rounded-xl p-3')}>
       <div className="flex items-center gap-2 text-sm font-medium">
         <Globe className="size-4 text-brand" />
         {a.reason === 'asked' ? 'Search the web?' : 'Search the web instead?'}
@@ -610,7 +625,7 @@ export function AssistantMessage(props: {
       {msg.text && (
         <div
           className={cn(
-            'prose prose-neutral max-w-none text-[15px] leading-relaxed text-foreground',
+            'prose prose-neutral dark:prose-invert max-w-none text-[15px] leading-relaxed text-foreground',
             'prose-p:my-2 prose-ul:my-2 prose-ol:my-2 prose-li:my-0.5 prose-headings:mt-4 prose-headings:mb-2 prose-headings:text-[15.5px] prose-headings:font-semibold',
             'prose-strong:font-semibold prose-a:text-brand prose-a:no-underline hover:prose-a:underline',
             'prose-code:rounded prose-code:bg-muted prose-code:px-1 prose-code:py-0.5 prose-code:text-[0.85em] prose-code:font-normal prose-code:before:content-none prose-code:after:content-none',
@@ -800,7 +815,7 @@ export type SelectionView = PendingSelection & { status: 'loading' | 'ready' | '
 // ---------------------------------------------------------------- small pieces used by App
 export function Banner({ children }: { children: React.ReactNode }) {
   return (
-    <div className="mx-3 mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+    <div className={cn('mx-3 mt-3 flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-xs backdrop-blur-xl', AMBER)}>
       {children}
     </div>
   );
@@ -808,7 +823,7 @@ export function Banner({ children }: { children: React.ReactNode }) {
 
 export function Notice(props: { title: string; description?: string; action?: React.ReactNode; destructive?: boolean }) {
   return (
-    <Card className="gap-3 py-5">
+    <Card className={cn(glass, 'gap-3 py-5')}>
       <CardHeader className="px-5">
         <CardTitle className={cn('text-[15px]', props.destructive && 'text-destructive')}>{props.title}</CardTitle>
         {props.description && <CardDescription>{props.description}</CardDescription>}
@@ -821,7 +836,7 @@ export function Notice(props: { title: string; description?: string; action?: Re
 export function EmptyState(props: { suggestions: string[]; title?: string; disabled: boolean; onPick: (s: string) => void }) {
   return (
     <div className="mt-8 flex flex-col items-center gap-3 text-center">
-      <div className="grid size-10 place-items-center rounded-xl border bg-card shadow-xs">
+      <div className={cn(glass, 'grid size-10 place-items-center rounded-xl')}>
         <Sparkles className="size-5 text-brand" />
       </div>
       <div>
