@@ -2,16 +2,21 @@
 // drawn on whole device pixels so they stay crisp at any display scale. Original shapes, in code.
 //
 // The look: each tile is quantised to a few steps of a colour ramp (white → grey → near-black for sharks),
-// with strong tile-to-tile dither that is attached to the body (so the texture travels with the animal), a
-// character that contrasts with its tile, rare muted accent tiles, and bare characters along the edges.
-// Depth: a far "ghost" animal drawn only with dashes, a fast school of tiny fish, bubbles, drifting dashes.
+// with strong tile-to-tile dither, a character that contrasts with its tile, rare muted accent tiles, and bare
+// characters along the edges. Depth: a far "ghost" animal drawn only with dashes, a fast school of tiny fish,
+// bubbles, drifting dashes.
+//
+// Steady as they move: bodies are rasterised from the screen side (each tile's coverage measured exactly, at any
+// angle and on any curve), the dither and characters belong to the tiles (only the outline, shading and markings
+// move with the animal), and an edge tile changes once as an edge passes rather than flickering on the line
+// (see drawCells). So a moving animal keeps its shape, and characters don't blink in and out.
 //
 // Swimmers (sharks, koi, whales) are a spine that follows its own trail: the head steers toward wandering
 // targets, body points sit at fixed distances back along the trail, so the body bends through each curve; a
 // travelling wave adds the tail sweep. The head's path never curves tighter than the body allows (see STEER),
 // so a turning body never folds onto itself. Side-view animals roll instead of turning belly-up.
 // Jellyfish swim bell first in any direction: each pulse pushes them on, drag slows them between pulses, and
-// the tentacles trail behind with a lag. The bell is rasterised from the screen side, so it keeps its shape.
+// the tentacles trail behind with a lag.
 import { type Actor, between, MONO, pick, type Scene, type World } from './engine';
 
 const CELL = 11; // CSS px per tile (device size = round(CELL * dpr))
@@ -21,25 +26,21 @@ const EDGE_GLYPHS = ['.', ',', "'", ';', '`', '.'];
 type RGB = readonly [number, number, number];
 type Ramp = readonly RGB[]; // light → dark
 
-interface Sample {
-  x: number; // along the body (0 = head)
-  y: number; // across the body
-  shade: number; // 0 light .. 1 dark
-  tone: number; // index into the creature's ramps
-  noise: number; // 0..1, fixed per body tile: the dither travels with the animal
-}
+/** An animal's outline and markings in its own frame: x along the body (0 = head, px), y across it (px).
+ *  Returns [shade 0 light .. 1 dark, tone = index into the creature's ramps], or null outside the shape. */
+type Shape = (x: number, y: number) => readonly [number, number] | null;
 
 interface Cell {
   gx: number;
   gy: number;
   n: number;
   shade: number;
-  noise: number;
+  noise: number; // 0..1: the tile's dither
   tones: number[]; // sample counts per tone
 }
 
-const STEP = CELL / 3; // body sampling pitch: 3×3 samples per tile, so tile coverage is measured finely
-const FULL = 9 * 0.92; // samples in a fully covered tile (a little under 9: lattice phase varies)
+const FULL = 9 * 0.92; // samples in a fully covered tile
+const HOLD = 0.12; // hysteresis: a tile keeps its look until its coverage is this far below the line (a ninth of a tile)
 
 const devCell = (w: World) => Math.max(5, Math.round(CELL * w.dpr));
 
@@ -50,7 +51,7 @@ class CellGrid {
     private w: World,
     private nTones: number,
   ) {}
-  /** weight: how much this sample counts toward the tile's coverage (1 = one lattice sample). */
+  /** weight: how much this sample counts toward the tile's coverage (1 = one sample of a lattice 3 to a tile). */
   add(px: number, py: number, shade: number, tone: number, noise: number, weight = 1) {
     const dc = devCell(this.w);
     const gx = Math.floor((px * this.w.dpr) / dc);
@@ -65,6 +66,12 @@ class CellGrid {
     c.n += weight;
     c.shade += shade * weight;
     c.tones[tone] = (c.tones[tone] ?? 0) + weight;
+  }
+  /** A whole tile at once (gx, gy in tiles): its coverage, summed shade and coverage per tone. */
+  tile(gx: number, gy: number, n: number, shade: number, tones: number[], noise: number) {
+    const dc = devCell(this.w);
+    if (gx < -1 || gy < -1 || gx * dc > this.w.w * this.w.dpr + dc || gy * dc > this.w.h * this.w.dpr + dc) return;
+    this.cells.set((gy + 64) * 4096 + (gx + 64), { gx, gy, n, shade, noise, tones });
   }
 }
 
@@ -95,8 +102,12 @@ const pickFrom = <T,>(xs: readonly T[], r: number) => xs[Math.min(xs.length - 1,
 const lum = (c: RGB) => (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255;
 const rgba = (c: RGB, a: number) => `rgba(${c[0]},${c[1]},${c[2]},${a.toFixed(2)})`;
 
-/** Draw the cells crisply in device pixels: quantised tile + contrasting character, or a bare character. */
-function drawCells(ctx: CanvasRenderingContext2D, w: World, grid: CellGrid, look: Look) {
+/** Draw the cells crisply in device pixels: quantised tile + contrasting character, or a bare character.
+ *  memory: what each tile showed last frame (kept up to date here). With it, a tile steps down (solid → pale →
+ *  bare character) only once its coverage is clearly below the line, not the moment it dips a sample under it, and
+ *  a bare character appears only where the edge has touched the tile two frames running: an edge tile then changes
+ *  once as an edge passes over it, rather than flickering while the edge sits on the line. */
+function drawCells(ctx: CanvasRenderingContext2D, w: World, grid: CellGrid, look: Look, memory?: Map<number, number>) {
   const dc = devCell(w);
   const gap = Math.max(1, Math.round(w.dpr)); // ≈1 CSS px of paper between tiles
   const full = look.fill ?? FULL;
@@ -105,23 +116,35 @@ function drawCells(ctx: CanvasRenderingContext2D, w: World, grid: CellGrid, look
   ctx.font = `500 ${Math.max(6, Math.round(dc * 0.74))}px ${MONO}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  for (const c of grid.cells.values()) {
+  const soft = look.softEdge ?? 0.22;
+  const shown = memory ? new Map<number, number>() : null;
+  // the very first frame has nothing to go by (and may be the only one: the still frame under reduced motion)
+  const primed = !!memory && memory.size > 0;
+  for (const [key, c] of grid.cells) {
     const density = Math.min(1, c.n / full);
+    // 3 = a solid tile, 2 = a pale edge tile, 1 = a bare character (0.5: touched, not drawn yet)
+    let level = density >= 0.5 ? 3 : density >= soft ? 2 : 1;
+    const before = memory?.get(key) ?? 0;
+    if (before > level && before >= 2 && density >= (before === 3 ? 0.5 : soft) - HOLD) level = before;
+    // a bare character only where the edge has touched the tile two frames running: not a one-frame speck
+    if (primed && level === 1 && before === 0 && !look.ghost) level = 0.5;
+    shown?.set(key, level);
+    if (level < 1) continue;
     const x = c.gx * dc;
     const y = c.gy * dc;
     const cx = x + Math.floor((dc - gap) / 2);
     const cy = y + Math.floor((dc - gap) / 2) + 1;
-    const r1 = hash2(c.gx, c.gy); // per screen tile: which character
+    const r1 = hash2(c.gx, c.gy); // per tile: which character
     if (look.ghost) {
       if (r1 > 0.36 || density < 0.5) continue; // a far animal: sparse dashes centred in the cells
       ctx.fillStyle = rgba(look.edge, look.ghost);
       ctx.fillText('-', cx, cy);
       continue;
     }
-    const r2 = hash2(Math.floor(c.noise * 1e6), 7); // per body tile: accents travel with the animal
+    const r2 = hash2(Math.floor(c.noise * 1e6), 7); // which tiles get a tinted fill or a coloured character
     let tone = 0;
     for (let i = 1; i < c.tones.length; i++) if ((c.tones[i] ?? 0) > (c.tones[tone] ?? 0)) tone = i;
-    if (density >= 0.5) {
+    if (level === 3) {
       // inside the body a tile is never paper-pale (that reads as a hole); pale tiles belong to the soft edge
       const level = Math.max(0.16, Math.min(0.999, c.shade / c.n + (c.noise - 0.5) * look.dither));
       const tinted = look.accents && r2 < (look.accentRate ?? 0.03);
@@ -135,7 +158,7 @@ function drawCells(ctx: CanvasRenderingContext2D, w: World, grid: CellGrid, look
         ? rgba(pickFrom(look.inkAccents!, hash2(Math.floor(c.noise * 1e6), 13)), 0.95)
         : rgba(dark ? look.ink.light : look.ink.dark, dark ? 0.92 : 0.8);
       ctx.fillText(pickFrom(dark ? DARK_GLYPHS : LIGHT_GLYPHS, r1), cx, cy);
-    } else if (density >= (look.softEdge ?? 0.22)) {
+    } else if (level === 2) {
       // the soft edge: a pale, see-through tile in the animal's own colour, with a faint character
       const ramp = look.ramps[tone] ?? look.ramps[0]!;
       ctx.fillStyle = rgba(ramp[look.dark ? Math.floor(ramp.length / 2) : 0]!, look.dark ? 0.3 : 0.6);
@@ -146,6 +169,22 @@ function drawCells(ctx: CanvasRenderingContext2D, w: World, grid: CellGrid, look
       ctx.fillStyle = rgba(look.edge, 0.55);
       ctx.fillText(pickFrom(look.edgeGlyphs ?? EDGE_GLYPHS, r1), cx, cy);
     }
+  }
+  if (memory && shown) {
+    // and a bare character stays one frame after the edge has left it (so, shown a frame late, it lasts as long
+    // as the edge touched it; only a one-frame touch never shows)
+    if (!look.ghost) {
+      ctx.fillStyle = rgba(look.edge, 0.55);
+      for (const [key, before] of memory) {
+        if (before !== 1 || grid.cells.has(key)) continue;
+        const gx = (key % 4096) - 64;
+        const gy = Math.floor(key / 4096) - 64;
+        ctx.fillText(pickFrom(look.edgeGlyphs ?? EDGE_GLYPHS, hash2(gx, gy)), gx * dc + Math.floor((dc - gap) / 2), gy * dc + Math.floor((dc - gap) / 2) + 1);
+        shown.set(key, 0.25);
+      }
+    }
+    memory.clear();
+    for (const [k, v] of shown) memory.set(k, v);
   }
   ctx.restore();
 }
@@ -208,32 +247,13 @@ function inTriangle(px: number, py: number, a: number[], b: number[], c: number[
   return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
 }
 
-/** Sample a shape on a fine lattice (3 samples per tile edge). `at` returns [shade, tone] or null if outside. */
-function lattice(
-  seed: number,
-  x0: number,
-  x1: number,
-  y0: number,
-  y1: number,
-  at: (x: number, y: number) => [number, number] | null,
-  step = STEP,
-) {
-  const out: Sample[] = [];
-  for (let x = x0; x <= x1; x += step) {
-    for (let y = y0; y <= y1; y += step) {
-      const v = at(x, y);
-      if (!v) continue;
-      const noise = hash2(Math.floor(x / CELL) + seed * 131, Math.floor(y / CELL) + seed * 71);
-      out.push({ x, y, shade: Math.max(0, Math.min(1, v[0])), tone: v[1], noise });
-    }
-  }
-  return out;
-}
-
 // ================================================================ swimmers (shark, koi, whale)
 interface SwimmerSpec {
   length: number; // body length L (CSS px)
-  samples: Sample[]; // in the body frame: x 0..~1.1L from the head, y across
+  shape: Shape; // in the body frame: x 0..reach × L from the head, y across
+  extent: number; // how far the shape reaches to either side of the spine (px), fins included
+  seed: number; // its own dither pattern
+  coverage?: number; // how much a covered sample counts (a far "ghost" animal counts half)
   speed: [number, number];
   turnRadius: number; // px: long, graceful arcs
   wave: { amp: number; freq: number }; // tail sweep (amp in px at the tail)
@@ -243,15 +263,68 @@ interface SwimmerSpec {
   wake?: { colors: RGB[]; width: number }; // grid dots left in the cells the tail just crossed, fading out
   halfWidth: number; // body half-width (px): how much room it needs when passing others
   reach?: number; // how far the shape extends behind the head, in body lengths (default 1.15)
+  bodyRadius?: number; // a stiff body: the tightest curve it's drawn in, × its whole length (default: along the path)
 }
 
 const WAKE_LIFE = 1.2; // seconds a wake dot stays
 
+/** A place along the path the body follows: position and the normal (to the left of the way it swims). */
+type Frame = { px: number; py: number; nx: number; ny: number };
+
+/** Where a tile is sampled, in tiles: 3×3 points, the middle one first (it gives the tile its texture). */
+const SUB_X = [0.5, 1 / 6, 0.5, 5 / 6, 1 / 6, 5 / 6, 1 / 6, 0.5, 5 / 6];
+const SUB_Y = [0.5, 1 / 6, 1 / 6, 1 / 6, 0.5, 0.5, 5 / 6, 5 / 6, 5 / 6];
+
+/** A shape baked once into a table over its own frame (a cell every BAKE px), so drawing looks it up instead of
+ *  working the outline out again for every sample of every frame. Also how far it reaches to either side, per spine
+ *  point (3 px apart), as the most within ±12 px along: tiles beyond that are skipped without testing. */
+const BAKE = 1.5;
+class Baked {
+  readonly shade: Float32Array; // NaN: outside the shape
+  readonly tone: Uint8Array;
+  readonly cols: number;
+  readonly rows: number;
+  readonly width: Float64Array;
+  constructor(
+    shape: Shape,
+    length: number,
+    private extent: number,
+  ) {
+    this.cols = Math.ceil(length / BAKE) + 1;
+    this.rows = Math.ceil((2 * extent) / BAKE) + 1;
+    this.shade = new Float32Array(this.cols * this.rows).fill(NaN);
+    this.tone = new Uint8Array(this.cols * this.rows);
+    const n = Math.ceil(length / 3) + 2;
+    const raw = new Float64Array(n);
+    for (let i = 0; i < this.cols; i++) {
+      for (let j = 0; j < this.rows; j++) {
+        const y = j * BAKE - extent;
+        const v = shape(i * BAKE, y);
+        if (!v) continue;
+        this.shade[i * this.rows + j] = Math.max(0, Math.min(1, v[0]));
+        this.tone[i * this.rows + j] = v[1];
+        const k = Math.min(n - 1, Math.round((i * BAKE) / 3));
+        raw[k] = Math.max(raw[k]!, Math.abs(y) + BAKE);
+      }
+    }
+    this.width = new Float64Array(n);
+    for (let k = 0; k < n; k++) for (let j = Math.max(0, k - 4); j <= Math.min(n - 1, k + 4); j++) this.width[k] = Math.max(this.width[k]!, raw[j]!);
+  }
+  /** The table cell at (x along, y across), or -1 outside the shape. */
+  at(x: number, y: number): number {
+    const i = Math.round(x / BAKE);
+    const j = Math.round((y + this.extent) / BAKE);
+    if (i < 0 || j < 0 || i >= this.cols || j >= this.rows) return -1;
+    const c = i * this.rows + j;
+    return Number.isNaN(this.shade[c]!) ? -1 : c;
+  }
+}
+
 /** Steering: each step a swimmer tries headings within ±120° of its own, each at three paces (slower, the same,
  *  faster). It follows each along the path it can really swim (turning as tightly as it may, then straight) and
- *  scores it: clear of the others a few seconds ahead (its head into their bodies, and their heads into its body),
- *  inside the panel (a head may poke out by `margin`), close to its goal, a gentle turn, an even pace. It takes
- *  the best. Tuned by simulation (see tests/themes.test.ts). */
+ *  scores it: clear of the others a few seconds ahead (its head into their bodies, and their heads into its body;
+ *  each body where it will be then, following its own path), inside the panel (a head may poke out by `margin`),
+ *  close to its goal, a gentle turn, an even pace. It takes the best. Tuned by simulation (see tests/themes.test.ts). */
 export const STEER = {
   candidates: 8, // per side, 15° apart (17 in all)
   ahead: [0.2, 0.45, 0.75, 1.1], // edge checks: path points, in own body lengths (along the arc it can actually swim)
@@ -265,10 +338,11 @@ export const STEER = {
   paces: [1, 0.5, 1.35], // it may also slow down and let another pass, or speed up to clear the way
   wSlow: 4, // weight: per unit of pace changed
   farOut: 2, // how steeply the edge cost grows past the poke-out
+  outside: 0.3, // the edge cost for being out at all (within the poke-out), per body length out
   wBody: 0.6, // weight of another's head reaching our body (vs. ours reaching theirs)
   clearance: 2.0, // × the two half-widths, + one tile
   margin: 0.22, // how far a head may poke past an edge, × body length
-  wPath: 30, // weight: too close to another
+  wPath: 60, // weight: too close to another
   wWall: 6, // weight: beyond the edge (+ margin)
   wGoal: 12, // weight: per radian away from the goal
   wTurn: 3, // weight: per radian of turn
@@ -278,12 +352,13 @@ export const STEER = {
   // body, so part of it always stays on the page; the tighter bend is where the head is, off the page, unseen
   atEdge: 0.3,
 };
-// Simulated (400×760 panel, 3 sets of 8 seeds × 4 min): bodies touching on screen 66% of the time with no steering
-// → 1–2% (sharks), ~1% (koi, whales); in view 99%+; partly past an edge 1–6% of the time; never wholly off the page;
-// on the page no body comes within 2.5 half-widths of itself.
+// Simulated, four sharks (400×760 panel, 8 seeds × 4 min): bodies touching on screen 0.8% of the time (1.4% as drawn,
+// see bodyRadius; 1.4% in a 360×700 panel, none at 1266×860); in view 99%; partly past an edge 5% of the time; never
+// wholly off the page; on the page no body comes within 2.9 half-widths of itself. Koi 0.05%, whales 0.5% (4 seeds).
+// Before the others' bodies were predicted along their paths, four sharks touched 6% of the time.
 
-/** The three sharks' sizes (× the panel-based length). */
-export const SHARK_SIZES = [0.58, 0.49, 0.42];
+/** The four sharks' sizes (× the panel-based length): a bigger one, two middling, a small one. */
+export const SHARK_SIZES = [0.64, 0.51, 0.49, 0.42];
 
 interface Bubble {
   x: number;
@@ -305,11 +380,13 @@ class Swimmer implements Actor {
   private readonly speed: number;
   private readonly minRadius: number;
   private pace = 1; // braking when blocked (eased)
-  private readonly phase: number;
+  private beat: number; // the tail's wave (radians): it beats faster the faster the animal swims
   private readonly still: boolean;
   private bubbles: Bubble[] = [];
   private nextBubble: number;
   private wake = new Map<number, { gx: number; gy: number; t: number; c: RGB }>();
+  private readonly baked: Baked; // the shape, as a table
+  private shown = new Map<number, number>(); // last frame's tile states (hysteresis, see drawCells)
   /** The animals this one keeps clear of (set by the scene; they share one array). */
   pod: Swimmer[] | null = null;
   vx = 0;
@@ -339,17 +416,27 @@ class Swimmer implements Actor {
     this.still = !!pose;
     this.speed = between(w.rand, spec.speed[0], spec.speed[1]);
     this.minRadius = STEER.tightest * spec.length * (spec.reach ?? 1.15);
-    this.phase = w.rand() * 6.28;
+    this.beat = w.rand() * 6.28;
     this.nextBubble = between(w.rand, 1, 5);
+    this.x = 0;
+    this.y = 0;
+    this.angle = 0;
+    this.place(w, pose);
+    this.pickTarget(w);
+    this.baked = new Baked(spec.shape, spec.length * (spec.reach ?? 1.15), spec.extent);
+  }
+
+  /** Put it somewhere (at random, or at pose), swimming straight. */
+  place(w: World, pose?: { x: number; y: number; angle: number }) {
     this.x = pose?.x ?? between(w.rand, w.w * 0.1, w.w * 0.9);
     this.y = pose?.y ?? between(w.rand, w.h * 0.1, w.h * 0.9);
     this.angle = pose?.angle ?? w.rand() * Math.PI * 2;
-    this.side = !spec.sideView || Math.cos(this.angle) >= 0 ? 1 : -1; // start upright (no roll at the start)
+    this.side = !this.spec.sideView || Math.cos(this.angle) >= 0 ? 1 : -1; // start upright (no roll at the start)
     this.facing = this.side;
-    for (let d = spec.length * ((spec.reach ?? 1.15) + 0.1); d >= 0; d -= 2) {
+    this.trail = [];
+    for (let d = this.spec.length * ((this.spec.reach ?? 1.15) + 0.1); d >= 0; d -= 2) {
       this.trail.push({ x: this.x - Math.cos(this.angle) * d, y: this.y - Math.sin(this.angle) * d });
     }
-    this.pickTarget(w);
     this.updateSpine();
   }
 
@@ -370,6 +457,7 @@ class Swimmer implements Actor {
     const steer = this.steer(w, Math.atan2(dy, dx));
     this.pace += (steer.pace - this.pace) * Math.min(1, dt * 2.5); // eased: no sudden stops
     const speed = this.speed * slow * this.pace;
+    this.beat += dt * this.spec.wave.freq * slow * this.pace;
     let diff = steer.angle - this.angle;
     diff = Math.atan2(Math.sin(diff), Math.cos(diff));
     // the radius is in space, not time, so it's the same at any speed; never tighter than the body allows (the body
@@ -423,25 +511,39 @@ class Swimmer implements Actor {
     }
   }
 
+  /** Eight points along the body as drawn, a seventh of its length apart. */
   private updateSpine() {
+    const body = this.frames();
     const gap = this.spec.length / 7;
-    const out: { x: number; y: number }[] = [{ x: this.x, y: this.y }];
-    let acc = 0;
-    let next = gap;
-    for (let i = this.trail.length - 1; i > 0 && out.length < 8; i--) {
-      const a = this.trail[i]!;
-      const b = this.trail[i - 1]!;
-      acc += Math.hypot(a.x - b.x, a.y - b.y);
-      if (acc >= next) {
-        out.push({ x: b.x, y: b.y });
-        next += gap;
-      }
+    const out: { x: number; y: number }[] = [];
+    for (let j = 0; j < 8; j++) {
+      const f = body[Math.round((j * gap) / 3)];
+      if (f) out.push({ x: f.px, y: f.py });
     }
-    this.spine = out;
+    this.spine = out.length ? out : [{ x: this.x, y: this.y }];
   }
 
   private outside(w: World) {
     return this.x < 0 || this.x > w.w || this.y < 0 || this.y > w.h;
+  }
+
+  /** Where its body will be in T seconds if it swims straight on: the head along its heading, each body point along
+   *  the path the body follows (the spine's points are a fixed distance apart along that path). */
+  private ahead(T: number): [number, number][] {
+    const D = Math.hypot(this.vx, this.vy) * T;
+    const gap = this.spec.length / 7;
+    const c = Math.cos(this.angle);
+    const s = Math.sin(this.angle);
+    const n = this.spine.length;
+    return this.spine.map((_, j) => {
+      const back = j * gap - D;
+      if (back <= 0) return [this.x - c * back, this.y - s * back];
+      const f = Math.min(n - 1, back / gap);
+      const i0 = Math.floor(f);
+      const i1 = Math.min(n - 1, i0 + 1);
+      const k = f - i0;
+      return [this.spine[i0]!.x + (this.spine[i1]!.x - this.spine[i0]!.x) * k, this.spine[i0]!.y + (this.spine[i1]!.y - this.spine[i0]!.y) * k];
+    });
   }
 
   /** The best heading and pace now, and how blocked the way straight ahead is (0..1). */
@@ -468,10 +570,12 @@ class Swimmer implements Actor {
       }
       return [px, py] as const;
     };
-    // past the allowed poke-out: the cost grows with the square, so swinging far out costs far more than a near miss
+    // past the allowed poke-out: the cost grows with the square, so swinging far out costs far more than a near miss;
+    // and a little for any way out at all, so it doesn't cruise along just outside an edge, out of sight
     const beyondEdge = (p: readonly [number, number]) => {
       const e = Math.max(-margin - p[0], p[0] - w.w - margin, -margin - p[1], p[1] - w.h - margin, 0) / L;
-      return e + STEER.farOut * e * e;
+      const out = Math.max(-p[0], p[0] - w.w, -p[1], p[1] - w.h, 0) / L;
+      return e + STEER.farOut * e * e + STEER.outside * out;
     };
     // the edges don't move: judged by distance along the path; further on too, past where a full turn would end, so
     // a way back in counts even when the first stretch of the turn still swings outward (a corner has a way out)
@@ -487,10 +591,14 @@ class Swimmer implements Actor {
     // a slow, long animal looks further ahead in time (the horizon covers about a body length or more)
     const horizon = Math.max(1, Math.min(2.5, L / ((this.speed || 1) * 2.7)));
     const body: [number, number][] = []; // our body at time T (reused)
+    // the others' bodies at each time ahead: their heads carry straight on, and each body follows its own path (so a
+    // turning animal's tail sweeps through where it has been, not where its head points)
+    const theirs = others.map((o) => STEER.times.map(([t]) => o.ahead(t * horizon)));
     const crowd = (a: number, pace: number) => {
       if (!others.length) return 0;
       let blocked = 0;
-      for (const [t, weight] of STEER.times) {
+      for (let ti = 0; ti < STEER.times.length; ti++) {
+        const [t, weight] = STEER.times[ti]!;
         const T = t * horizon;
         const D = v * pace * T; // how far our head will have swum
         const [px, py] = along(a, D);
@@ -511,18 +619,17 @@ class Swimmer implements Actor {
             this.spine[i0]!.y + (this.spine[i1]!.y - this.spine[i0]!.y) * k,
           ]);
         }
-        for (const o of others) {
+        for (let oi = 0; oi < others.length; oi++) {
+          const o = others[oi]!;
           const clear = (this.spec.halfWidth + o.halfWidth) * STEER.clearance + CELL;
-          const ox = o.vx * T;
-          const oy = o.vy * T;
+          const them = theirs[oi]![ti]!;
           // our head into their body
-          for (const q of o.spine) {
-            const gap = Math.hypot(px - q.x - ox, py - q.y - oy);
+          for (const [qx, qy] of them) {
+            const gap = Math.hypot(px - qx, py - qy);
             if (gap < clear) blocked += ((clear - gap) / clear) * weight;
           }
-          // their head (straight on) into our body
-          const hx = o.spine[0]!.x + ox;
-          const hy = o.spine[0]!.y + oy;
+          // their head into our body
+          const [hx, hy] = them[0]!;
           for (const [bx, by] of body) {
             const gap = Math.hypot(hx - bx, hy - by);
             if (gap < clear) blocked += ((clear - gap) / clear) * weight * STEER.wBody;
@@ -579,43 +686,191 @@ class Swimmer implements Actor {
     return { angle: best, pace: bestPace, danger };
   }
 
-  private frames() {
-    const out: { px: number; py: number; nx: number; ny: number }[] = [];
+  /** The line the body lies along, head to tail, a point every 3 px: back along the path the head has swum, from
+   *  the head itself (so the body glides with the head rather than stepping each time the trail grows). */
+  private frames(): Frame[] {
     const want = Math.ceil((this.spec.length * (this.spec.reach ?? 1.15)) / 3) + 1;
-    let i = this.trail.length - 1;
+    const out: Frame[] = [];
+    let ax = this.x;
+    let ay = this.y;
     let acc = 0;
     let target = 0;
-    let a = this.trail[i]!;
-    while (out.length < want && i > 0) {
-      const b = this.trail[i - 1]!;
-      const seg = Math.hypot(a.x - b.x, a.y - b.y) || 1e-6;
+    for (let i = this.trail.length - 1; i >= 0 && out.length < want; i--) {
+      const b = this.trail[i]!;
+      const seg = Math.hypot(ax - b.x, ay - b.y);
+      if (seg < 1e-6) continue;
+      const tx = (ax - b.x) / seg; // forward
+      const ty = (ay - b.y) / seg;
       while (target <= acc + seg && out.length < want) {
         const t = (target - acc) / seg;
-        const tx = (a.x - b.x) / seg;
-        const ty = (a.y - b.y) / seg;
-        out.push({ px: a.x + (b.x - a.x) * t, py: a.y + (b.y - a.y) * t, nx: -ty, ny: tx });
+        out.push({ px: ax + (b.x - ax) * t, py: ay + (b.y - ay) * t, nx: -ty, ny: tx });
         target += 3;
       }
       acc += seg;
-      a = b;
-      i--;
+      ax = b.x;
+      ay = b.y;
     }
     return out;
   }
 
-  private fillGrid(grid: CellGrid, frames: { px: number; py: number; nx: number; ny: number }[], w: World) {
-    const L = this.spec.length;
-    for (const s of this.spec.samples) {
-      const f = frames[Math.min(frames.length - 1, Math.round(s.x / 3))]!;
-      const u = s.x / L;
-      const wave = this.still ? 0 : Math.sin(w.t * this.spec.wave.freq + this.phase - u * 5) * this.spec.wave.amp * u * u;
-      const lateral = s.y * this.side + wave;
-      grid.add(f.px + f.nx * lateral, f.py + f.ny * lateral, s.shade, s.tone, s.noise);
+  /** The body as drawn: along the path, but a stiff body (spec.bodyRadius) is never drawn curving tighter than that.
+   *  Its heading follows the path's at a limited rate, head to tail, so on a tight turn the rear swings a little wide
+   *  of the path and the body stays a gentle arc rather than curling into a U. (Only the drawing: steering, the
+   *  edges and the others still go by the path, so a tight turn back at an edge still keeps the body on the page.) */
+  private drawn(): Frame[] {
+    const path = this.frames();
+    if (!this.spec.bodyRadius || path.length < 2) return path;
+    const most = 3 / (this.spec.bodyRadius * this.spec.length * (this.spec.reach ?? 1.15)); // radians per 3 px
+    // the way each 3 px step of the path points (from one body point to the one before it): it changes smoothly as
+    // the body glides along the path (a trail segment's own direction would jump from one segment to the next)
+    const step = (k: number) => Math.atan2(path[k - 1]!.py - path[k]!.py, path[k - 1]!.px - path[k]!.px);
+    let heading = step(1);
+    const out: Frame[] = [];
+    let px = path[0]!.px;
+    let py = path[0]!.py;
+    for (let k = 0; k < path.length; k++) {
+      if (k > 0) {
+        let d = step(k) - heading;
+        d = Math.atan2(Math.sin(d), Math.cos(d));
+        heading += Math.max(-most, Math.min(most, d));
+        px -= Math.cos(heading) * 3;
+        py -= Math.sin(heading) * 3;
+      }
+      out.push({ px, py, nx: -Math.sin(heading), ny: Math.cos(heading) });
+    }
+    return out;
+  }
+
+  /** Rasterise the body from the screen side: every tile near the body is sampled at 3×3 points; each point is
+   *  taken back into the body's own frame (its nearest place on the bent spine: how far along, how far across) and
+   *  tested against the shape. So a tile's coverage is exact at any angle and on any curve, and the outline stays the
+   *  same from frame to frame. (Pushing a body-frame lattice of samples onto the screen instead spreads them apart on
+   *  the outside of a curve and bunches them on the inside, and turned lattices beat against the tile grid: tiles
+   *  near the coverage thresholds then pop in and out every frame.) */
+  private fillGrid(grid: CellGrid, frames: Frame[], w: World) {
+    const { length: L, seed, wave } = this.spec;
+    const { width, shade, tone } = this.baked;
+    const nTones = this.spec.look.ramps.length;
+    const n = frames.length;
+    // the spine as drawn: the path, bent sideways by the tail's travelling wave; a point every 3 px from the head
+    const sx = new Float64Array(n);
+    const sy = new Float64Array(n);
+    let x0 = Infinity;
+    let x1 = -Infinity;
+    let y0 = Infinity;
+    let y1 = -Infinity;
+    for (let k = 0; k < n; k++) {
+      const f = frames[k]!;
+      const u = (k * 3) / L;
+      const off = this.still ? 0 : Math.sin(this.beat - u * 5) * wave.amp * u * u;
+      sx[k] = f.px + f.nx * off;
+      sy[k] = f.py + f.ny * off;
+      x0 = Math.min(x0, sx[k]!);
+      x1 = Math.max(x1, sx[k]!);
+      y0 = Math.min(y0, sy[k]!);
+      y1 = Math.max(y1, sy[k]!);
+    }
+    // seen from the side mid-roll the body is edge-on: keep it a sliver, never nothing
+    const side = Math.sign(this.side || 1) * Math.max(0.2, Math.abs(this.side));
+    const dc = devCell(w);
+    const tile = dc / w.dpr; // CSS px
+    const weight = ((this.spec.look.fill ?? FULL) / 9) * (this.spec.coverage ?? 1); // nine samples: a full tile
+    // which tiles can be touched at all: those near a spine point (every 4th), within the shape's reach there
+    const COARSE = 4;
+    const slack = tile * 0.75 + COARSE * 1.5 + 1;
+    const pad = this.spec.extent + slack;
+    const g0x = Math.floor((x0 - pad) / tile);
+    const g0y = Math.floor((y0 - pad) / tile);
+    const cols = Math.floor((x1 + pad) / tile) - g0x + 1;
+    const rows = Math.floor((y1 + pad) / tile) - g0y + 1;
+    const near = new Float64Array(cols * rows).fill(Infinity); // squared distance to the nearest spine point that reaches it
+    const nearK = new Int32Array(cols * rows);
+    for (let k = 0; k < n; k += COARSE) {
+      const r = width[Math.min(width.length - 1, k)]! * Math.abs(side) + slack;
+      const ax = Math.max(0, Math.floor((sx[k]! - r) / tile) - g0x);
+      const bx = Math.min(cols - 1, Math.floor((sx[k]! + r) / tile) - g0x);
+      const ay = Math.max(0, Math.floor((sy[k]! - r) / tile) - g0y);
+      const by = Math.min(rows - 1, Math.floor((sy[k]! + r) / tile) - g0y);
+      for (let cx = ax; cx <= bx; cx++) {
+        for (let cy = ay; cy <= by; cy++) {
+          const d2 = ((g0x + cx + 0.5) * tile - sx[k]!) ** 2 + ((g0y + cy + 0.5) * tile - sy[k]!) ** 2;
+          const i = cy * cols + cx;
+          if (d2 < r * r && d2 < near[i]!) {
+            near[i] = d2;
+            nearK[i] = k;
+          }
+        }
+      }
+    }
+    // the spine's segments: direction and 1 / length²
+    const ex = new Float64Array(n);
+    const ey = new Float64Array(n);
+    const il2 = new Float64Array(n);
+    const il = new Float64Array(n);
+    for (let k = 0; k < n - 1; k++) {
+      ex[k] = sx[k + 1]! - sx[k]!;
+      ey[k] = sy[k + 1]! - sy[k]!;
+      const len2 = ex[k]! * ex[k]! + ey[k]! * ey[k]! || 1e-9;
+      il2[k] = 1 / len2;
+      il[k] = Math.sqrt(il2[k]!);
+    }
+    // the nearest place on the spine to (qx, qy), searched among segments lo..hi (past the head and the tail end,
+    // the spine carries straight on): how far along (px), how far across (+ = to the left of the way it swims)
+    const res = new Float64Array(3); // along, across, segment
+    // the nearest place on the spine to (qx, qy), walking along it from segment k: on to the next segment while the
+    // point lies beyond this one's end, never turning back (a point just outside a bend lies beyond both segments
+    // there: it belongs to the joint). Past the head and the tail end, the spine carries straight on.
+    const nearest = (qx: number, qy: number, k: number) => {
+      let way = 0;
+      let t = 0;
+      for (let guard = 0; guard < 32; guard++) {
+        t = ((qx - sx[k]!) * ex[k]! + (qy - sy[k]!) * ey[k]!) * il2[k]!;
+        if (t < 0 && k > 0 && way <= 0) {
+          k--;
+          way = -1;
+        } else if (t > 1 && k < n - 2 && way >= 0) {
+          k++;
+          way = 1;
+        } else break;
+      }
+      if (t < 0 && k > 0) t = 0;
+      else if (t > 1 && k < n - 2) t = 1;
+      const px = qx - sx[k]! - ex[k]! * t;
+      const py = qy - sy[k]! - ey[k]! * t;
+      res[0] = (k + t) * 3;
+      res[1] = (ey[k]! * px - ex[k]! * py) * il[k]!; // + to the left of the way it swims (the spine runs head → tail)
+      res[2] = k;
+    };
+    for (let i = 0; i < near.length; i++) {
+      if (near[i] === Infinity) continue;
+      const gx = g0x + (i % cols);
+      const gy = g0y + Math.floor(i / cols);
+      // the tile's middle first, from the spine point that reached it; then its samples, from there
+      nearest((gx + 0.5) * tile, (gy + 0.5) * tile, Math.min(n - 2, nearK[i]!));
+      // a tile wholly to the side of the shape there: nothing to test (the reach is the most within ±12 px along)
+      if (Math.abs(res[1]!) - tile * 0.75 > width[Math.max(0, Math.min(width.length - 1, Math.round(res[0]! / 3)))]! * Math.abs(side)) continue;
+      // the dither belongs to the tile, not the body: a tile's look then changes only when the shading or outline
+      // under it does. (A body-attached texture, resampled onto the tiles as the body slides, changes about a
+      // third of the tiles every frame: characters seem to vanish and reappear all over a swimming animal.)
+      const noise = hash2(gx * 3 + seed * 131, gy * 5 + seed * 71);
+      const k0 = res[2]!;
+      let count = 0;
+      let sum = 0;
+      const tones = new Array<number>(nTones).fill(0);
+      for (let s = 0; s < 9; s++) {
+        if (s > 0) nearest((gx + SUB_X[s]!) * tile, (gy + SUB_Y[s]!) * tile, k0);
+        const c = this.baked.at(res[0]!, res[1]! / side);
+        if (c < 0) continue;
+        count++;
+        sum += shade[c]!;
+        tones[tone[c]!]! += weight;
+      }
+      if (count) grid.tile(gx, gy, count * weight, sum * weight, tones, noise);
     }
   }
 
   /** Dots in the cells the tail just swept through (under the body itself nothing is drawn). */
-  private drawWake(ctx: CanvasRenderingContext2D, w: World, frames: { px: number; py: number; nx: number; ny: number }[], grid: CellGrid) {
+  private drawWake(ctx: CanvasRenderingContext2D, w: World, frames: Frame[], grid: CellGrid) {
     const wake = this.spec.wake!;
     const dc = devCell(w);
     if (!this.still) {
@@ -649,12 +904,12 @@ class Swimmer implements Actor {
   }
 
   draw(ctx: CanvasRenderingContext2D, w: World) {
-    const frames = this.frames();
+    const frames = this.drawn();
     if (frames.length < 2) return;
     const grid = new CellGrid(w, this.spec.look.ramps.length);
     this.fillGrid(grid, frames, w);
     if (this.spec.wake) this.drawWake(ctx, w, frames, grid);
-    drawCells(ctx, w, grid, this.spec.look);
+    drawCells(ctx, w, grid, this.spec.look, this.still ? undefined : this.shown);
     if (this.bubbles.length && this.spec.bubbles) {
       const dc = devCell(w);
       ctx.save();
@@ -751,17 +1006,20 @@ const SHARK_BASE: Omit<Look, 'ramps'> = {
 };
 
 const SHARK_SHAPE: Record<SharkKind, { width: number; reach: number; speed: [number, number]; size: number }> = {
+  // the same size, so whichever kind each one is, the big one looks big and the small one small (the tiger is
+  // broader; the thresher's body a little shorter, for the long whip of a tail behind it)
   reef: { width: 0.12, reach: 1.13, speed: [64, 84], size: 1 },
-  hammerhead: { width: 0.11, reach: 1.13, speed: [58, 76], size: 1.05 },
-  tiger: { width: 0.135, reach: 1.13, speed: [52, 68], size: 1.1 },
-  thresher: { width: 0.105, reach: 1.55, speed: [70, 92], size: 0.85 }, // the long whip of a tail
+  hammerhead: { width: 0.11, reach: 1.13, speed: [58, 76], size: 1 },
+  tiger: { width: 0.135, reach: 1.13, speed: [52, 68], size: 1 },
+  thresher: { width: 0.105, reach: 1.55, speed: [70, 92], size: 0.92 },
 };
 
-function sharkSamples(L: number, kind: SharkKind, seed: number): Sample[] {
+/** A shark seen from above, in its own frame (see Shape), and how far it reaches to either side. */
+function sharkShape(L: number, kind: SharkKind): { shape: Shape; extent: number } {
   const { width, reach } = SHARK_SHAPE[kind];
   const W = L * width;
   const hammer = kind === 'hammerhead';
-  const hw = (u: number) => {
+  const outline = (u: number) => {
     if (hammer && u >= 0.012 && u < 0.07) return W * 1.7; // the hammer
     if (hammer && u >= 0.07 && u < 0.13) return W * 0.5; // the neck behind it
     if (u < 0.09) return W * 0.62 * Math.sqrt(Math.max(0, u) / 0.09); // rounded snout
@@ -769,13 +1027,24 @@ function sharkSamples(L: number, kind: SharkKind, seed: number): Sample[] {
     if (u < 0.88) return W * (1 - 0.86 * Math.pow((u - 0.3) / 0.58, 1.15));
     return W * 0.14 * Math.max(0.3, 1 - (u - 0.88) / (reach - 0.88)); // the tail, seen from above: a thin blade
   };
+  // never thinner than a tile: a blade narrower than that only half-covers the tiles it crosses, and they'd come
+  // and go as it moves; a tile wide, it reads as a steady line of tiles
+  const hw = (u: number) => (u > 0.05 ? Math.max(CELL * 0.5, outline(u)) : outline(u));
   // fins on both sides: [root front u, root back u, tip u, tip reach beyond the body (× W)]
   const fins: [number, number, number, number][] = [
     [0.2, 0.42, 0.5, 1.7], // pectoral: a broad base, swept back
     [0.6, 0.7, 0.76, 0.5], // pelvic
   ];
-  return lattice(seed, 0, L * reach, -W * 2.7, W * 2.7, (x, y) => {
+  // root front, root back, tip (which trails behind the base)
+  const finTriangles = fins.map(([f0, f1, ft, out]): [number[], number[], number[]] => [
+    [L * f0, hw(f0) * 0.6],
+    [L * f1, hw(f1) * 0.6],
+    [L * ft, hw(f1) + W * out],
+  ]);
+  const extent = Math.max(W * 1.7, ...finTriangles.map(([, , c]) => c[1]!));
+  const shape: Shape = (x, y) => {
     const u = x / L;
+    if (u < 0 || u > reach) return null;
     const ay = Math.abs(y);
     const half = hw(u);
     const fade = u > 0.75 ? 1 - 0.35 * Math.min(1, (u - 0.75) / 0.4) : 1; // pales toward the tail
@@ -789,15 +1058,10 @@ function sharkSamples(L: number, kind: SharkKind, seed: number): Sample[] {
       if (kind === 'tiger' && u > 0.2 && u < 0.85 && Math.sin((u * L) / 7) > 0.55 && ay < half * 0.8) shade += 0.3; // stripes
       return [shade * fade, 0];
     }
-    for (const [f0, f1, ft, out] of fins) {
-      if (u < f0 - 0.01 || u > ft + 0.01) continue;
-      const a = [L * f0, hw(f0) * 0.6];
-      const b = [L * f1, hw(f1) * 0.6];
-      const c = [L * ft, hw(f1) + W * out]; // the tip trails behind the base
-      if (inTriangle(x, ay, a, b, c)) return [0.62 * fade, 0];
-    }
+    for (const [a, b, c] of finTriangles) if (x >= a[0]! - 2 && x <= c[0]! + 2 && inTriangle(x, ay, a, b, c)) return [0.62 * fade, 0];
     return null;
-  });
+  };
+  return { shape, extent };
 }
 
 let seedCounter = 1;
@@ -815,7 +1079,8 @@ export const shark = (
     w,
     {
       length: L,
-      samples: sharkSamples(L, kind, seedCounter++),
+      ...sharkShape(L, kind),
+      seed: seedCounter++,
       speed: shape.speed,
       turnRadius: L * 0.8, // cruising arcs; it turns tighter (down to STEER.tightest) only to get out of the way
       wave: { amp: L * (kind === 'thresher' ? 0.1 : 0.07), freq: 4.2 },
@@ -832,6 +1097,9 @@ export const shark = (
       },
       halfWidth: L * shape.width,
       reach: shape.reach,
+      // seen from above a shark is stiff: curled tighter than this (head to tail end it bends at most about 100°) it
+      // stops reading as a shark
+      bodyRadius: 0.55,
     },
     pose,
   );
@@ -870,7 +1138,7 @@ const KOI_LOOK: Look = {
   dither: 0.38,
 };
 
-function koiSamples(L: number, rand: () => number, seed: number): Sample[] {
+function koiShape(L: number, rand: () => number): Shape {
   const W = L * 0.15;
   const half = (u: number) =>
     u < 0.12 ? W * 0.75 * Math.sqrt(u / 0.12) : u < 0.4 ? W * (0.75 + 0.25 * ((u - 0.12) / 0.28)) : u < 0.82 ? W * (1 - 0.78 * ((u - 0.4) / 0.42)) : W * 0.22;
@@ -885,8 +1153,9 @@ function koiSamples(L: number, rand: () => number, seed: number): Sample[] {
     y: between(rand, -0.6, 0.6) * W,
     r: between(rand, 0.15, 0.3) * W,
   }));
-  return lattice(seed, 0, L * 1.3, -W * 2.2, W * 2.2, (x, y) => {
+  return (x, y) => {
     const u = x / L;
+    if (u < 0 || u > 1.3) return null;
     const ay = Math.abs(y);
     if (u <= 0.86 && ay <= half(u)) {
       const edge = ay / half(u);
@@ -906,14 +1175,16 @@ function koiSamples(L: number, rand: () => number, seed: number): Sample[] {
       if (ay <= spread && ay >= notch) return [0.3 + 0.4 * (1 - t), 3];
     }
     return null;
-  });
+  };
 }
 
 const koi = (w: World, scale: number) => {
   const L = Math.min(w.w * 0.58, 240) * scale;
   return new Swimmer(w, {
     length: L,
-    samples: koiSamples(L, w.rand, seedCounter++),
+    shape: koiShape(L, w.rand),
+    extent: L * 0.15 * 2, // the pectoral fins
+    seed: seedCounter++,
     speed: [80, 110],
     turnRadius: L * 0.75,
     wave: { amp: L * 0.11, freq: 5.5 },
@@ -996,7 +1267,7 @@ const WHALE_LOOK: Look = {
   dark: true,
 };
 
-function whaleSamples(L: number, seed: number): Sample[] {
+function whaleShape(L: number): Shape {
   const W = L * 0.13;
   const up = (u: number) =>
     -(u < 0.2
@@ -1020,8 +1291,9 @@ function whaleSamples(L: number, seed: number): Sample[] {
     [[L * 0.88, 0], [L * 0.95, 0], [L * 1.08, -W * 1.2]], // flukes
     [[L * 0.88, 0], [L * 0.95, 0], [L * 1.08, W * 1.2]],
   ];
-  return lattice(seed, 0, L * 1.1, -W * 1.6, W * 3.0, (x, y) => {
+  return (x, y) => {
     const u = x / L;
+    if (u < 0 || u > 1.1) return null;
     const body = u <= 0.95 && y >= up(u) && y <= down(u);
     const finIndex = body ? -1 : fins.findIndex(([a, b, c]) => inTriangle(x, y, a!, b!, c!));
     if (!body && finIndex < 0) return null;
@@ -1031,15 +1303,17 @@ function whaleSamples(L: number, seed: number): Sample[] {
     if (u < 0.2 && y < up(u) * 0.55 && hash2(Math.floor(x / 6), Math.floor(y / 6)) < 0.28) return [0.1, 1]; // tubercles
     if (y > 0 && u < 0.5 && Math.floor(y / 4.5) % 2 === 0) return [0.3, 1]; // ventral grooves
     return [y < 0 ? 0.55 + 0.3 * (-y / -up(u)) : 0.4, 0];
-  });
+  };
 }
 
 const whale = (w: World, scale: number, ghost?: number) => {
   const L = Math.min(w.w * 0.9, 400) * scale;
-  const samples = whaleSamples(L, seedCounter++);
   return new Swimmer(w, {
     length: L,
-    samples: ghost ? samples.filter((_, i) => i % 2 === 0) : samples,
+    shape: whaleShape(L),
+    extent: L * 0.13 * 2.8, // the long pectoral fin, below
+    seed: seedCounter++,
+    coverage: ghost ? 0.5 : 1, // a far animal: only its fully covered tiles show, as sparse dashes
     speed: ghost ? [18, 24] : [38, 50],
     turnRadius: L * (ghost ? 0.6 : 0.55),
     wave: { amp: L * 0.05, freq: 1.8 },
@@ -1216,7 +1490,9 @@ class Jellyfish implements Actor {
   private retarget = 0;
   private phase: number;
   private readonly size: number;
+  private readonly still: boolean;
   private seed = seedCounter++;
+  private shown = new Map<number, number>(); // last frame's tile states (hysteresis, see drawCells)
   /** The other jellies, to keep a little apart (set by the scene). */
   others: Jellyfish[] = [];
 
@@ -1234,6 +1510,7 @@ class Jellyfish implements Actor {
     this.y = pose?.y ?? between(w.rand, w.h * 0.15, w.h * 0.85);
     this.heading = pose?.heading ?? w.rand() * Math.PI * 2;
     this.phase = pose ? -Math.PI / 2 : w.rand() * 6.28;
+    this.still = !!pose;
     this.pickTarget(w);
   }
 
@@ -1285,10 +1562,16 @@ class Jellyfish implements Actor {
     // local frame: x across the bell, y backwards (negative = the dome, pointing the way it swims)
     const hx = Math.cos(this.heading);
     const hy = Math.sin(this.heading);
-    const noiseAt = (lx: number, ly: number) => hash2(Math.floor(lx / CELL) + this.seed * 131, Math.floor(ly / CELL));
-    // tentacles and arms: light samples, so even where several cross in one tile it stays a line character
-    const add = (lx: number, ly: number, shade: number, tone: number) =>
-      grid.add(this.x - hy * lx - hx * ly, this.y + hx * lx - hy * ly, shade, tone, noiseAt(lx, ly), 0.4);
+    // the dither belongs to the tile (as for the swimmers): a tile's look changes only when what's under it does
+    const noiseAt = (wx: number, wy: number) => hash2(Math.floor((wx * w.dpr) / devCell(w)) * 3 + this.seed * 131, Math.floor((wy * w.dpr) / devCell(w)) * 5);
+    // tentacles and arms: drawn as lines, a light sample every 2 px (so every tile a line crosses is touched, and a
+    // character there stays put rather than blinking as the line sways between sparse points); light, so even where
+    // several cross in one tile it stays a line character
+    const add = (lx: number, ly: number, shade: number, tone: number, weight: number) => {
+      const wx = this.x - hy * lx - hx * ly;
+      const wy = this.y + hx * lx - hy * ly;
+      grid.add(wx, wy, shade, tone, noiseAt(wx, wy), weight);
+    };
     // bell: a dome with a frilled rim. Rasterised from the screen side: each tile near the bell is sampled at 3×3
     // points, each turned into the bell's own frame and tested against the dome, so a tile's coverage is exact at
     // any angle and the dome keeps its shape as it turns (splatting a turned lattice instead fills tiles unevenly).
@@ -1313,7 +1596,7 @@ class Jellyfish implements Actor {
             const half = R * Math.sqrt(Math.max(0, 1 - (ly / H) ** 2));
             if (Math.abs(lx) > half) continue;
             const rim = ly > -Math.max(H * 0.2, CELL); // at least a tile deep, so it doesn't flicker in and out
-            grid.add(wx, wy, rim ? 0.6 : 0.15 + 0.5 * (Math.abs(lx) / (half + 1e-6)), rim ? 1 : 0, noiseAt(lx, ly), weight);
+            grid.add(wx, wy, rim ? 0.6 : 0.15 + 0.5 * (Math.abs(lx) / (half + 1e-6)), rim ? 1 : 0, noiseAt(wx, wy), weight);
           }
         }
       }
@@ -1323,19 +1606,19 @@ class Jellyfish implements Actor {
     for (let k = 0; k < n; k++) {
       const x0 = -R * 0.95 + (1.9 * R * k) / (n - 1);
       const len = this.size * (2.6 + (1.2 * ((k * 37) % 5)) / 5);
-      for (let s = CELL; s <= len; s += CELL * 1.1) {
+      for (let s = CELL; s <= len; s += 2) {
         const lag = Math.sin(this.phase - s / 16 + k * 1.7) * (2 + s * 0.12);
-        add(x0 * (1 + s / (len * 6)) + lag, s, 0.3, 2);
+        add(x0 * (1 + s / (len * 6)) + lag, s, 0.3, 2, (0.4 * 2) / (CELL * 1.1));
       }
     }
     // oral arms: two wavy ribbons in the middle, shorter than the tentacles; thin (line characters, not tiles), so
     // their sway doesn't change the bell's outline
     for (const side of [-1, 1]) {
-      for (let s = CELL * 0.8; s <= this.size * 1.6; s += CELL * 0.9) {
-        add(side * R * 0.22 + Math.sin(this.phase * 0.8 - s / 12 + side) * 5, s, 0.5, 1);
+      for (let s = CELL * 0.8; s <= this.size * 1.6; s += 2) {
+        add(side * R * 0.22 + Math.sin(this.phase * 0.8 - s / 12 + side) * 5, s, 0.5, 1, (0.4 * 2) / (CELL * 0.9));
       }
     }
-    drawCells(ctx, w, grid, JELLY_LOOK);
+    drawCells(ctx, w, grid, JELLY_LOOK, this.still ? undefined : this.shown);
   }
 }
 
@@ -1385,8 +1668,16 @@ class Drift implements Actor {
 // ================================================================ scenes
 // Draw order = depth: drifting specks, schools of tiny fish, then the big animals (who keep clear of each other).
 
-/** A pod: animals that steer around each other; also what the small fish flee from. */
-function pod(members: Swimmer[]) {
+/** A pod: animals that steer around each other; also what the small fish flee from. They start apart: each is
+ *  placed again (up to a few dozen times) until it's clear of those placed before it. */
+function pod(w: World, members: Swimmer[]) {
+  const apart = (a: Swimmer, b: Swimmer) => {
+    const clear = (a.halfWidth + b.halfWidth) * STEER.clearance + CELL;
+    return a.spine.every((p) => b.spine.every((q) => Math.hypot(p.x - q.x, p.y - q.y) > clear));
+  };
+  members.forEach((m, i) => {
+    for (let tries = 0; tries < 40 && !members.slice(0, i).every((o) => apart(m, o)); tries++) m.place(w);
+  });
   for (const m of members) m.pod = members;
   return { members, bodies: () => members.flatMap((m) => m.spine) };
 }
@@ -1408,10 +1699,10 @@ export function sharks(): Scene {
     populate(w) {
       const actors: Actor[] = [];
       for (let i = 0; i < Math.round((w.w * w.h) / 16000); i++) actors.push(new Drift(w, 'rgba(30,30,30,0.5)', false));
-      // three different sharks: different kinds, colourings and sizes
+      // four different sharks: each kind and each colouring once, in four sizes
       const kinds = distinct(w.rand, SHARK_KINDS, SHARK_SIZES.length);
       const palettes = distinct(w.rand, [0, 1, 2, 3], SHARK_SIZES.length);
-      const p = pod(kinds.map((k, i) => shark(w, SHARK_SIZES[i]!, undefined, k, palettes[i]!)));
+      const p = pod(w, kinds.map((k, i) => shark(w, SHARK_SIZES[i]!, undefined, k, palettes[i]!)));
       const school = (count: number) =>
         new Boids(w, {
           count,
@@ -1433,7 +1724,7 @@ export function koiPond(): Scene {
     populate(w) {
       const actors: Actor[] = [new LilyPads(w)];
       for (let i = 0; i < Math.round((w.w * w.h) / 14000); i++) actors.push(new Drift(w, 'rgba(40,80,60,0.45)', false));
-      const p = pod([1, 0.85, 0.72].map((s) => koi(w, s)));
+      const p = pod(w, [1, 0.85, 0.72].map((s) => koi(w, s)));
       actors.push(
         new Boids(w, {
           count: 22,
@@ -1475,7 +1766,7 @@ export function whales(): Scene {
       const actors: Actor[] = [];
       for (let i = 0; i < Math.round((w.w * w.h) / 7000); i++) actors.push(new Drift(w, 'rgba(210,228,245,0.45)', true));
       actors.push(whale(w, 0.85, 0.3)); // far away, in dashes (not part of the pod: it's at another depth)
-      const p = pod([whale(w, 0.78), whale(w, 0.5)]);
+      const p = pod(w, [whale(w, 0.78), whale(w, 0.5)]);
       actors.push(
         new Boids(w, {
           count: 30,

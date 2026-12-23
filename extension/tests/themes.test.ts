@@ -75,7 +75,7 @@ describe('themes', () => {
     for (const seed of [1, 2, 3]) {
       const w = { w: 400, h: 760, t: 0, rand: seeded(seed), dpr: 1, calm: 0 };
       const sh = sharks().populate(w).filter((a) => 'spine' in a) as unknown as S[];
-      expect(sh).toHaveLength(3);
+      expect(sh).toHaveLength(4);
       const inside = (p: { x: number; y: number }) => p.x > 0 && p.x < w.w && p.y > 0 && p.y < w.h;
       for (let f = 0; f < 20 * 120; f++) {
         w.t += 0.05;
@@ -145,6 +145,77 @@ describe('themes', () => {
       }
     }
   }, 120_000); // a few simulated minutes
+
+  it('four sharks: a small one, two middling, a bigger one', () => {
+    const w = { w: 400, h: 760, t: 0, rand: seeded(3), dpr: 1, calm: 0 };
+    const sh = sharks().populate(w).filter((a) => 'spine' in a) as unknown as { length: number }[];
+    const sizes = sh.map((s) => s.length).sort((a, b) => a - b);
+    expect(sizes).toHaveLength(4);
+    // whichever kind each is, the order holds: the small one is clearly the smallest, the big one the biggest
+    expect(sizes[1]! / sizes[0]!).toBeGreaterThan(1.05);
+    expect(sizes[3]! / sizes[2]!).toBeGreaterThan(1.1);
+  });
+
+  it('a swimming shark holds its shape: tiles change as it moves, not back and forth', () => {
+    // tile states per frame (solid, pale, bare character), read from what gets drawn
+    type State = Map<string, string>;
+    let frame: State = new Map();
+    let style = '';
+    const dpr = 1.25;
+    const dc = Math.round(11 * dpr);
+    const ctx = new Proxy({} as Record<string, unknown>, {
+      get: (_t, k) => {
+        if (k === 'fillRect')
+          return (x: number, y: number, size: number) => {
+            if (size === dc - 1) frame.set(`${Math.floor(x / dc)},${Math.floor(y / dc)}`, style.endsWith('0.95)') ? 'solid' : 'pale');
+          };
+        if (k === 'fillText')
+          return (ch: string, x: number, y: number) => {
+            const key = `${Math.floor(x / dc)},${Math.floor(y / dc)}`;
+            if (!frame.has(key) && ch !== 'o') frame.set(key, 'char');
+          };
+        return () => {};
+      },
+      set: (_t, k, v) => {
+        if (k === 'fillStyle') style = String(v);
+        return true;
+      },
+    }) as unknown as CanvasRenderingContext2D;
+    for (const turn of [false, true]) {
+      const w = { w: 2000, h: 2000, t: 0, rand: seeded(4), dpr, calm: 0 };
+      const s = shark(w, 0.5, undefined, 'hammerhead', 0) as unknown as Record<string, unknown> & {
+        place: (w: unknown, p: unknown) => void;
+        update: (dt: number, w: unknown) => void;
+        draw: (c: CanvasRenderingContext2D, w: unknown) => void;
+      };
+      s.place(w, { x: 1000, y: 1000, angle: 0.37 });
+      const frames: State[] = [];
+      for (let f = 0; f < 150; f++) {
+        // a goal far ahead, or behind it (a long turn)
+        s.target = turn ? { x: 700, y: 900 } : { x: 9000, y: 4100 };
+        s.retarget = 99;
+        w.t += 1 / 30;
+        s.update(1 / 30, w);
+        s.draw(ctx, w);
+        frames.push(frame);
+        frame = new Map();
+      }
+      let flicker = 0;
+      let tiles = 0;
+      for (let i = 1; i + 1 < frames.length; i++) {
+        const [a, b, c] = [frames[i - 1]!, frames[i]!, frames[i + 1]!];
+        for (const k of new Set([...a.keys(), ...b.keys(), ...c.keys()])) {
+          tiles++;
+          if (a.get(k) === c.get(k) && a.get(k) !== b.get(k)) flicker++; // on, off, on again (or the other way)
+        }
+      }
+      expect(flicker / tiles).toBeLessThan(0.005); // ~0.1% measured; 2% when the body was splatted onto the tiles
+      const solid = frames.map((f) => [...f.values()].filter((v) => v === 'solid').length);
+      const mean = solid.reduce((a, b) => a + b, 0) / solid.length;
+      expect(mean).toBeGreaterThan(30);
+      for (const n of solid) expect(Math.abs(n - mean) / mean).toBeLessThan(0.15); // the same size all along
+    }
+  });
 
   it("a jelly's bell keeps its shape as it turns and moves", () => {
     let tiles = 0;
