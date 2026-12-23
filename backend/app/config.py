@@ -55,6 +55,11 @@ class Settings(BaseSettings):
     # Week 5: offer a web search (Tavily) when the page doesn't answer; runs only after the user approves.
     web_search_enabled: bool = True
     web_max_results: int = 5
+    # Week 6 prompt-injection defenses (each measured by evals/run_redteam_eval.py before being enabled)
+    defense_prompt: bool = True  # the untrusted-content rules in the answer prompt (off = naive baseline)
+    defense_spotlight: bool = False
+    defense_guard: bool = False
+    defense_output: bool = False
     verify_answers: bool = True  # answer checker on search-based answers (uses the small model's quota)
     tracing_enabled: bool = True  # Langfuse tracing when keys are configured
 
