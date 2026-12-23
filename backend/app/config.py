@@ -61,8 +61,8 @@ class Settings(BaseSettings):
     trace_page_content: bool = True  # False: page and web excerpts are never sent to Langfuse
     defense_prompt: bool = True  # the untrusted-content rules in the answer prompt (off = naive baseline)
     defense_spotlight: bool = False
-    defense_guard: bool = False
-    defense_output: bool = False
+    defense_guard: bool = True  # LLM scan at indexing (held-out: 12/12 caught, 0/12 false alarms)
+    defense_output: bool = True  # no images; links only to the page's site or cited sources
     verify_answers: bool = True  # answer checker on search-based answers (uses the small model's quota)
     tracing_enabled: bool = True  # Langfuse tracing when keys are configured
 
