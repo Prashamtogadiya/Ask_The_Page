@@ -84,12 +84,17 @@
 /* ---- Themes (data-theme on <html>, set by lib/theme.ts). Plain = :root above. Ember and Night also get
    .dark, so they start from the dark tokens and override. The animated scenes are drawn on a canvas. ---- */
 [data-theme="sharks"] {
-  --halo: #f7f7f6; /* soft glow behind text, so it stays crisp over the moving art */
+  --halo: #f8f8f7; /* soft glow behind text, so it stays crisp over the moving art */
   /* near-monochrome like the mosaic: Plain's neutral tokens, a paper-white backdrop, the grid is the texture */
-  --backdrop: #f7f7f6;
+  --backdrop: #f8f8f7;
   --grain-opacity: 0;
-  --glass-bg: oklch(1 0 0 / 0.62);
-  --glass-edge: oklch(1 0 0 / 0.9);
+  /* frosted white: mostly opaque, a hairline grey edge (a white edge vanishes on paper), a light inner top
+     highlight, and a wide soft shadow so the surface floats above the art */
+  --glass-bg: oklch(1 0 0 / 0.72);
+  --glass-edge: oklch(0 0 0 / 0.08);
+  --glass-shadow:
+    inset 0 1px 0 oklch(1 0 0 / 0.9), 0 1px 2px oklch(0 0 0 / 0.04), 0 8px 24px -10px oklch(0 0 0 / 0.1),
+    0 24px 56px -28px oklch(0 0 0 / 0.16);
 }
 
 [data-theme="koi"] {
@@ -113,9 +118,11 @@
   --ring: oklch(0.66 0.19 40 / 0.4);
   --brand: oklch(0.64 0.19 40);
   --brand-soft: oklch(0.64 0.19 40 / 0.13);
-  --glass-bg: oklch(1 0 0 / 0.6);
-  --glass-edge: oklch(1 0 0 / 0.9);
-  --glass-shadow: 0 1px 1px oklch(0.3 0.05 165 / 0.05), 0 10px 28px -14px oklch(0.35 0.06 165 / 0.28);
+  --glass-bg: oklch(1 0 0 / 0.7);
+  --glass-edge: oklch(0.3 0.05 165 / 0.1);
+  --glass-shadow:
+    inset 0 1px 0 oklch(1 0 0 / 0.9), 0 1px 2px oklch(0.3 0.05 165 / 0.05), 0 8px 24px -10px oklch(0.3 0.05 165 / 0.12),
+    0 24px 56px -28px oklch(0.3 0.05 165 / 0.2);
   --shine: oklch(1 0 0 / 1);
   --backdrop: #e8f1ec;
   --grain-opacity: 0;
@@ -182,8 +189,8 @@
   background-color: var(--glass-bg);
   border: 1px solid var(--glass-edge);
   box-shadow: var(--glass-shadow);
-  -webkit-backdrop-filter: blur(20px) saturate(1.5);
-  backdrop-filter: blur(20px) saturate(1.5);
+  -webkit-backdrop-filter: blur(24px) saturate(1.2);
+  backdrop-filter: blur(24px) saturate(1.2);
 }
 
 /* A rim that catches the light: a 1px gradient border, bright at the top and gone by the middle. */

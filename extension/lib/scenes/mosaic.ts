@@ -1,5 +1,10 @@
-// ASCII-mosaic creatures: silhouettes rasterised every frame onto a grid of tinted tiles, each with a
-// character, drawn on whole device pixels so they stay crisp at any display scale. Original shapes, in code.
+// ASCII-mosaic creatures: silhouettes rasterised every frame onto a grid of tiles, each with a character,
+// drawn on whole device pixels so they stay crisp at any display scale. Original shapes, in code.
+//
+// The look: each tile is quantised to a few steps of a colour ramp (white → grey → near-black for sharks),
+// with strong tile-to-tile dither that is attached to the body (so the texture travels with the animal), a
+// character that contrasts with its tile, rare muted accent tiles, and bare characters along the edges.
+// Depth: a far "ghost" animal drawn only with dashes, a fast school of tiny fish, bubbles, drifting dashes.
 //
 // Swimmers (sharks, koi, whales) are a spine that follows its own trail: the head steers toward wandering
 // targets with a limited turn rate, body points sit at fixed distances back along the trail, so the body
@@ -7,15 +12,19 @@
 // belly-up. Jellyfish pulse: the bell contracts, pushes them up, and the tentacles trail with a lag.
 import { type Actor, between, MONO, pick, type Scene, type World } from './engine';
 
-const CELL = 9; // CSS px per tile (device size = round(CELL * dpr))
-const GLYPHS = ['.', ':', '-', '+', 'x', 'o', 's', '%', '$', '8', 'B', '#'];
+const CELL = 10; // CSS px per tile (device size = round(CELL * dpr))
+const LIGHT_GLYPHS = [':', '-', 't', '+', 'x', ';', '='];
+const DARK_GLYPHS = ['$', '8', '%', 'S', '#', 'B', 's', '&'];
+const EDGE_GLYPHS = ['.', ':', 'o', 'x', '-', "'"];
 type RGB = readonly [number, number, number];
+type Ramp = readonly RGB[]; // light → dark
 
 interface Sample {
   x: number; // along the body (0 = head)
   y: number; // across the body
   shade: number; // 0 light .. 1 dark
-  tone: number; // index into the creature's colours
+  tone: number; // index into the creature's ramps
+  noise: number; // 0..1, fixed per body tile: the dither travels with the animal
 }
 
 interface Cell {
@@ -23,6 +32,7 @@ interface Cell {
   gy: number;
   n: number;
   shade: number;
+  noise: number;
   tones: number[]; // sample counts per tone
 }
 
@@ -35,7 +45,7 @@ class CellGrid {
     private w: World,
     private nTones: number,
   ) {}
-  add(px: number, py: number, shade: number, tone: number) {
+  add(px: number, py: number, shade: number, tone: number, noise: number) {
     const dc = devCell(this.w);
     const gx = Math.floor((px * this.w.dpr) / dc);
     const gy = Math.floor((py * this.w.dpr) / dc);
@@ -43,7 +53,7 @@ class CellGrid {
     const key = (gy + 64) * 4096 + (gx + 64);
     let c = this.cells.get(key);
     if (!c) {
-      c = { gx, gy, n: 0, shade: 0, tones: new Array(this.nTones).fill(0) };
+      c = { gx, gy, n: 0, shade: 0, noise, tones: new Array(this.nTones).fill(0) };
       this.cells.set(key, c);
     }
     c.n++;
@@ -52,63 +62,72 @@ class CellGrid {
   }
 }
 
-/** Deterministic 0..1 per grid cell, so a tile keeps its variation as a creature moves over it. */
-function cellHash(x: number, y: number): number {
+/** Deterministic 0..1 for a pair of integers. */
+function hash2(x: number, y: number): number {
   let h = Math.imul(x, 374761393) + Math.imul(y, 668265263);
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
 interface Look {
-  tones: RGB[]; // creature colours
-  ink: { dark: RGB; light: RGB };
-  paper: RGB; // the backdrop: tiles fade toward it where the body is lighter
-  glowEdges?: boolean; // dark themes: sparse edge cells glow in the creature's colour instead of ink
+  ramps: Ramp[]; // one per tone
+  ink: { dark: RGB; light: RGB }; // characters on light / dark tiles
+  edge: RGB; // bare characters on the sparse edge cells
+  edgeGlyphs?: string[]; // which characters (default: dots, colons, o, x)
+  dither: number; // tile-to-tile variation (0..1)
+  accents?: Ramp[]; // rare muted tiles
+  accentRate?: number;
   fill?: number; // samples per tile for full density
+  ghost?: number; // draw only sparse dashes at this opacity (a far animal)
 }
 
-/** Draw the cells crisply in device pixels: tinted tile + character. */
+const pickFrom = <T,>(xs: readonly T[], r: number) => xs[Math.min(xs.length - 1, Math.floor(r * xs.length))]!;
+const lum = (c: RGB) => (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255;
+const rgba = (c: RGB, a: number) => `rgba(${c[0]},${c[1]},${c[2]},${a.toFixed(2)})`;
+
+/** Draw the cells crisply in device pixels: quantised tile + contrasting character, or a bare character. */
 function drawCells(ctx: CanvasRenderingContext2D, w: World, grid: CellGrid, look: Look) {
   const dc = devCell(w);
   const full = look.fill ?? 4.8;
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0); // device pixels: whole-pixel tiles, no blur
-  ctx.font = `${Math.max(6, Math.round(dc * 0.86))}px ${MONO}`;
+  ctx.font = `${Math.max(6, Math.round(dc * 0.82))}px ${MONO}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (const c of grid.cells.values()) {
     const density = Math.min(1, c.n / full);
-    const shade = c.shade / c.n;
-    let tone = 0;
-    for (let i = 1; i < c.tones.length; i++) if ((c.tones[i] ?? 0) > (c.tones[tone] ?? 0)) tone = i;
-    const base = look.tones[tone] ?? look.tones[0]!;
-    const h = cellHash(c.gx, c.gy);
     const x = c.gx * dc;
     const y = c.gy * dc;
     const cx = x + Math.floor(dc / 2);
     const cy = y + Math.floor(dc / 2) + 1;
-    const g = GLYPHS[Math.min(GLYPHS.length - 1, Math.floor((density * 0.55 + shade * 0.45) * GLYPHS.length))]!;
+    const r1 = hash2(c.gx, c.gy); // per screen tile: which character
+    if (look.ghost) {
+      if (r1 > 0.42 || density < 0.5) continue; // a far animal: sparse dashes only
+      ctx.fillStyle = rgba(look.edge, look.ghost);
+      ctx.fillText(pickFrom(['-', '-', '_', '.'], hash2(c.gy, c.gx)), cx, cy);
+      continue;
+    }
     if (density > 0.42) {
-      const k = Math.max(0.15, Math.min(1, 0.5 + 0.5 * shade + (h - 0.5) * 0.2)); // body shading + texture
-      const r = Math.round(base[0] * k + look.paper[0] * (1 - k));
-      const gg = Math.round(base[1] * k + look.paper[1] * (1 - k));
-      const b = Math.round(base[2] * k + look.paper[2] * (1 - k));
-      ctx.fillStyle = `rgba(${r},${gg},${b},${(0.55 + 0.45 * density).toFixed(2)})`;
+      let tone = 0;
+      for (let i = 1; i < c.tones.length; i++) if ((c.tones[i] ?? 0) > (c.tones[tone] ?? 0)) tone = i;
+      const level = Math.max(0, Math.min(0.999, c.shade / c.n + (c.noise - 0.5) * look.dither));
+      const accent = look.accents && hash2(Math.floor(c.noise * 1e6), 7) < (look.accentRate ?? 0.05);
+      const ramp = accent ? pickFrom(look.accents!, hash2(Math.floor(c.noise * 1e6), 11)) : (look.ramps[tone] ?? look.ramps[0]!);
+      const fill = ramp[Math.floor(level * ramp.length)]!;
+      ctx.fillStyle = rgba(fill, 0.62 + 0.38 * density);
       ctx.fillRect(x, y, dc - 1, dc - 1);
-      const lum = (0.299 * r + 0.587 * gg + 0.114 * b) / 255;
-      const ink = lum > 0.52 ? look.ink.dark : look.ink.light;
-      ctx.fillStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},${(0.6 + 0.35 * density).toFixed(2)})`;
-      ctx.fillText(g, cx, cy);
+      const dark = lum(fill) < 0.55;
+      ctx.fillStyle = rgba(dark ? look.ink.light : look.ink.dark, dark ? 0.9 : 0.78);
+      ctx.fillText(pickFrom(dark ? DARK_GLYPHS : LIGHT_GLYPHS, r1), cx, cy);
     } else {
-      const ink = look.glowEdges ? base : look.ink.dark;
-      ctx.fillStyle = `rgba(${ink[0]},${ink[1]},${ink[2]},${(0.45 + 0.4 * density).toFixed(2)})`;
-      ctx.fillText(g, cx, cy);
+      ctx.fillStyle = rgba(look.edge, 0.5 + 0.4 * density);
+      ctx.fillText(pickFrom(look.edgeGlyphs ?? EDGE_GLYPHS, r1), cx, cy);
     }
   }
   ctx.restore();
 }
 
-/** Flat colour + crisp 1-device-pixel grid on the same pitch as the tiles. */
+/** Flat colour + a crisp 1-device-pixel grid on the same pitch as the tiles. */
 function gridBackdrop(ctx: CanvasRenderingContext2D, w: World, paper: string, line: string) {
   ctx.fillStyle = paper;
   ctx.fillRect(0, 0, w.w, w.h);
@@ -142,13 +161,22 @@ function inTriangle(px: number, py: number, a: number[], b: number[], c: number[
 }
 
 /** Sample a shape on a fine lattice (≈2 samples per tile edge). `at` returns [shade, tone] or null if outside. */
-function lattice(x0: number, x1: number, y0: number, y1: number, at: (x: number, y: number) => [number, number] | null) {
+function lattice(
+  seed: number,
+  x0: number,
+  x1: number,
+  y0: number,
+  y1: number,
+  at: (x: number, y: number) => [number, number] | null,
+  step = CELL / 2.2,
+) {
   const out: Sample[] = [];
-  const step = CELL / 2.2;
   for (let x = x0; x <= x1; x += step) {
     for (let y = y0; y <= y1; y += step) {
       const v = at(x, y);
-      if (v) out.push({ x, y, shade: Math.max(0, Math.min(1, v[0])), tone: v[1] });
+      if (!v) continue;
+      const noise = hash2(Math.floor(x / CELL) + seed * 131, Math.floor(y / CELL) + seed * 71);
+      out.push({ x, y, shade: Math.max(0, Math.min(1, v[0])), tone: v[1], noise });
     }
   }
   return out;
@@ -163,6 +191,15 @@ interface SwimmerSpec {
   wave: { amp: number; freq: number }; // tail sweep (amp in px at the tail)
   sideView: boolean; // roll rather than turn belly-up
   look: Look;
+  bubbles?: RGB; // now and then a few bubbles rise from the head
+}
+
+interface Bubble {
+  x: number;
+  y: number;
+  age: number;
+  life: number;
+  ch: string;
 }
 
 class Swimmer implements Actor {
@@ -176,6 +213,8 @@ class Swimmer implements Actor {
   private readonly speed: number;
   private readonly phase: number;
   private readonly still: boolean;
+  private bubbles: Bubble[] = [];
+  private nextBubble: number;
 
   /** Head position, for tests. */
   get head() {
@@ -191,6 +230,7 @@ class Swimmer implements Actor {
     this.still = !!pose;
     this.speed = between(w.rand, spec.speed[0], spec.speed[1]);
     this.phase = w.rand() * 6.28;
+    this.nextBubble = between(w.rand, 1, 5);
     this.x = pose?.x ?? between(w.rand, w.w * 0.1, w.w * 0.9);
     this.y = pose?.y ?? between(w.rand, w.h * 0.1, w.h * 0.9);
     this.angle = pose?.angle ?? w.rand() * Math.PI * 2;
@@ -209,7 +249,8 @@ class Swimmer implements Actor {
 
   update(dt: number, w: World) {
     if (this.still) return;
-    const speed = this.speed * (1 - 0.65 * w.calm); // calm: slower while you read
+    const slow = 1 - 0.65 * w.calm; // calm: slower while you read
+    const speed = this.speed * slow;
     this.retarget -= dt;
     const dx = this.target.x - this.x;
     const dy = this.target.y - this.y;
@@ -233,6 +274,23 @@ class Swimmer implements Actor {
         this.trail.splice(0, i - 1);
         break;
       }
+    }
+    if (this.spec.bubbles) {
+      this.nextBubble -= dt;
+      if (this.nextBubble <= 0) {
+        this.nextBubble = between(w.rand, 3, 8);
+        const n = 2 + Math.floor(w.rand() * 3);
+        for (let i = 0; i < n; i++) {
+          this.bubbles.push({ x: this.x + between(w.rand, -6, 6), y: this.y - i * 9, age: -i * 0.25, life: between(w.rand, 2.5, 4), ch: pick(w.rand, ['o', 'o', '°', '.', '0']) });
+        }
+      }
+      for (const b of this.bubbles) {
+        b.age += dt;
+        if (b.age < 0) continue;
+        b.y -= 16 * dt * slow;
+        b.x += Math.sin(b.age * 3 + b.life) * 6 * dt;
+      }
+      this.bubbles = this.bubbles.filter((b) => b.age < b.life);
     }
   }
 
@@ -263,31 +321,69 @@ class Swimmer implements Actor {
   draw(ctx: CanvasRenderingContext2D, w: World) {
     const frames = this.frames();
     if (frames.length < 2) return;
-    const grid = new CellGrid(w, this.spec.look.tones.length);
+    const grid = new CellGrid(w, this.spec.look.ramps.length);
     const L = this.spec.length;
     for (const s of this.spec.samples) {
       const f = frames[Math.min(frames.length - 1, Math.round(s.x / 3))]!;
       const u = s.x / L;
       const wave = this.still ? 0 : Math.sin(w.t * this.spec.wave.freq + this.phase - u * 5) * this.spec.wave.amp * u * u;
       const lateral = s.y * this.side + wave;
-      grid.add(f.px + f.nx * lateral, f.py + f.ny * lateral, s.shade, s.tone);
+      grid.add(f.px + f.nx * lateral, f.py + f.ny * lateral, s.shade, s.tone, s.noise);
     }
     drawCells(ctx, w, grid, this.spec.look);
+    if (this.bubbles.length && this.spec.bubbles) {
+      const dc = devCell(w);
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.font = `${Math.round(dc * 0.9)}px ${MONO}`;
+      ctx.textAlign = 'center';
+      for (const b of this.bubbles) {
+        if (b.age < 0) continue;
+        const fade = Math.min(1, b.age * 3) * (1 - b.age / b.life);
+        ctx.fillStyle = rgba(this.spec.bubbles, 0.75 * fade);
+        ctx.fillText(b.ch, Math.round(b.x * w.dpr), Math.round(b.y * w.dpr));
+      }
+      ctx.restore();
+    }
   }
 }
 
 // ---------------------------------------------------------------- shark (side view)
+const GREYS: Ramp = [
+  [246, 246, 244],
+  [222, 222, 220],
+  [192, 192, 190],
+  [150, 150, 150],
+  [104, 104, 106],
+  [62, 62, 66],
+  [34, 34, 38],
+];
 const SHARK_LOOK: Look = {
-  tones: [
-    [92, 102, 118],
-    [126, 110, 90],
-    [84, 110, 134],
+  ramps: [GREYS],
+  ink: { dark: [40, 40, 44], light: [246, 246, 244] },
+  edge: [70, 70, 74],
+  dither: 0.55,
+  accents: [
+    [
+      [214, 176, 170],
+      [170, 110, 102],
+      [120, 72, 68],
+    ],
+    [
+      [204, 206, 176],
+      [146, 150, 106],
+      [96, 100, 66],
+    ],
+    [
+      [176, 206, 206],
+      [100, 146, 150],
+      [62, 100, 104],
+    ],
   ],
-  ink: { dark: [30, 34, 42], light: [236, 238, 242] },
-  paper: [247, 247, 246],
+  accentRate: 0.06,
 };
 
-function sharkSamples(L: number): Sample[] {
+function sharkSamples(L: number, seed: number): Sample[] {
   const W = L * 0.14;
   const up = (u: number) =>
     -(u < 0.1
@@ -313,43 +409,88 @@ function sharkSamples(L: number): Sample[] {
     [[L * 0.84, up(0.84)], [L * 0.93, 0], [L * 1.12, -W * 1.55]], // tail, upper lobe
     [[L * 0.86, 0], [L * 0.93, 0], [L * 1.03, W * 0.9]], // tail, lower lobe
   ];
-  return lattice(0, L * 1.13, -W * 2.6, W * 2.2, (x, y) => {
+  return lattice(seed, 0, L * 1.13, -W * 2.6, W * 2.2, (x, y) => {
     const u = x / L;
     const body = u <= 1 && y >= up(u) && y <= down(u);
     const fin = !body && fins.some(([a, b, c]) => inTriangle(x, y, a!, b!, c!));
     if (!body && !fin) return null;
-    const tone = cellHash(Math.floor(x / 13), Math.floor(y / 13)) < 0.2 ? 1 : cellHash(Math.floor(x / 11), Math.floor(y / 17)) < 0.2 ? 2 : 0;
-    if (fin) return [y < 0 ? 0.9 : 0.62, tone];
+    if (fin) return [y < 0 ? 0.82 : 0.66, 0];
     if (Math.hypot(x - L * 0.09, y + W * 0.2) < W * 0.13) return [1, 0]; // eye
     const gills = u > 0.18 && u < 0.26 && Math.abs((u - 0.18) % 0.025) < 0.006 && y > up(u) * 0.3 && y < down(u) * 0.6;
     if (gills) return [0.95, 0];
-    const shade = y < 0 ? 0.6 + 0.4 * Math.min(1, -y / -up(u)) : 0.42 - 0.32 * Math.min(1, y / (down(u) + 1e-6)); // countershading
-    return [shade, tone];
+    const shade = y < 0 ? 0.6 + 0.32 * Math.min(1, -y / -up(u)) : 0.48 - 0.22 * Math.min(1, y / (down(u) + 1e-6)); // countershading
+    return [shade, 0];
   });
 }
 
+let seedCounter = 1;
+
 export const shark = (w: World, scale: number, pose?: { x: number; y: number; angle: number }) => {
-  const L = Math.min(w.w * 0.85, 360) * scale;
+  const L = Math.min(w.w * 0.78, 330) * scale;
   return new Swimmer(
     w,
-    { length: L, samples: sharkSamples(L), speed: [62, 84], turnRadius: 130, wave: { amp: L * 0.075, freq: 4.2 }, sideView: true, look: SHARK_LOOK },
+    {
+      length: L,
+      samples: sharkSamples(L, seedCounter++),
+      speed: [62, 84],
+      turnRadius: 130,
+      wave: { amp: L * 0.075, freq: 4.2 },
+      sideView: true,
+      look: SHARK_LOOK,
+      bubbles: [120, 124, 130],
+    },
     pose,
   );
 };
 
-// ---------------------------------------------------------------- koi (top view)
-const KOI_LOOK: Look = {
-  tones: [
-    [214, 204, 186], // white (cream, so it reads against the pond)
-    [238, 98, 40], // orange
-    [30, 30, 34], // black
-    [244, 160, 110], // fins
-  ],
-  ink: { dark: [44, 36, 30], light: [250, 246, 238] },
-  paper: [232, 241, 236],
+/** A far shark: bigger, slower, drawn only with sparse dashes. */
+const ghostShark = (w: World, look: Look) => {
+  const L = Math.min(w.w * 1.1, 460);
+  return new Swimmer(w, {
+    length: L,
+    samples: sharkSamples(L, seedCounter++).filter((_, i) => i % 2 === 0),
+    speed: [26, 34],
+    turnRadius: 220,
+    wave: { amp: L * 0.05, freq: 2.4 },
+    sideView: true,
+    look: { ...look, ghost: 0.38 },
+  });
 };
 
-function koiSamples(L: number, rand: () => number): Sample[] {
+// ---------------------------------------------------------------- koi (top view)
+const KOI_LOOK: Look = {
+  ramps: [
+    [
+      [244, 240, 232],
+      [222, 214, 200],
+      [196, 186, 170],
+      [160, 150, 136],
+      [124, 116, 104],
+    ], // white (warm greys, so the body holds its shape on the pale pond)
+    [
+      [252, 178, 128],
+      [242, 128, 64],
+      [222, 94, 36],
+      [176, 66, 24],
+    ], // orange
+    [
+      [96, 96, 100],
+      [56, 56, 60],
+      [28, 28, 32],
+    ], // black
+    [
+      [252, 222, 196],
+      [244, 186, 148],
+      [228, 150, 110],
+    ], // fins
+  ],
+  ink: { dark: [60, 46, 36], light: [252, 246, 238] },
+  edge: [96, 120, 104],
+  edgeGlyphs: ['.', ':', '-', "'"],
+  dither: 0.38,
+};
+
+function koiSamples(L: number, rand: () => number, seed: number): Sample[] {
   const W = L * 0.15;
   const half = (u: number) =>
     u < 0.12 ? W * 0.75 * Math.sqrt(u / 0.12) : u < 0.4 ? W * (0.75 + 0.25 * ((u - 0.12) / 0.28)) : u < 0.82 ? W * (1 - 0.78 * ((u - 0.4) / 0.42)) : W * 0.22;
@@ -364,45 +505,61 @@ function koiSamples(L: number, rand: () => number): Sample[] {
     y: between(rand, -0.6, 0.6) * W,
     r: between(rand, 0.15, 0.3) * W,
   }));
-  return lattice(0, L * 1.3, -W * 2.2, W * 2.2, (x, y) => {
+  return lattice(seed, 0, L * 1.3, -W * 2.2, W * 2.2, (x, y) => {
     const u = x / L;
     const ay = Math.abs(y);
     if (u <= 0.86 && ay <= half(u)) {
-      if (spots.some((s) => Math.hypot(x - s.x, y - s.y) < s.r)) return [0.95, 2];
-      if (patches.some((p) => Math.hypot(x - p.x, y - p.y) < p.r)) return [0.75, 1];
-      return [0.95 - 0.2 * (ay / half(u)), 0];
+      const edge = ay / half(u);
+      if (spots.some((s) => Math.hypot(x - s.x, y - s.y) < s.r)) return [0.5, 2];
+      if (patches.some((p) => Math.hypot(x - p.x, y - p.y) < p.r)) return [0.4 + 0.35 * edge, 1];
+      return [0.42 + 0.45 * edge, 0];
     }
-    // pectoral fins: rounded, translucent, swept back
+    // pectoral fins: rounded, swept back
     const fx = (x - L * 0.3) / (W * 0.7);
     const fy = (ay - (half(0.3) + W * 0.45)) / (W * 0.55);
-    if (fx * fx + fy * fy < 1) return [0.7, 3];
+    if (fx * fx + fy * fy < 1) return [0.4, 3];
     // tail: a wide flowing fan with a notch in the middle
     if (u > 0.82 && u < 1.28) {
       const t = (u - 0.82) / 0.46;
       const spread = W * (0.22 + 1.15 * t);
       const notch = W * Math.max(0, (t - 0.55) * 1.3);
-      if (ay <= spread && ay >= notch) return [0.55 + 0.3 * (1 - t), 3];
+      if (ay <= spread && ay >= notch) return [0.3 + 0.4 * (1 - t), 3];
     }
     return null;
   });
 }
 
 const koi = (w: World, scale: number) => {
-  const L = Math.min(w.w * 0.42, 190) * scale;
+  const L = Math.min(w.w * 0.58, 240) * scale;
   return new Swimmer(w, {
     length: L,
-    samples: koiSamples(L, w.rand),
+    samples: koiSamples(L, w.rand, seedCounter++),
     speed: [80, 110],
     turnRadius: 90,
     wave: { amp: L * 0.11, freq: 5.5 },
     sideView: false,
     look: KOI_LOOK,
+    bubbles: [110, 140, 124],
   });
 };
 
 /** Static lily pads (mosaic circles with a notch) at the edges of the pond. */
 class LilyPads implements Actor {
   private pads: { x: number; y: number; r: number; a: number }[];
+  private look: Look = {
+    ramps: [
+      [
+        [176, 214, 170],
+        [128, 180, 124],
+        [92, 150, 96],
+        [62, 118, 72],
+        [40, 86, 50],
+      ],
+    ],
+    ink: { dark: [24, 52, 30], light: [228, 244, 226] },
+    edge: [70, 120, 80],
+    dither: 0.5,
+  };
   constructor(w: World) {
     this.pads = [
       { x: w.w * 0.04, y: w.h * 0.12, r: 34, a: 0.6 },
@@ -412,7 +569,7 @@ class LilyPads implements Actor {
   }
   update() {}
   draw(ctx: CanvasRenderingContext2D, w: World) {
-    const grid = new CellGrid(w, 2);
+    const grid = new CellGrid(w, 1);
     for (const p of this.pads) {
       for (let x = -p.r; x <= p.r; x += CELL / 2.2) {
         for (let y = -p.r; y <= p.r; y += CELL / 2.2) {
@@ -421,34 +578,41 @@ class LilyPads implements Actor {
           let ang = Math.atan2(y, x) - p.a;
           ang = Math.atan2(Math.sin(ang), Math.cos(ang));
           if (Math.abs(ang) < 0.28 && d > p.r * 0.1) continue; // the notch
-          grid.add(p.x + x, p.y + y, 0.45 + 0.4 * (d / p.r), d < p.r * 0.85 ? 0 : 1);
+          grid.add(p.x + x, p.y + y, 0.3 + 0.5 * (d / p.r), 0, hash2(Math.floor((p.x + x) / CELL), Math.floor((p.y + y) / CELL)));
         }
       }
     }
-    drawCells(ctx, w, grid, {
-      tones: [
-        [92, 150, 96],
-        [62, 118, 72],
-      ],
-      ink: { dark: [24, 52, 30], light: [228, 244, 226] },
-      paper: [232, 241, 236],
-    });
+    drawCells(ctx, w, grid, this.look);
   }
 }
 
 // ---------------------------------------------------------------- whale (humpback, side view)
 const WHALE_LOOK: Look = {
-  tones: [
-    [70, 96, 128], // back
-    [196, 212, 226], // belly grooves
-    [214, 226, 236], // white pectoral fins
+  ramps: [
+    [
+      [132, 158, 188],
+      [100, 126, 158],
+      [74, 100, 132],
+      [52, 76, 106],
+      [36, 56, 82],
+    ], // back
+    [
+      [232, 238, 244],
+      [204, 216, 228],
+      [170, 186, 204],
+    ], // belly grooves
+    [
+      [236, 242, 248],
+      [214, 226, 236],
+      [186, 202, 218],
+    ], // white pectoral fins
   ],
-  ink: { dark: [16, 28, 46], light: [226, 236, 246] },
-  paper: [11, 26, 46],
-  glowEdges: true,
+  ink: { dark: [20, 32, 50], light: [226, 236, 246] },
+  edge: [150, 178, 208],
+  dither: 0.5,
 };
 
-function whaleSamples(L: number): Sample[] {
+function whaleSamples(L: number, seed: number): Sample[] {
   const W = L * 0.13;
   const up = (u: number) =>
     -(u < 0.2
@@ -472,43 +636,136 @@ function whaleSamples(L: number): Sample[] {
     [[L * 0.88, 0], [L * 0.95, 0], [L * 1.08, -W * 1.2]], // flukes
     [[L * 0.88, 0], [L * 0.95, 0], [L * 1.08, W * 1.2]],
   ];
-  return lattice(0, L * 1.1, -W * 1.6, W * 3.0, (x, y) => {
+  return lattice(seed, 0, L * 1.1, -W * 1.6, W * 3.0, (x, y) => {
     const u = x / L;
     const body = u <= 0.95 && y >= up(u) && y <= down(u);
     const finIndex = body ? -1 : fins.findIndex(([a, b, c]) => inTriangle(x, y, a!, b!, c!));
     if (!body && finIndex < 0) return null;
-    if (finIndex === 0) return [0.3, 2];
-    if (finIndex > 0) return [0.85, 0];
+    if (finIndex === 0) return [0.35, 2];
+    if (finIndex > 0) return [0.7, 0];
     if (Math.hypot(x - L * 0.17, y - W * 0.12) < W * 0.1) return [1, 0]; // eye
-    if (u < 0.2 && y < up(u) * 0.55 && cellHash(Math.floor(x / 6), Math.floor(y / 6)) < 0.28) return [0.2, 1]; // tubercles
-    if (y > 0 && u < 0.5 && Math.floor(y / 4.5) % 2 === 0) return [0.25, 1]; // ventral grooves
-    return [y < 0 ? 0.75 + 0.25 * (-y / -up(u)) : 0.55, 0];
+    if (u < 0.2 && y < up(u) * 0.55 && hash2(Math.floor(x / 6), Math.floor(y / 6)) < 0.28) return [0.1, 1]; // tubercles
+    if (y > 0 && u < 0.5 && Math.floor(y / 4.5) % 2 === 0) return [0.3, 1]; // ventral grooves
+    return [y < 0 ? 0.55 + 0.3 * (-y / -up(u)) : 0.4, 0];
   });
 }
 
-const whale = (w: World, scale: number) => {
+const whale = (w: World, scale: number, ghost?: number) => {
   const L = Math.min(w.w * 1.05, 460) * scale;
+  const samples = whaleSamples(L, seedCounter++);
   return new Swimmer(w, {
     length: L,
-    samples: whaleSamples(L),
-    speed: [38, 50],
-    turnRadius: 170,
+    samples: ghost ? samples.filter((_, i) => i % 2 === 0) : samples,
+    speed: ghost ? [18, 24] : [38, 50],
+    turnRadius: ghost ? 260 : 170,
     wave: { amp: L * 0.05, freq: 1.8 },
     sideView: true,
-    look: WHALE_LOOK,
+    look: ghost ? { ...WHALE_LOOK, ghost } : WHALE_LOOK,
+    bubbles: ghost ? undefined : [170, 196, 222],
   });
 };
 
+// ================================================================ school of tiny fish
+/** A fast school: a leader wanders, the others hold loose places around it and catch up with a lag,
+ *  so the school stretches and bends; each fish is a short streak of dots. */
+class School implements Actor {
+  private x: number;
+  private y: number;
+  private angle: number;
+  private target = { x: 0, y: 0 };
+  private retarget = 0;
+  private readonly speed: number;
+  private fish: { ox: number; oy: number; x: number; y: number; a: number; c: RGB; lag: number }[] = [];
+
+  constructor(
+    w: World,
+    private colors: RGB[],
+    count: number,
+  ) {
+    this.speed = between(w.rand, 95, 125);
+    this.x = between(w.rand, 0, w.w);
+    this.y = between(w.rand, w.h * 0.2, w.h * 0.8);
+    this.angle = w.rand() * 6.28;
+    for (let i = 0; i < count; i++) {
+      const row = Math.floor(i / 5);
+      const col = i % 5;
+      const ox = -row * 14 + between(w.rand, -4, 4) - (col % 2) * 6;
+      const oy = (col - 2) * 9 + between(w.rand, -3, 3);
+      this.fish.push({ ox, oy, x: this.x, y: this.y, a: this.angle, c: pick(w.rand, colors), lag: between(w.rand, 3, 6) });
+    }
+    this.pickTarget(w);
+  }
+
+  private pickTarget(w: World) {
+    this.target = { x: between(w.rand, w.w * 0.05, w.w * 0.95), y: between(w.rand, w.h * 0.08, w.h * 0.92) };
+    this.retarget = between(w.rand, 3, 6);
+  }
+
+  update(dt: number, w: World) {
+    const speed = this.speed * (1 - 0.65 * w.calm);
+    this.retarget -= dt;
+    const dx = this.target.x - this.x;
+    const dy = this.target.y - this.y;
+    if (this.retarget <= 0 || dx * dx + dy * dy < 50 * 50) this.pickTarget(w);
+    let diff = Math.atan2(dy, dx) - this.angle;
+    diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+    const rate = speed / 70;
+    this.angle += Math.max(-rate * dt, Math.min(rate * dt, diff));
+    this.x += Math.cos(this.angle) * speed * dt;
+    this.y += Math.sin(this.angle) * speed * dt;
+    const cos = Math.cos(this.angle);
+    const sin = Math.sin(this.angle);
+    for (const f of this.fish) {
+      const tx = this.x + f.ox * cos - f.oy * sin;
+      const ty = this.y + f.ox * sin + f.oy * cos;
+      const k = Math.min(1, dt * f.lag);
+      const nx = f.x + (tx - f.x) * k;
+      const ny = f.y + (ty - f.y) * k;
+      if (Math.hypot(nx - f.x, ny - f.y) > 0.01) f.a = Math.atan2(ny - f.y, nx - f.x);
+      f.x = nx;
+      f.y = ny;
+    }
+  }
+
+  draw(ctx: CanvasRenderingContext2D, w: World) {
+    const d = Math.max(2, Math.round(2 * w.dpr));
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    for (const f of this.fish) {
+      for (let k = 0; k < 3; k++) {
+        const px = Math.round((f.x - Math.cos(f.a) * k * 4.5) * w.dpr);
+        const py = Math.round((f.y - Math.sin(f.a) * k * 4.5) * w.dpr);
+        ctx.fillStyle = rgba(f.c, 0.85 - k * 0.25);
+        ctx.fillRect(px, py, k === 0 ? d + 1 : d, k === 0 ? d + 1 : d);
+      }
+    }
+    ctx.restore();
+  }
+}
+
 // ================================================================ jellyfish
 const JELLY_LOOK: Look = {
-  tones: [
-    [255, 196, 120], // bell
-    [255, 122, 89], // rim
-    [255, 150, 70], // tentacles
+  ramps: [
+    [
+      [255, 232, 196],
+      [255, 208, 146],
+      [246, 172, 100],
+      [214, 132, 70],
+    ], // bell
+    [
+      [255, 176, 140],
+      [246, 124, 92],
+      [204, 84, 64],
+    ], // rim
+    [
+      [255, 190, 120],
+      [236, 140, 76],
+    ], // tentacles
   ],
-  ink: { dark: [40, 22, 10], light: [255, 240, 220] },
-  paper: [13, 12, 16],
-  glowEdges: true,
+  ink: { dark: [60, 30, 14], light: [255, 240, 220] },
+  edge: [255, 168, 108],
+  edgeGlyphs: ['|', ':', '¦', '|', '.'],
+  dither: 0.4,
   fill: 4.2,
 };
 
@@ -518,6 +775,7 @@ class Jellyfish implements Actor {
   private phase = 0;
   private size = 0;
   private sway = 0;
+  private seed = seedCounter++;
   constructor(w: World, onScreen: boolean) {
     this.reset(w, onScreen);
   }
@@ -542,29 +800,30 @@ class Jellyfish implements Actor {
     const R = this.size * (1 - 0.13 * Math.max(0, pulse)); // contracts
     const H = this.size * 1.05 * (1 + 0.12 * Math.max(0, pulse)); // a tall dome
     const step = CELL / 2.2;
+    const noise = (x: number, y: number) => hash2(Math.floor(x / CELL) + this.seed * 131, Math.floor(y / CELL));
     // bell: a dome with a frilled rim
     for (let y = -H; y <= 0; y += step) {
       const half = R * Math.sqrt(Math.max(0, 1 - (y / H) ** 2));
       for (let x = -half; x <= half; x += step) {
         const rim = y > -H * 0.14;
-        grid.add(this.x + x, this.y + y, rim ? 0.75 : 0.35 + 0.35 * (Math.abs(x) / (half + 1e-6)), rim ? 1 : 0);
+        grid.add(this.x + x, this.y + y, rim ? 0.6 : 0.15 + 0.5 * (Math.abs(x) / (half + 1e-6)), rim ? 1 : 0, noise(x, y));
       }
     }
-    // tentacles: they lag behind the bell's pulse and sway
+    // tentacles: long, thin and sparse; they lag behind the bell's pulse and sway
     const n = 4;
     for (let k = 0; k < n; k++) {
       const x0 = -R * 0.95 + (1.9 * R * k) / (n - 1);
       const len = this.size * (2.6 + (1.2 * ((k * 37) % 5)) / 5);
       for (let s = CELL; s <= len; s += CELL * 1.1) {
         const lag = Math.sin(this.phase - s / 16 + k * 1.7) * (2 + s * 0.12);
-        grid.add(this.x + x0 * (1 + s / (len * 6)) + lag, this.y + s, 0.3, 2);
+        grid.add(this.x + x0 * (1 + s / (len * 6)) + lag, this.y + s, 0.3, 2, noise(x0, s));
       }
     }
     // oral arms: two wavy ribbons in the middle, shorter than the tentacles
     for (const side of [-1, 1]) {
       for (let s = CELL * 0.5; s <= this.size * 1.6; s += step) {
         const lag = Math.sin(this.phase * 0.8 - s / 12 + side) * 5;
-        grid.add(this.x + side * R * 0.22 + lag, this.y + s, 0.7, 1);
+        grid.add(this.x + side * R * 0.22 + lag, this.y + s, 0.5, 1, noise(side * 10, s));
       }
     }
     drawCells(ctx, w, grid, JELLY_LOOK);
@@ -591,7 +850,7 @@ class Drift implements Actor {
     this.y = anywhere ? between(w.rand, 0, w.h) : this.down ? -6 : w.h + 6;
     this.vx = between(w.rand, -3, 3);
     this.vy = (this.down ? 1 : -1) * between(w.rand, 6, 16);
-    this.ch = pick(w.rand, ['-', '-', '--', '.', '·']);
+    this.ch = pick(w.rand, ['-', '-', '--', '.', '·', '_']);
   }
   update(dt: number, w: World) {
     const slow = 1 - 0.6 * w.calm;
@@ -612,14 +871,28 @@ class Drift implements Actor {
 }
 
 // ================================================================ scenes
+// Draw order = depth: drifting specks, the far ghost, the school, then the main animals.
 export function sharks(): Scene {
   return {
     alpha: 1,
-    backdrop: (ctx, w) => gridBackdrop(ctx, w, '#f7f7f6', 'rgba(20,24,30,0.055)'),
+    backdrop: (ctx, w) => gridBackdrop(ctx, w, '#f8f8f7', 'rgba(20,24,30,0.045)'),
     populate(w) {
       const actors: Actor[] = [];
-      for (let i = 0; i < Math.round((w.w * w.h) / 9000); i++) actors.push(new Drift(w, 'rgba(40,44,52,0.6)', false));
-      actors.push(shark(w, 1), shark(w, 0.78), shark(w, 0.62));
+      for (let i = 0; i < Math.round((w.w * w.h) / 9000); i++) actors.push(new Drift(w, 'rgba(40,44,52,0.55)', false));
+      actors.push(ghostShark(w, SHARK_LOOK));
+      actors.push(
+        new School(
+          w,
+          [
+            [86, 170, 164],
+            [110, 186, 150],
+            [76, 150, 176],
+            [140, 196, 186],
+          ],
+          15,
+        ),
+      );
+      actors.push(shark(w, 1), shark(w, 0.74), shark(w, 0.56));
       return actors;
     },
   };
@@ -628,11 +901,22 @@ export function sharks(): Scene {
 export function koiPond(): Scene {
   return {
     alpha: 1,
-    backdrop: (ctx, w) => gridBackdrop(ctx, w, '#e8f1ec', 'rgba(30,70,50,0.07)'),
+    backdrop: (ctx, w) => gridBackdrop(ctx, w, '#e8f1ec', 'rgba(30,70,50,0.06)'),
     populate(w) {
       const actors: Actor[] = [new LilyPads(w)];
       for (let i = 0; i < Math.round((w.w * w.h) / 14000); i++) actors.push(new Drift(w, 'rgba(40,80,60,0.45)', false));
-      for (const s of [1, 0.85, 0.75, 0.65]) actors.push(koi(w, s));
+      actors.push(
+        new School(
+          w,
+          [
+            [150, 150, 140],
+            [228, 140, 90],
+            [120, 132, 124],
+          ],
+          12,
+        ),
+      );
+      for (const s of [1, 0.85, 0.72]) actors.push(koi(w, s));
       return actors;
     },
   };
@@ -641,7 +925,7 @@ export function koiPond(): Scene {
 export function jellyfish(): Scene {
   return {
     alpha: 1,
-    backdrop: (ctx, w) => gridBackdrop(ctx, w, '#0d0c10', 'rgba(255,255,255,0.045)'),
+    backdrop: (ctx, w) => gridBackdrop(ctx, w, '#0d0c10', 'rgba(255,255,255,0.04)'),
     populate(w) {
       const actors: Actor[] = [];
       for (let i = 0; i < Math.round((w.w * w.h) / 10000); i++) actors.push(new Drift(w, 'rgba(255,190,140,0.35)', true));
@@ -654,10 +938,22 @@ export function jellyfish(): Scene {
 export function whales(): Scene {
   return {
     alpha: 1,
-    backdrop: (ctx, w) => gridBackdrop(ctx, w, '#0b1a2e', 'rgba(255,255,255,0.045)'),
+    backdrop: (ctx, w) => gridBackdrop(ctx, w, '#0b1a2e', 'rgba(255,255,255,0.04)'),
     populate(w) {
       const actors: Actor[] = [];
       for (let i = 0; i < Math.round((w.w * w.h) / 7000); i++) actors.push(new Drift(w, 'rgba(210,228,245,0.45)', true));
+      actors.push(whale(w, 1.3, 0.3));
+      actors.push(
+        new School(
+          w,
+          [
+            [150, 200, 230],
+            [190, 220, 240],
+            [120, 170, 210],
+          ],
+          15,
+        ),
+      );
       actors.push(whale(w, 1), whale(w, 0.55));
       return actors;
     },

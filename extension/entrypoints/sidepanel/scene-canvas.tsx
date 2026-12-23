@@ -25,5 +25,20 @@ export function SceneCanvas({ theme, calm = false }: { theme: ThemeId; calm?: bo
   }, [make, still]);
   useEffect(() => runner.current?.setCalm(calm), [calm]);
   if (!make) return null;
-  return <canvas ref={ref} aria-hidden className="pointer-events-none fixed inset-0 -z-20 size-full" />;
+  return (
+    <>
+      <canvas ref={ref} aria-hidden className="pointer-events-none fixed inset-0 -z-20 size-full" />
+      {/* a soft haze in the backdrop colour where the UI sits (header and page card, the composer), so the art
+          fades out around them and the controls read as calm surfaces above it */}
+      <div
+        aria-hidden
+        className="pointer-events-none fixed inset-0 -z-10"
+        style={{
+          background:
+            'radial-gradient(130% 24% at 50% 102%, var(--halo) 30%, transparent 100%), radial-gradient(130% 20% at 50% -2%, var(--halo) 25%, transparent 100%)',
+          opacity: 0.9,
+        }}
+      />
+    </>
+  );
 }

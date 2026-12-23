@@ -61,7 +61,7 @@ describe('suggestions in the input', () => {
     expect(input().placeholder).toBe('Ask about this page…');
     act(() => void vi.advanceTimersByTime(4500));
     expect(input().placeholder).toBe('Try: Summarize this page');
-    expect(host.querySelector('kbd')?.textContent).toBe('Tab');
+    expect(host.querySelector('kbd')?.textContent).toBe('⇥ tab');
     act(() => void vi.advanceTimersByTime(4500));
     expect(input().placeholder).toBe('Try: What are the key points?');
     act(() => void vi.advanceTimersByTime(4500));

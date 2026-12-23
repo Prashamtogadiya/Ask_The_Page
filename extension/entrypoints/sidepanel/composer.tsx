@@ -311,8 +311,8 @@ export function Composer(props: {
           className="max-h-[132px] min-h-8 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-5 outline-none placeholder:truncate placeholder:text-muted-foreground disabled:cursor-not-allowed"
         />
         {hint && (
-          <kbd className="mb-2 self-end rounded border border-border px-1 font-sans text-[10px] leading-4 text-muted-foreground" title="Press Tab to use this suggestion">
-            Tab
+          <kbd className="mb-2 self-end font-mono text-[10px] leading-4 tracking-tight text-muted-foreground" title="Press Tab to use this suggestion">
+            ⇥ tab
           </kbd>
         )}
         {props.value.length >= COUNTER_FROM && (
