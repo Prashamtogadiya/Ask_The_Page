@@ -1,6 +1,6 @@
 // Presentational components for the side panel, built on shadcn/ui (Tailwind + Radix).
 // State and data flow live in App.tsx.
-import { AlertCircle, AlertTriangle, ArrowUp, Camera, Check, Palette, Shield, ShieldAlert, Trash2, ChevronDown, ChevronRight, Clock, Copy, ExternalLink, Globe, LocateFixed, Search, TextSelect, X, RotateCw, Sparkles, Square, SquarePen, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { AlertCircle, AlertTriangle, ArrowUp, Check, ImageIcon, Palette, Shield, ShieldAlert, Trash2, ChevronDown, ChevronRight, Clock, Copy, ExternalLink, Globe, LocateFixed, Search, TextSelect, X, RotateCw, Sparkles, Square, SquarePen, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
@@ -341,8 +341,9 @@ export interface Msg {
     searchedFor?: string;
   };
   web?: boolean; // this answer comes from a web search
-  /** A question sent with a screenshot of the page (only this flag is kept, never the image). */
-  screenshot?: boolean;
+  /** Images attached to the question (JPEG data URLs), kept in the panel only (never saved anywhere) to show
+   *  them with the question and to send them again on retry or regenerate. */
+  images?: string[];
 }
 
 /** Normalize citation markers into links. Handles [c3], [c3, c5], 【c3】, 【c3†L1-L4】, ［c3］ and \[c3\],
@@ -463,7 +464,7 @@ const WARNING_STYLE: Record<string, { icon: typeof AlertTriangle; className: str
   output_guard: { icon: ShieldAlert, className: SKY },
   suspicious_request: { icon: ShieldAlert, className: RED },
   web_unavailable: { icon: AlertTriangle, className: AMBER },
-  screenshot_unused: { icon: Camera, className: SKY },
+  images_unused: { icon: ImageIcon, className: SKY },
 };
 
 /** Site icon for a web source; a globe when Chrome has no icon cached (or outside the extension). */
@@ -570,19 +571,34 @@ function ApprovalCard(props: {
   );
 }
 
-export function UserMessage({ text, screenshot }: { text: string; screenshot?: boolean }) {
+export function UserMessage({ text, images }: { text: string; images?: string[] }) {
   return (
     <Message align="end">
       <MessageContent>
+        {images && images.length > 0 && (
+          <div className="flex justify-end gap-1.5" role="list" aria-label="Attached images">
+            {images.map((src, i) => (
+              <Popover key={i}>
+                <PopoverTrigger asChild>
+                  <button
+                    type="button"
+                    role="listitem"
+                    aria-label={`Attached image ${i + 1}: show larger`}
+                    className="overflow-hidden rounded-lg border border-[var(--glass-edge)] transition-opacity hover:opacity-90"
+                  >
+                    <img src={src} alt="" className="size-16 bg-background object-cover" />
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent side="bottom" align="end" className="w-[min(22rem,90vw)] p-1.5">
+                  <img src={src} alt={`Attached image ${i + 1}`} className="max-h-[60vh] w-full rounded-md object-contain" />
+                </PopoverContent>
+              </Popover>
+            ))}
+          </div>
+        )}
         <Bubble variant="muted" align="end" className="max-w-[85%]">
           <BubbleContent className="rounded-2xl rounded-br-md px-3.5 text-[15px] whitespace-pre-wrap">{text}</BubbleContent>
         </Bubble>
-        {screenshot && (
-          <div className="-mt-1.5 flex items-center justify-end gap-1 text-[11px] text-muted-foreground">
-            <Camera className="size-3" aria-hidden />
-            With a screenshot
-          </div>
-        )}
       </MessageContent>
     </Message>
   );

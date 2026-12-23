@@ -31,7 +31,7 @@ import {
 } from '@/lib/page';
 import { fetchPdf, looksLikePdf, PdfDownloadError, pdfFilename, pdfPageOf } from '@/lib/pdf';
 import { cleanVideoTitle, fmtTime, seekVideo, timeOfSection, youtubeVideoId } from '@/lib/youtube';
-import { captureScreenshot } from '@/lib/screenshot';
+import { ImageError, imagesInPaste, MAX_IMAGES, prepareImage } from '@/lib/images';
 import { headingsOf, starters } from '@/lib/starters';
 import { useTheme } from '@/lib/theme';
 import { cn, glass } from '@/lib/utils';
@@ -69,7 +69,7 @@ import {
   TokenSetup,
   UserMessage,
 } from './components';
-import { Composer, type ComposerContext } from './composer';
+import { type AttachedImage, Composer, type ComposerContext } from './composer';
 import { SceneCanvas } from './scene-canvas';
 
 type PageState =
@@ -137,9 +137,13 @@ export default function App() {
   const selectionId = selection?.status === 'ready' ? selection.pageId : null;
   const chatKey = selectionId ?? (page.kind === 'ready' ? page.pageId : null);
   const messages = chatKey ? (chats[chatKey] ?? []) : [];
-  // "Include a screenshot" for the next question: one question only, and never carried to another page
-  const [withScreenshot, setWithScreenshot] = useState(false);
-  useEffect(() => setWithScreenshot(false), [chatKey]);
+  // Images attached to the next question (pasted, dropped or uploaded), like the typed draft: sent once, then gone
+  const [images, setImages] = useState<AttachedImage[]>([]);
+  const imagesRef = useRef(images);
+  imagesRef.current = images;
+  const [imageNote, setImageNote] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
 
   // ---------- backend + token
   const checkBackend = useCallback(async () => {
@@ -399,16 +403,60 @@ export default function App() {
     if (prev?.role !== 'user') return;
     setChats((c) => ({ ...c, [chatKey]: (c[chatKey] ?? []).filter((m) => m.id !== failed.id && m.id !== prev.id) }));
     const question = prev.text;
-    // a question asked with a screenshot is asked again with a new one (the page may have changed since)
-    const shot = prev.screenshot ? { screenshot: true } : {};
-    void ask(question, regenerate ? { fresh: true, regenerate: true, ...shot } : shot);
+    const withImages = prev.images?.length ? { images: prev.images } : {}; // the same images again
+    void ask(question, regenerate ? { fresh: true, regenerate: true, ...withImages } : withImages);
   };
-  /** Send a new question (typed, a quick action or a suggestion), with a screenshot if it's switched on. */
+  /** Send a new question (typed, a quick action or a suggestion), with the attached images if any. */
   const send = (question: string) => {
     if (!chatKey || !tab || busy) return;
-    void ask(question, withScreenshot ? { screenshot: true } : {});
-    setWithScreenshot(false);
+    const ready = images.flatMap((i) => (i.url ? [i.url] : []));
+    if (ready.length !== images.length) return; // still preparing one (the composer waits too)
+    void ask(question, ready.length ? { images: ready } : {});
+    setImages([]);
+    setImageNote(null);
   };
+
+  /** Attach images (up to MAX_IMAGES per question): each is prepared (scaled, re-encoded) before it can be sent. */
+  const addImages = (files: File[]) => {
+    if (!chatKey) return; // nothing to ask about yet (the input is disabled too)
+    setImageNote(null);
+    if (!files.length) return;
+    const room = MAX_IMAGES - imagesRef.current.length;
+    if (room <= 0) return setImageNote(`Up to ${MAX_IMAGES} images per question.`);
+    const take = files.slice(0, room);
+    if (files.length > room) setImageNote(`Up to ${MAX_IMAGES} images per question: ${files.length - room} not attached.`);
+    const slots = take.map(() => ({ id: nextId++, url: null }));
+    imagesRef.current = [...imagesRef.current, ...slots]; // a second paste right away counts these too
+    setImages(imagesRef.current);
+    take.forEach((file, i) => {
+      const id = slots[i]!.id;
+      prepareImage(file).then(
+        (url) => setImages((cur) => cur.map((a) => (a.id === id ? { ...a, url } : a))),
+        (e) => {
+          setImages((cur) => cur.filter((a) => a.id !== id));
+          setImageNote(e instanceof ImageError ? e.message : "This image couldn't be read. Try a PNG or JPEG.");
+        },
+      );
+    });
+  };
+  const removeImage = (id: number) => {
+    setImages((cur) => cur.filter((a) => a.id !== id));
+    setImageNote(null);
+  };
+
+  // paste an image anywhere in the panel (a snip with Win+Shift+S, a copied picture); pasted text is left alone
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const files = e.clipboardData ? imagesInPaste(e.clipboardData) : [];
+      if (!files.length) return;
+      e.preventDefault();
+      addImagesRef.current(files);
+    };
+    document.addEventListener('paste', onPaste);
+    return () => document.removeEventListener('paste', onPaste);
+  }, []);
+  const addImagesRef = useRef(addImages);
+  addImagesRef.current = addImages;
   const updateLast = (key: string, patch: (m: Msg) => Msg) =>
     setChats((c) => {
       const list = [...(c[key] ?? [])];
@@ -419,9 +467,9 @@ export default function App() {
     });
 
   // fresh: skip the answer cache. regenerate: replace the conversation's last turn (the backend branches from
-  // the checkpoint before it, so memory never holds the question twice). screenshot: capture what's on screen in
-  // the page's tab now and send it with this question only (lib/screenshot.ts).
-  const ask = async (question: string, opts: { fresh?: boolean; regenerate?: boolean; screenshot?: boolean } = {}) => {
+  // the checkpoint before it, so memory never holds the question twice). images: prepared data URLs sent with this
+  // question only (lib/images.ts).
+  const ask = async (question: string, opts: { fresh?: boolean; regenerate?: boolean; images?: string[] } = {}) => {
     if (!chatKey || !tab || busy) return;
     const key = chatKey;
     const forSelection = selectionId !== null;
@@ -432,21 +480,21 @@ export default function App() {
         ...(c[key] ?? []).map((m) =>
           m.approval?.status === 'pending' ? { ...m, approval: { ...m.approval, status: 'expired' as const } } : m,
         ),
-        { id: nextId++, role: 'user', text: question, ...(opts.screenshot ? { screenshot: true } : {}) },
-        { id: nextId++, role: 'assistant', text: '', streaming: true, status: opts.screenshot ? 'Taking a screenshot…' : 'Thinking…' },
+        { id: nextId++, role: 'user', text: question, ...(opts.images?.length ? { images: opts.images } : {}) },
+        { id: nextId++, role: 'assistant', text: '', streaming: true, status: 'Thinking…' },
       ],
     }));
     setBusy(true);
     const ac = new AbortController();
     abortRef.current = ac;
 
-    const run = async (pageId: string, retried: boolean, screenshot?: string): Promise<void> => {
+    const run = async (pageId: string, retried: boolean): Promise<void> => {
       let needsRetry = false;
       await streamChat(
         {
           page_id: pageId,
           question,
-          ...(screenshot ? { screenshot } : {}),
+          ...(opts.images?.length ? { images: opts.images } : {}),
           ...(threads[key] ? { thread_id: threads[key] } : {}),
           ...(opts.fresh ? { fresh: true } : {}),
           ...(opts.regenerate ? { regenerate: true } : {}),
@@ -501,19 +549,13 @@ export default function App() {
         updateLast(key, (m) => ({ ...m, status: forSelection ? 'Re-sending the selection…' : 'Re-reading the page…' }));
         const sel = selectionRef.current;
         const newId = forSelection && sel ? await sendSelection(sel) : await loadPage(tab, true);
-        if (newId) await run(newId, true, screenshot);
+        if (newId) await run(newId, true);
         else updateLast(key, (m) => ({ ...m, status: undefined, error: 'The page needs to be indexed again (see above).' }));
       }
     };
 
     try {
-      let screenshot: string | undefined;
-      if (opts.screenshot) {
-        screenshot = await captureScreenshot(tab.id);
-        if (ac.signal.aborted) throw new DOMException('Stopped', 'AbortError');
-        updateLast(key, (m) => ({ ...m, status: 'Thinking…' }));
-      }
-      await run(key, false, screenshot);
+      await run(key, false);
     } catch (e) {
       const aborted = e instanceof DOMException && e.name === 'AbortError';
       if (e instanceof UnauthorizedError) setHasToken(false);
@@ -746,7 +788,37 @@ export default function App() {
       : starters('page');
 
   return (
-    <main className="flex h-screen flex-col">
+    <main
+      className="relative flex h-screen flex-col"
+      // drop images anywhere on the panel; other drops are refused (never opened in the panel)
+      onDragEnter={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault();
+        dragDepth.current += 1;
+        setDragging(true);
+      }}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = chatKey ? 'copy' : 'none';
+      }}
+      onDragLeave={() => {
+        dragDepth.current = Math.max(0, dragDepth.current - 1);
+        if (dragDepth.current === 0) setDragging(false);
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault();
+        dragDepth.current = 0;
+        setDragging(false);
+        if (chatKey) addImages([...e.dataTransfer.files]);
+      }}
+    >
+      {dragging && chatKey && (
+        <div className="pointer-events-none absolute inset-2 z-50 grid place-items-center rounded-2xl border-2 border-dashed border-brand/50 bg-background/80 backdrop-blur-sm">
+          <p className="text-sm font-medium text-brand">Drop images to ask about them (up to {MAX_IMAGES})</p>
+        </div>
+      )}
       <SceneCanvas theme={theme} calm={messages.length > 0} />
       <Header
         theme={theme}
@@ -891,7 +963,7 @@ export default function App() {
         {messages.map((m) => (
           <MessageScrollerItem key={m.id} messageId={String(m.id)}>
             {m.role === 'user' ? (
-              <UserMessage text={m.text} screenshot={m.screenshot} />
+              <UserMessage text={m.text} images={m.images} />
             ) : (
               <AssistantMessage
                 msg={m}
@@ -918,7 +990,7 @@ export default function App() {
         value={input}
         onChange={setInput}
         onSubmit={send}
-        screenshot={{ on: withScreenshot, onToggle: () => setWithScreenshot((v) => !v) }}
+        images={{ items: images, note: imageNote, onAdd: addImages, onRemove: removeImage }}
         onStop={() => abortRef.current?.abort()}
         busy={busy}
         disabled={!chatKey}
@@ -934,8 +1006,10 @@ export default function App() {
         placeholder={
           selection?.status === 'loading'
             ? 'Preparing the text…'
-            : withScreenshot && chatKey
-              ? 'Ask about what’s on screen…'
+            : images.length && chatKey
+              ? images.length > 1
+                ? 'Ask about these images, or just send…'
+                : 'Ask about this image, or just send…'
             : selectionId
               ? selection?.pasted
                 ? 'Ask about the pasted text…'

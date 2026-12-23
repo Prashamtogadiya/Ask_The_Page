@@ -80,7 +80,7 @@ export interface Approval {
 export interface DoneInfo {
   thread_id: string;
   trace_id: string | null;
-  route: 'page_qa' | 'summarize' | 'chitchat' | 'web' | 'link' | 'visual' | null; // visual: answered from a screenshot
+  route: 'page_qa' | 'summarize' | 'chitchat' | 'web' | 'link' | 'visual' | null; // visual: answered from attached images
   verdict: 'supported' | 'partial' | 'unsupported' | 'skipped' | 'unchecked' | null;
   attempts: number;
   latency_ms: number;
@@ -244,7 +244,7 @@ export const streamChat = (
     thread_id?: string;
     fresh?: boolean;
     regenerate?: boolean;
-    screenshot?: string; // a JPEG data URL of what's on screen (lib/screenshot.ts), only when the user includes one
+    images?: string[]; // JPEG data URLs the user attached to this question (lib/images.ts), at most 3
   },
   handlers: ChatHandlers,
   signal: AbortSignal,
@@ -265,8 +265,8 @@ async function streamSse(path: string, body: unknown, handlers: ChatHandlers, si
     signal,
   });
   if (res.status === 401) throw new UnauthorizedError('Invalid access token');
-  if (res.status === 422 && (body as { screenshot?: string }).screenshot)
-    throw new Error("The screenshot couldn't be used (the server didn't accept the image). Try again without it.");
+  if (res.status === 422 && (body as { images?: string[] }).images?.length)
+    throw new Error("The images couldn't be used (the server didn't accept them). Try again with other images.");
   if (!res.ok || !res.body) throw new Error(`Chat failed: HTTP ${res.status}`);
 
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();

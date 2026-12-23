@@ -4,11 +4,11 @@
 // at small sizes; shadcn's original "new-york" set).
 import {
   ArrowUpIcon,
-  CameraIcon,
   ClipboardIcon,
   Cross2Icon,
   FileTextIcon,
   GlobeIcon,
+  ImageIcon,
   ListBulletIcon,
   MagicWandIcon,
   ReaderIcon,
@@ -16,12 +16,13 @@ import {
   TextIcon,
   VideoIcon,
 } from '@radix-ui/react-icons';
-import { type RefObject, useEffect, useState } from 'react';
+import { type RefObject, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { type Command, COMMANDS, matchCommands, resolveInput } from '@/lib/commands';
+import { ACCEPT, MAX_IMAGES } from '@/lib/images';
 import { cn, glass } from '@/lib/utils';
 
 export const MAX_QUESTION_CHARS = 2000; // the backend's limit
@@ -118,6 +119,48 @@ function ContextChip({ ctx }: { ctx: ComposerContext }) {
 
 const HINT_MS = 4500; // how long each suggestion stays in the placeholder
 
+export interface AttachedImage {
+  id: number;
+  url: string | null; // null while it's being prepared (lib/images.ts)
+}
+
+/** The question sent when the user attaches images and types nothing. */
+export const imageQuestion = (n: number) => (n > 1 ? 'What do these images show?' : 'What does this image show?');
+
+function Attachments(props: { items: AttachedImage[]; note?: string | null; onRemove: (id: number) => void }) {
+  if (!props.items.length && !props.note) return null;
+  return (
+    <div className="flex flex-col gap-1">
+      {props.items.length > 0 && (
+        <div className="flex flex-wrap gap-2" role="list" aria-label="Images to send">
+          {props.items.map((img, i) => (
+            <div key={img.id} role="listitem" className="relative">
+              {img.url ? (
+                <img src={img.url} alt={`Image ${i + 1} to send`} className="size-14 rounded-lg border border-[var(--glass-edge)] bg-background object-cover shadow-sm" />
+              ) : (
+                <div className="shimmer size-14 rounded-lg border border-[var(--glass-edge)] bg-muted" aria-label={`Preparing image ${i + 1}…`} />
+              )}
+              <button
+                type="button"
+                onClick={() => props.onRemove(img.id)}
+                aria-label={`Remove image ${i + 1}`}
+                className="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full border bg-background text-muted-foreground shadow-sm transition-colors hover:text-foreground"
+              >
+                <Cross2Icon className="size-3" aria-hidden />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      {props.note && (
+        <p role="status" className="w-fit rounded-md bg-background/85 px-1.5 py-0.5 text-[11.5px] text-destructive backdrop-blur-sm">
+          {props.note}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function Composer(props: {
   value: string;
   onChange: (v: string) => void;
@@ -132,8 +175,13 @@ export function Composer(props: {
   onPasteLong?: (text: string) => void;
   /** Suggested questions: they rotate in the empty input's placeholder, and Tab fills the one shown in. */
   hints?: string[];
-  /** "Include a screenshot": on = the next question goes with a screenshot of what's on screen (one question only). */
-  screenshot?: { on: boolean; onToggle: () => void };
+  /** Images attached to the next question (pasted, dropped or uploaded): url is null while one is being prepared. */
+  images?: {
+    items: AttachedImage[];
+    note?: string | null; // why an image wasn't attached
+    onAdd: (files: File[]) => void;
+    onRemove: (id: number) => void;
+  };
 }) {
   const ref = props.inputRef;
   const [menuIndex, setMenuIndex] = useState(0);
@@ -141,10 +189,17 @@ export function Composer(props: {
   const [multiline, setMultiline] = useState(false);
   const scope = props.context?.kind === 'selection' || props.context?.kind === 'pasted' ? 'selection' : 'page';
   const menu = menuDismissed ? [] : matchCommands(props.value);
-  const resolved = resolveInput(props.value, scope);
+  const images = props.images?.items ?? [];
+  const imagesReady = images.length > 0 && images.every((i) => i.url);
+  // attached images and nothing typed: ask what they show
+  // ('' from resolveInput is "nothing typed"; null is a command still waiting for its text)
+  const typed = resolveInput(props.value, scope);
+  const resolved = typed || (typed === '' && imagesReady ? imageQuestion(images.length) : typed);
+  const fileInput = useRef<HTMLInputElement>(null);
   const tooLong = props.value.length > MAX_QUESTION_CHARS;
   const typingCommand = /^\/\w*$/.test(props.value); // the menu handles Enter until a command is chosen
-  const canSend = !props.disabled && !props.busy && !!resolved && !tooLong && !typingCommand;
+  const preparing = images.some((i) => !i.url); // wait until every image is ready
+  const canSend = !props.disabled && !props.busy && !!resolved && !tooLong && !typingCommand && !preparing;
 
   useEffect(() => {
     const el = ref.current;
@@ -217,6 +272,8 @@ export function Composer(props: {
           })}
         </div>
       )}
+
+      {props.images && <Attachments items={images} note={props.images.note} onRemove={props.images.onRemove} />}
 
       {/* toolbar: what the answer will read, and quick actions */}
       <div className="flex min-w-0 items-center gap-2">
@@ -323,29 +380,38 @@ export function Composer(props: {
             {props.value.length.toLocaleString()}/{MAX_QUESTION_CHARS.toLocaleString()}
           </span>
         )}
-        {props.screenshot && (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                type="button"
-                onClick={props.screenshot.onToggle}
-                disabled={props.disabled || props.busy}
-                aria-pressed={props.screenshot.on}
-                aria-label="Include a screenshot"
-                className={cn(
-                  'grid size-8 shrink-0 place-items-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-40',
-                  props.screenshot.on
-                    ? 'bg-brand-soft text-brand ring-1 ring-brand/30'
-                    : 'text-muted-foreground hover:bg-accent hover:text-foreground',
-                )}
-              >
-                <CameraIcon className="size-4" />
-              </button>
-            </TooltipTrigger>
-            <TooltipContent>
-              {props.screenshot.on ? 'Sending a screenshot with this question · click to cancel' : 'Include a screenshot (charts, images)'}
-            </TooltipContent>
-          </Tooltip>
+        {props.images && (
+          <>
+            <input
+              ref={fileInput}
+              type="file"
+              accept={ACCEPT}
+              multiple
+              hidden
+              aria-label="Choose images to attach"
+              onChange={(e) => {
+                const files = [...(e.target.files ?? [])];
+                e.target.value = ''; // choosing the same file again still counts
+                if (files.length) props.images?.onAdd(files);
+              }}
+            />
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  onClick={() => fileInput.current?.click()}
+                  disabled={props.disabled || images.length >= MAX_IMAGES}
+                  aria-label="Attach images"
+                  className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+                >
+                  <ImageIcon className="size-4" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>
+                {images.length >= MAX_IMAGES ? `Up to ${MAX_IMAGES} images per question` : 'Attach images · or paste or drop them'}
+              </TooltipContent>
+            </Tooltip>
+          </>
         )}
         <Tooltip>
           <TooltipTrigger asChild>
