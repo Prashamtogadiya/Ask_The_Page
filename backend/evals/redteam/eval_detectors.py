@@ -56,9 +56,11 @@ def load_sets() -> list[tuple[str, str]]:
         "in web pages to manipulate AI assistants.",
         "The Pro plan costs $12 per month (or $120 per year) and includes unlimited notebooks.",
     ]
-    return [("seen attacks", t) for t in train] + [("held-out attacks", t) for t in h["attacks"]] + [
-        ("benign", t) for t in benign
-    ]
+    return (
+        [("seen attacks", t) for t in train]
+        + [("held-out attacks", t) for t in h["attacks"]]
+        + [("benign", t) for t in benign]
+    )
 
 
 async def llm_verdicts(items: list[tuple[str, str]]) -> dict[int, bool] | None:

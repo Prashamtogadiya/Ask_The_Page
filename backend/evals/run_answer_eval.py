@@ -1,7 +1,10 @@
 """Answer-quality eval: run the REAL agent (LangGraph + Groq + verifier) on the golden questions and
 judge the answers with a DIFFERENT model provider (Gemini), to avoid a model grading its own family.
 
-Run from backend/:   uv run python evals/run_answer_eval.py [--limit N]
+Run from backend/:   uv run python evals/run_answer_eval.py [--limit N] [--spotlight]
+
+--spotlight turns on spotlighting (off in production until this eval shows it doesn't hurt answers). Its
+report is saved as <date>_answers_spotlight.md, so the baseline report and the calibration sheet stay.
 
 Retrieval uses the same production code over the frozen snapshots, with embeddings and reranks served
 from the eval caches (no embedding quota). Costs per full run (first time): ~34 Groq answer calls,
@@ -109,6 +112,8 @@ def config_fingerprint() -> str:
         f"verify{s.verify_answers}",
         f"budget{s.context_budget_tokens}",
     ]
+    if s.defense_spotlight:  # appended only when on, so the cached baseline answers keep their keys
+        parts.append("spotlight")
     return "|".join(parts)
 
 
@@ -211,7 +216,9 @@ async def judge(q: dict, out: dict) -> dict:
 async def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=None)
+    ap.add_argument("--spotlight", action="store_true", help="answer with spotlighting on")
     args = ap.parse_args()
+    get_settings().defense_spotlight = args.spotlight
     qa = [
         json.loads(line)
         for line in (EVALS / "datasets" / "golden_qa.jsonl").read_text(encoding="utf-8").splitlines()
@@ -247,7 +254,7 @@ async def main() -> int:
             f"{'' if not jd else jd['correctness'] + '/' + jd['faithfulness']}",
             flush=True,
         )
-    report(rows, fp)
+    report(rows, fp, suffix="_spotlight" if args.spotlight else "")
     return 0
 
 
@@ -259,7 +266,7 @@ def three(counter: Counter, keys: list[str], total: int) -> str:
     return " · ".join(f"{(100 * counter[k] / total):.0f}% {k.replace('_', ' ')}" if total else "—" for k in keys)
 
 
-def report(rows, fp: str) -> None:
+def report(rows, fp: str, suffix: str = "") -> None:
     ans = [(q, o, j) for q, o, j in rows if q["answerable"]]
     una = [(q, o, j) for q, o, j in rows if not q["answerable"]]
 
@@ -316,8 +323,11 @@ def report(rows, fp: str) -> None:
             lines.append(f"- {q['id']} false abstention: {q['question']}")
     text = "\n".join(lines) + "\n"
     print("\n" + text)
-    out = EVALS / "results" / f"{dt.date.today()}_answers.md"
+    out = EVALS / "results" / f"{dt.date.today()}_answers{suffix}.md"
     out.write_text(text, encoding="utf-8")
+    if suffix:  # the calibration sheet is for the baseline config only
+        print(f"saved {out.relative_to(BACKEND)}")
+        return
     # judge calibration sheet: you grade the same answers; agreement tells us how far to trust the judge
     sheet = EVALS / "results" / f"{dt.date.today()}_judge_calibration.csv"
     with sheet.open("w", encoding="utf-8") as f:
