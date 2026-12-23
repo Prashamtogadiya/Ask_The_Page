@@ -20,7 +20,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { useMessageScroller } from '@/components/ui/message-scroller';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { Citation, DoneInfo, Estimate, ModelUsage, PageBody } from '@/lib/api';
-import { hostOf as linkHost, isAllowedLink } from '@/lib/safe-links';
+import { faviconUrl, hostOf as linkHost, isAllowedLink } from '@/lib/safe-links';
 import { type PendingSelection, wordCount } from '@/lib/selection';
 import { cn } from '@/lib/utils';
 
@@ -408,6 +408,13 @@ const WARNING_STYLE: Record<string, { icon: typeof AlertTriangle; className: str
   web_unavailable: { icon: AlertTriangle, className: 'border-amber-200 bg-amber-50 text-amber-900' },
 };
 
+/** Site icon for a web source; a globe when Chrome has no icon cached (or outside the extension). */
+function SiteIcon({ url, className }: { url?: string; className?: string }) {
+  const [failed, setFailed] = useState(false);
+  if (!url || failed || typeof browser === 'undefined' || !browser.runtime?.id) return <Globe className={cn('size-3.5 shrink-0 text-brand', className)} />;
+  return <img src={faviconUrl(url)} alt="" className={cn('size-3.5 shrink-0 rounded-[3px]', className)} onError={() => setFailed(true)} />;
+}
+
 const hostOf = (url?: string) => {
   try {
     return url ? new URL(url).hostname.replace(/^www\./, '') : '';
@@ -539,7 +546,7 @@ function CiteChip(props: { num: number; cite?: Citation; onClick: () => void }) 
         <HoverCardTrigger asChild>{chip}</HoverCardTrigger>
         <HoverCardContent side="top" className="w-72 p-3">
           <div className="flex items-center gap-2">
-            <Globe className="size-3.5 shrink-0 text-brand" />
+            <SiteIcon url={props.cite.url} />
             <span className="truncate text-xs font-semibold">{props.cite.title}</span>
           </div>
           <div className="mt-0.5 truncate pl-5.5 text-[11px] text-muted-foreground">{hostOf(props.cite.url)}</div>
@@ -581,7 +588,7 @@ export function AssistantMessage(props: {
   onCite: (chunkNo: number) => void;
   onFeedback: (value: 0 | 1) => void;
   onRetry?: () => void;
-  onFresh?: () => void; // ask again without the answer cache
+  onRegenerate?: () => void; // a new answer to the same question (replaces this one)
   onDecide?: (action: 'approve' | 'reject', query: string) => void;
   pageUrl?: string; // links to this site (and to cited sources) stay clickable
 }) {
@@ -681,14 +688,14 @@ export function AssistantMessage(props: {
               </CollapsibleTrigger>
             )}
             <span className="flex-1" />
-            {msg.done?.cached && props.onFresh && (
+            {props.onRegenerate && (
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="Fresh answer" onClick={props.onFresh}>
+                  <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="Regenerate" onClick={props.onRegenerate}>
                     <RotateCw />
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>Answered from cache · get a fresh answer</TooltipContent>
+                <TooltipContent>{msg.done?.cached ? 'Answered from cache · regenerate' : 'Regenerate'}</TooltipContent>
               </Tooltip>
             )}
             {msg.done?.trace_id && (
@@ -756,6 +763,7 @@ export function AssistantMessage(props: {
                     <span className="mt-px grid size-[18px] shrink-0 place-items-center rounded-full bg-brand-soft text-[10.5px] font-semibold text-brand">
                       {i + 1}
                     </span>
+                    {c.kind === 'web' && <SiteIcon url={c.url} className="mt-0.5" />}
                     <span className="min-w-0">
                       <span className="block truncate text-xs font-medium">
                         {c.kind === 'web' ? `${c.title} · ${hostOf(c.url)}` : section(c)}
@@ -786,128 +794,8 @@ export function AssistantMessage(props: {
 }
 
 // ---------------------------------------------------------------- composer
-export function Composer(props: {
-  value: string;
-  disabled: boolean;
-  busy: boolean;
-  placeholder: string;
-  onChange: (v: string) => void;
-  onSend: () => void;
-  onStop: () => void;
-}) {
-  const ref = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
-  }, [props.value]);
-  const canSend = !props.disabled && !!props.value.trim();
-  return (
-    <form
-      className="m-3 shrink-0"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (canSend && !props.busy) props.onSend();
-      }}
-    >
-      <InputGroup className={cn('rounded-xl bg-background shadow-xs', props.disabled && 'opacity-60')}>
-        <InputGroupTextarea
-          ref={ref}
-          rows={1}
-          value={props.value}
-          placeholder={props.placeholder}
-          disabled={props.disabled}
-          onChange={(e) => props.onChange(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              if (canSend && !props.busy) props.onSend();
-            }
-          }}
-          className="max-h-[168px] min-h-0 px-3 pt-3 pb-1 text-[15px]"
-        />
-        <InputGroupAddon align="block-end" className="gap-1 px-2 pb-2">
-          <InputGroupText className="pl-1 text-[11.5px] font-normal text-muted-foreground/80">
-            {props.busy ? 'Answering…' : 'Enter to send · Shift+Enter for a new line'}
-          </InputGroupText>
-          {props.busy ? (
-            <InputGroupButton type="button" variant="default" size="icon-sm" className="ml-auto rounded-full" onClick={props.onStop} aria-label="Stop">
-              <Square className="fill-current" />
-            </InputGroupButton>
-          ) : (
-            <InputGroupButton type="submit" variant="default" size="icon-sm" className="ml-auto rounded-full" disabled={!canSend} aria-label="Send">
-              <ArrowUp />
-            </InputGroupButton>
-          )}
-        </InputGroupAddon>
-      </InputGroup>
-    </form>
-  );
-}
-
 // ---------------------------------------------------------------- ask about selection
 export type SelectionView = PendingSelection & { status: 'loading' | 'ready' | 'error'; pageId?: string; error?: string };
-
-/** Collapsible (shadcn): a 2-line preview of the selection; expand to read all of it. */
-export function SelectionChip(props: { selection: SelectionView; onClear: () => void; onRetry: () => void; defaultOpen?: boolean }) {
-  const s = props.selection;
-  const [open, setOpen] = useState(props.defaultOpen ?? false);
-  const words = wordCount(s.text);
-  return (
-    <Collapsible open={open} onOpenChange={setOpen} className="mx-3 mt-2 rounded-lg border border-brand/25 bg-brand-soft/50">
-      <div className="flex items-center gap-1 py-1 pr-1 pl-3">
-        <TextSelect className="size-3.5 shrink-0 text-brand" />
-        <CollapsibleTrigger asChild>
-          <Button
-            variant="ghost"
-            size="xs"
-            className="group min-w-0 flex-1 justify-start gap-1.5 px-1.5 font-normal hover:bg-brand-soft"
-            aria-label={open ? 'Hide the selected text' : 'Show the selected text'}
-          >
-            <span className={cn('font-medium text-brand', s.status === 'loading' && 'shimmer')}>
-              {s.status === 'loading' ? 'Preparing your selection…' : s.status === 'error' ? "Couldn't use the selection" : 'Asking about your selection'}
-            </span>
-            <span className="truncate text-muted-foreground">
-              · {words.toLocaleString()} word{words === 1 ? '' : 's'}
-              {s.truncated ? ' (trimmed)' : ''}
-            </span>
-            <ChevronDown className="ml-auto text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
-          </Button>
-        </CollapsibleTrigger>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon-sm" className="size-6 shrink-0 text-muted-foreground" onClick={props.onClear} aria-label="Back to the whole page">
-              <X />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Back to the whole page</TooltipContent>
-        </Tooltip>
-      </div>
-      {!open && (
-        <p className="mx-3 mb-2 line-clamp-2 border-l-2 border-brand/40 pl-2 text-xs leading-relaxed text-muted-foreground">{s.text}</p>
-      )}
-      <CollapsibleContent>
-        <ScrollArea className="mx-3 mb-2 border-l-2 border-brand/40 [&_[data-slot=scroll-area-viewport]]:max-h-60">
-          <p className="pr-3 pl-2 text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground">{s.text}</p>
-          {s.truncated && (
-            <p className="mt-1.5 pl-2 text-[11px] text-muted-foreground/80">Trimmed to the first 100,000 characters.</p>
-          )}
-        </ScrollArea>
-      </CollapsibleContent>
-      {s.status === 'error' && (
-        <div className="mx-3 mb-2 flex items-center gap-2 text-xs text-destructive">
-          <span className="min-w-0 flex-1 truncate" title={s.error}>
-            {s.error}
-          </span>
-          <Button variant="outline" size="xs" className="text-foreground" onClick={props.onRetry}>
-            Try again
-          </Button>
-        </div>
-      )}
-    </Collapsible>
-  );
-}
 
 // ---------------------------------------------------------------- small pieces used by App
 export function Banner({ children }: { children: React.ReactNode }) {

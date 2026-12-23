@@ -3,7 +3,9 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { TooltipProvider } from '../components/ui/tooltip';
-import { AssistantMessage, Composer, EmptyState, Header, IndexCard, PageChip, SelectionChip, UserMessage } from '../entrypoints/sidepanel/components';
+import { AssistantMessage, EmptyState, Header, IndexCard, PageChip, UserMessage } from '../entrypoints/sidepanel/components';
+import { Composer, type ComposerContext } from '../entrypoints/sidepanel/composer';
+import { starters } from '../lib/starters';
 
 const cites = [
   { id: 'c54', chunk_no: 54, heading_path: 'War > Surrender', quote: 'The Instrument of Surrender was signed on 16 December 1971 at the Ramna Race Course in Dhaka.' },
@@ -21,12 +23,8 @@ const html = renderToStaticMarkup(
   <TooltipProvider><main className="flex flex-col bg-background">
     <Header backendOk={true} canReset={true} onNewChat={() => {}} />
     <PageChip favicon="https://en.wikipedia.org/static/favicon/wikipedia.ico" title="India–Pakistan war of 1971 - Wikipedia" status={<span><span className="ok-text">Ready</span> · 71,730 tokens · semantic search · Gemini 2</span>} onRefresh={() => {}} />
-    {[false, true].map((open) => (
-      <SelectionChip key={String(open)} defaultOpen={open} onClear={() => {}} onRetry={() => {}} selection={{ tabId: 1, url: 'https://x', title: 'x', truncated: false, at: 1, status: 'ready', pageId: 'p',
-        text: Array.from({ length: 12 }, (_, i) => `Paragraph ${i + 1}: similarly to other sequence transduction models, we use learned embeddings to convert the input tokens and output tokens to vectors of dimension d_model.`).join('\n\n') }} />
-    ))}
     <section className="flex flex-col gap-5 px-4 py-4">
-      <EmptyState suggestions={['Summarize this page', 'Key takeaways', 'Make a table of the main facts']} disabled={false} onPick={() => {}} />
+      <EmptyState suggestions={starters('page', ['History', 'Training cost'])} disabled={false} onPick={() => {}} />
       <UserMessage text="When did the war end and who signed the surrender? Put it in a table." />
       <AssistantMessage onCite={() => {}} onFeedback={() => {}} msg={{ id: 1, role: 'assistant', text: answer, citations: cites,
         feedback: 1,
@@ -61,14 +59,39 @@ const html = renderToStaticMarkup(
                 { model: 'jina-embeddings-v5-text-nano', used: 0, limit: null, remaining: null, exhausted: false }]}
         onIndex={() => {}} />
     </section>
-    <Composer value="" busy={false} disabled={false} placeholder="Ask about this page…" onChange={() => {}} onSend={() => {}} onStop={() => {}} />
+    {([
+      [{ kind: 'page', title: 'Large language model', detail: 'semantic search' }, '', 'Ask about “Large language model”…', false],
+      [{ kind: 'selection', title: 'Selection', detail: '165 words', text: 'Similarly to other sequence transduction models…', status: 'ready', onRemove: () => {} }, 'Explain the embedding sharing', '', false],
+      [{ kind: 'video', title: 'But what is a neural network? | Deep learning chapter 1', detail: '18:25' }, '', 'Ask about “But what is a neural network?…”…', true],
+      [{ kind: 'pasted', title: 'Pasted text', detail: '2,310 words', text: 'x', status: 'ready', onRemove: () => {} }, '/', '', false],
+      [{ kind: 'pdf', title: '1706.03762', detail: '15 pages' }, 'x'.repeat(1820), '', false],
+    ] as [ComposerContext, string, string, boolean][]).map(([ctx, value, ph, busy], i) => (
+      <Composer key={i} value={value} onChange={() => {}} onSubmit={() => {}} onStop={() => {}} busy={busy} disabled={false}
+        placeholder={ph} context={ctx} inputRef={{ current: null }} />
+    ))}
   </main></TooltipProvider>,
 );
 // use the compiled Tailwind CSS from the real build (run `pnpm build` first)
+// `composer` as a second argument renders only the composer variants (easier to inspect).
+const onlyComposer = process.argv[3] === 'composer';
+const composerHtml = renderToStaticMarkup(
+  <TooltipProvider><main className="flex flex-col gap-1 bg-background py-2">
+    {([
+      [{ kind: 'page', title: 'Large language model', detail: 'semantic search' }, '', 'Ask about “Large language model”…', false],
+      [{ kind: 'selection', title: 'Selection', detail: '165 words', text: 'Similarly to other sequence transduction models…', status: 'ready', onRemove: () => {} }, 'Explain the embedding sharing', '', false],
+      [{ kind: 'video', title: 'But what is a neural network? | Deep learning chapter 1', detail: '18:25' }, '', 'Ask about “But what is a neural network?…”…', true],
+      [{ kind: 'pasted', title: 'Pasted text', detail: '2,310 words', text: 'x', status: 'ready', onRemove: () => {} }, '/', '', false],
+      [{ kind: 'pdf', title: '1706.03762', detail: '15 pages' }, 'x'.repeat(1820), '', false],
+    ] as [ComposerContext, string, string, boolean][]).map(([ctx, value, ph, busy], i) => (
+      <Composer key={i} value={value} onChange={() => {}} onSubmit={() => {}} onStop={() => {}} busy={busy} disabled={false}
+        placeholder={ph} context={ctx} inputRef={{ current: null }} />
+    ))}
+  </main></TooltipProvider>,
+);
 const assetsDir = '.output/chrome-mv3/assets';
 const cssFile = readdirSync(assetsDir).find((f) => f.startsWith('sidepanel') && f.endsWith('.css'));
 const css = readFileSync(`${assetsDir}/${cssFile}`, 'utf8');
 const out = process.argv[2] ?? 'preview.html';
 writeFileSync(out, `<!doctype html><html><head><meta charset="utf-8"><style>${css}
-body{width:400px;border-right:1px solid #ddd}</style></head><body>${html}</body></html>`);
+body{width:400px;border-right:1px solid #ddd}</style></head><body>${onlyComposer ? composerHtml : html}</body></html>`);
 console.log('wrote', out);

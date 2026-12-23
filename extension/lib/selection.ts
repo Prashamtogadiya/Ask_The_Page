@@ -17,6 +17,7 @@ export interface PendingSelection {
   text: string;
   truncated: boolean;
   at: number; // Date.now() when captured; also identifies the selection
+  pasted?: boolean; // a long paste into the composer, handled like a selection
 }
 
 /** Tidy a raw selection: normalise line endings and spaces, drop blank-line runs, cap the length.

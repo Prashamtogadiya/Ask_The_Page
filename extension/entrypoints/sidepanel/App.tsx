@@ -31,12 +31,15 @@ import {
 } from '@/lib/page';
 import { fetchPdf, looksLikePdf, PdfDownloadError, pdfFilename, pdfPageOf } from '@/lib/pdf';
 import { cleanVideoTitle, fmtTime, seekVideo, timeOfSection, youtubeVideoId } from '@/lib/youtube';
+import { headingsOf, starters } from '@/lib/starters';
 import {
+  normalizeSelection,
   PENDING_KEY,
   PENDING_TTL_MS,
   type PendingSelection,
   sameDocument,
   selectionPageUrl,
+  wordCount,
 } from '@/lib/selection';
 import { Button } from '@/components/ui/button';
 import {
@@ -50,7 +53,6 @@ import {
 import {
   AssistantMessage,
   Banner,
-  Composer,
   Elapsed,
   EmptyState,
   JumpToNewQuestion,
@@ -60,11 +62,11 @@ import {
   type Msg,
   Notice,
   PageChip,
-  SelectionChip,
   type SelectionView,
   TokenSetup,
   UserMessage,
 } from './components';
+import { Composer, type ComposerContext } from './composer';
 
 type PageState =
   | { kind: 'idle' }
@@ -98,10 +100,9 @@ type PageState =
       stale: boolean;
       pdf?: PdfInfo;
       video?: VideoInfo;
+      headings: string[]; // the page's section headings, for contextual starter questions
     };
 
-const SUGGESTIONS = ['Summarize this page', 'What are the key takeaways?', 'Explain it simply', 'Make a table of the main facts'];
-const SELECTION_SUGGESTIONS = ['Explain this simply', 'Summarize this', 'What are the key points?'];
 
 let nextId = 1;
 
@@ -120,6 +121,7 @@ export default function App() {
   const abortRef = useRef<AbortController | null>(null);
   const loadSeq = useRef(0);
   const loadedKey = useRef<string | null>(null); // tabId + URL (without #hash) of the last load started
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   // "Ask about selection": while set, questions go to the selected text (its own small page), not the page.
   const [selection, setSelection] = useState<SelectionView | null>(null);
   const selectionRef = useRef<SelectionView | null>(null);
@@ -163,6 +165,7 @@ export default function App() {
     stale: res.stale,
     pdf: extra?.pdf,
     video: extra?.video,
+    headings: extra?.headings ?? [],
   });
 
   const handleError = (e: unknown, set: (s: PageState) => void) => {
@@ -238,7 +241,8 @@ export default function App() {
           read = await readPdf(t, (step) => set({ kind: 'loading', step }));
         }
       }
-      const { body, method, extra } = read;
+      const { body, method } = read;
+      const extra: PageExtra = { ...read.extra, headings: headingsOf(body.markdown).slice(0, 6) };
       set({ kind: 'loading', step: 'Checking…' });
       const chk = await checkPage(body, reindex);
       if (chk.indexed) return set(readyState(chk.indexed, body.url, body.title, method, extra)), chk.indexed.page_id;
@@ -362,11 +366,24 @@ export default function App() {
     if (sel && tab && (tab.id !== sel.tabId || !sameDocument(tab.url, sel.url))) clearSelection();
   }, [tab]);
 
+  // Ctrl/Cmd+K focuses the question box from anywhere in the panel.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        inputRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   // ---------- chat
   const lastQuestionId = [...messages].reverse().find((m) => m.role === 'user')?.id;
+  const lastAnswerId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
 
-  /** Retry a failed answer (or refresh a cached one): drop the question/answer pair and ask again. */
-  const retry = (failed: Msg, fresh = false) => {
+  /** Retry a failed answer, or regenerate the last one: drop the question/answer pair and ask again. */
+  const retry = (failed: Msg, regenerate = false) => {
     if (!chatKey) return;
     const list = chats[chatKey] ?? [];
     const i = list.findIndex((m) => m.id === failed.id);
@@ -374,8 +391,7 @@ export default function App() {
     if (prev?.role !== 'user') return;
     setChats((c) => ({ ...c, [chatKey]: (c[chatKey] ?? []).filter((m) => m.id !== failed.id && m.id !== prev.id) }));
     const question = prev.text;
-    // a cached answer is always the first question of its conversation: refresh it in a new one
-    void ask(question, fresh ? { fresh: true, newThread: true } : {});
+    void ask(question, regenerate ? { fresh: true, regenerate: true } : {});
   };
   const updateLast = (key: string, patch: (m: Msg) => Msg) =>
     setChats((c) => {
@@ -386,9 +402,9 @@ export default function App() {
       return { ...c, [key]: list };
     });
 
-  // fresh: skip the answer cache. newThread: start a new conversation (React state updates aren't immediate,
-  // so this can't rely on clearing `threads` just before calling ask).
-  const ask = async (question: string, opts: { fresh?: boolean; newThread?: boolean } = {}) => {
+  // fresh: skip the answer cache. regenerate: replace the conversation's last turn (the backend branches from
+  // the checkpoint before it, so memory never holds the question twice).
+  const ask = async (question: string, opts: { fresh?: boolean; regenerate?: boolean } = {}) => {
     if (!chatKey || !tab || busy) return;
     const key = chatKey;
     const forSelection = selectionId !== null;
@@ -403,7 +419,6 @@ export default function App() {
         { id: nextId++, role: 'assistant', text: '', streaming: true, status: 'Thinking…' },
       ],
     }));
-    setInput('');
     setBusy(true);
     const ac = new AbortController();
     abortRef.current = ac;
@@ -414,8 +429,9 @@ export default function App() {
         {
           page_id: pageId,
           question,
-          ...(threads[key] && !opts.newThread ? { thread_id: threads[key] } : {}),
+          ...(threads[key] ? { thread_id: threads[key] } : {}),
           ...(opts.fresh ? { fresh: true } : {}),
+          ...(opts.regenerate ? { regenerate: true } : {}),
         },
         {
           onStatus: (s, waitS) =>
@@ -663,6 +679,34 @@ export default function App() {
       />
     );
 
+  // What the next answer will read, shown at the input (scope visible where you type).
+  const composerContext: ComposerContext | null = selection
+    ? {
+        kind: selection.pasted ? 'pasted' : 'selection',
+        title: selection.pasted ? 'Pasted text' : 'Selection',
+        detail: `${wordCount(selection.text).toLocaleString()} words${selection.truncated ? ' (trimmed)' : ''}`,
+        text: selection.text,
+        status: selection.status,
+        error: selection.error,
+        onRemove: clearSelection,
+        onRetry: () => void sendSelection(selection),
+      }
+    : page.kind === 'ready'
+      ? {
+          kind: page.pdf ? 'pdf' : page.video && !page.video.fallback ? 'video' : 'page',
+          title: page.title || 'This page',
+          detail: page.pdf
+            ? `${page.pdf.pages} page${page.pdf.pages === 1 ? '' : 's'}`
+            : page.video?.durationS
+              ? fmtTime(page.video.durationS)
+              : page.strategy === 'stuff'
+                ? 'whole page'
+                : page.keywordOnly
+                  ? 'keyword search'
+                  : 'semantic search',
+        }
+      : null;
+
   const pageTitle = page.kind === 'ready' ? page.title : page.kind === 'needs_index' ? page.body.title : (tab?.title ?? '');
   const refresh = () => void loadPage(tab, true);
 
@@ -735,13 +779,6 @@ export default function App() {
         />
       )}
 
-      {selection && (
-        <SelectionChip
-          selection={selection}
-          onClear={clearSelection}
-          onRetry={() => void sendSelection(selection)}
-        />
-      )}
 
       {/* Message Scroller (shadcn AI Elements): follows a streaming answer, stops following when the user
           scrolls up, and shows a jump-to-latest button. No scroll anchors: pinning the question to the top
@@ -804,7 +841,13 @@ export default function App() {
 
         {chatKey && messages.length === 0 && (
           <EmptyState
-            suggestions={selectionId ? SELECTION_SUGGESTIONS : SUGGESTIONS}
+            suggestions={
+              selectionId
+                ? starters('selection')
+                : page.kind === 'ready'
+                  ? starters(page.pdf ? 'pdf' : page.video && !page.video.fallback ? 'video' : 'page', page.headings)
+                  : starters('page')
+            }
             title={selectionId ? 'Ask about the selected text' : undefined}
             disabled={busy}
             onPick={(s) => void ask(s)}
@@ -821,7 +864,9 @@ export default function App() {
                 onCite={(n) => void showCitation(m, n)}
                 onFeedback={(v) => void giveFeedback(m, v)}
                 onRetry={m.error && !busy && !m.web ? () => retry(m) : undefined}
-                onFresh={m.done?.cached && !busy ? () => retry(m, true) : undefined}
+                onRegenerate={
+                  !busy && m.done && !m.web && !m.error && m.id === lastAnswerId ? () => retry(m, true) : undefined
+                }
                 onDecide={!busy && m.approval?.status === 'pending' ? (a, q) => void decide(m, a, q) : undefined}
                 pageUrl={page.kind === 'ready' ? page.url : tab?.url}
               />
@@ -837,20 +882,30 @@ export default function App() {
 
       <Composer
         value={input}
+        onChange={setInput}
+        onSubmit={(q) => void ask(q)}
+        onStop={() => abortRef.current?.abort()}
         busy={busy}
         disabled={!chatKey}
+        inputRef={inputRef}
+        context={composerContext}
+        lastQuestion={[...messages].reverse().find((m) => m.role === 'user')?.text}
+        onPasteLong={(text) => {
+          const n = tab ? normalizeSelection(text) : null;
+          if (!tab || !n) return;
+          void sendSelection({ tabId: tab.id, url: tab.url, title: 'Pasted text', text: n.text, truncated: n.truncated, at: Date.now(), pasted: true });
+        }}
         placeholder={
-          selectionId
-            ? 'Ask about the selected text…'
-            : selection?.status === 'loading'
-              ? 'Preparing the selection…'
+          selection?.status === 'loading'
+            ? 'Preparing the text…'
+            : selectionId
+              ? selection?.pasted
+                ? 'Ask about the pasted text…'
+                : 'Ask about the selected text…'
               : page.kind === 'ready'
-                ? 'Ask about this page…'
+                ? `Ask about “${page.title.length > 40 ? `${page.title.slice(0, 38)}…` : page.title || 'this page'}”…`
                 : 'Waiting for the page…'
         }
-        onChange={setInput}
-        onSend={() => void ask(input.trim())}
-        onStop={() => abortRef.current?.abort()}
       />
     </main>
   );
@@ -900,7 +955,7 @@ function PageStatus({ page }: { page: PageState }) {
 type PdfInfo = { pages: number; pagesRead: number; pagesWithText: number; truncated: boolean };
 /** fallback: no transcript was available, so the page's own text (title, description) is used. */
 type VideoInfo = { durationS?: number; language?: string; generated?: boolean; fallback?: 'no_transcript' | 'blocked' };
-type PageExtra = { pdf?: PdfInfo; video?: VideoInfo };
+type PageExtra = { pdf?: PdfInfo; video?: VideoInfo; headings?: string[] };
 type PageRead = { body: PageBody; method: string; extra?: PageExtra };
 
 /** Transcript via the backend; the title comes from YouTube (oEmbed), the tab title can lag behind. */
