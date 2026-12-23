@@ -185,7 +185,7 @@ export function Composer(props: {
 
   return (
     <form
-      className="relative mx-3 mt-1.5 mb-3 flex shrink-0 flex-col gap-1.5"
+      className="reading-column relative mt-1.5 mb-3 flex shrink-0 flex-col gap-1.5"
       onSubmit={(e) => {
         e.preventDefault();
         if (canSend && resolved) submit(resolved, true);

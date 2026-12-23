@@ -11,6 +11,7 @@
    our own backdrop. Same tokens in both themes; only the values change. */
 :root {
   --radius: 0.625rem;
+  --column-width: 720px; /* the reading column's widest (see reading-column) */
   --background: oklch(0.985 0 0);
   --foreground: oklch(0.16 0 0);
   --card: oklch(1 0 0 / 0.62);
@@ -268,6 +269,20 @@
 ::view-transition-new(root) {
   animation: none;
   mix-blend-mode: normal;
+}
+
+/* The reading column: the page chip, notices, the conversation and the input. On a narrow panel it spans the width
+   (less a small margin); on a panel dragged wide it stops at a comfortable width, centred, so the input and the
+   lines of text don't run edge to edge. The header stays full width. */
+@utility reading-column {
+  width: min(100% - 1.5rem, var(--column-width));
+  margin-inline: auto;
+}
+/* the same column for a box with its own 1rem side padding (the conversation): its text lines up with the chip's */
+@utility reading-column-padded {
+  width: 100%;
+  max-width: calc(var(--column-width) + 1.5rem);
+  margin-inline: auto;
 }
 
 /* a full-width bar (header): glass fill, only a bottom edge */

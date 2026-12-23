@@ -197,7 +197,7 @@ function DataPopover(props: { onForget?: () => void }) {
 // ---------------------------------------------------------------- page context
 export function PageChip(props: { title: string; favicon?: string; status: React.ReactNode; onRefresh?: () => void }) {
   return (
-    <div className={cn(glass, 'mx-3 mt-3 flex items-center gap-3 rounded-xl px-3 py-2.5')}>
+    <div className={cn(glass, 'reading-column mt-3 flex items-center gap-3 rounded-xl px-3 py-2.5')}>
       {props.favicon ? (
         <img className="size-[18px] shrink-0 rounded-sm" src={props.favicon} alt="" />
       ) : (
@@ -855,7 +855,7 @@ export type SelectionView = PendingSelection & { status: 'loading' | 'ready' | '
 // ---------------------------------------------------------------- small pieces used by App
 export function Banner({ children }: { children: React.ReactNode }) {
   return (
-    <div className={cn('mx-3 mt-3 flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-xs backdrop-blur-xl', AMBER)}>
+    <div className={cn('reading-column mt-3 flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-xs backdrop-blur-xl', AMBER)}>
       {children}
     </div>
   );
