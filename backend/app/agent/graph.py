@@ -1,9 +1,10 @@
 """The AskThePage agent as a LangGraph state machine (PROJECT_PLAN.md §7).
 
     START → guard → route ─┬─ chitchat ─────────────→ direct_reply ──────────────┐
-                           └─ page_qa / summarize → retrieve → answer → verify ─┬→ finalize → END
-                                             ▲                                  │
-                                             └── unsupported & first attempt ───┘  (wider, hybrid search)
+                           ├─ page_qa / summarize → retrieve → answer → verify ─┬→ finalize → END
+                           │                 ▲                                  │
+                           │                 └── unsupported & first attempt ───┘  (wider, hybrid search)
+                           └─ visual (a screenshot came with the question) → retrieve → vision_answer → finalize
 
 Conversation memory: `messages` (question/answer pairs) is persisted per thread_id by the checkpointer
 (Postgres in production), so follow-ups like "explain it again" work.
@@ -33,6 +34,7 @@ from app.agent.citations import CITE_RE, clean_invisible, extract_citations, ext
 from app.agent.prompts import (
     build_chitchat_messages,
     build_messages,
+    build_vision_messages,
     build_web_messages,
     format_context,
     format_web_results,
@@ -62,6 +64,25 @@ def groq_skip_remaining() -> float:
     return max(0.0, _groq_skip_until - time.monotonic())
 
 
+# Screenshots sent with a question, by thread id, for the duration of that run only. Kept out of the graph state
+# on purpose: the checkpointer stores state in Postgres for conversation memory, and a screenshot of whatever was
+# on screen must not be kept (privacy), nor bloat every checkpoint (~0.5 MB each). One run per thread at a time
+# (the chat endpoint holds a lock), so the thread id is a safe key.
+_screenshots: dict[str, str] = {}
+
+
+def attach_screenshot(thread_id: str, data_url: str) -> None:
+    _screenshots[thread_id] = data_url
+
+
+def detach_screenshot(thread_id: str) -> None:
+    _screenshots.pop(thread_id, None)
+
+
+def _screenshot(config: RunnableConfig) -> str | None:
+    return _screenshots.get((config.get("configurable") or {}).get("thread_id", ""))
+
+
 class RateLimitedError(RuntimeError):
     def __init__(self, retry_after: float) -> None:
         super().__init__(f"Groq rate limit; retry after {retry_after:.0f}s")
@@ -74,7 +95,7 @@ class AgentState(TypedDict, total=False):
     page: dict  # the page record, loaded once by the endpoint (no DB round trip per node)
     question: str
     search_query: str
-    route: str  # page_qa | summarize | chitchat | web | link
+    route: str  # page_qa | summarize | chitchat | web | link | visual
     route_source: str  # rules | llm | fallback
     chunks: list[dict]  # retrieved excerpts (serializable for the checkpointer)
     strategy: str  # stuff | rag | hybrid | keyword | summary
@@ -168,24 +189,31 @@ async def _consume(model, messages, config: RunnableConfig) -> tuple[str, dict]:
     return text, usage
 
 
-async def _stream_llm(model, messages, config: RunnableConfig, node: str) -> tuple[str, dict, str]:
+async def _stream_llm(
+    model, messages, config: RunnableConfig, node: str, model_name: str | None = None
+) -> tuple[str, dict, str]:
     """Stream one answer (tokens reach the client via the graph's 'messages' stream) → (text, usage, model).
     A Groq 429 before any token: a short wait is waited out; a longer one (or a repeat) switches to the
-    fallback model (Gemini) so the user isn't stuck; without a fallback, wait (bounded) or give up."""
+    fallback model (Gemini) so the user isn't stuck; without a fallback, wait (bounded) or give up.
+    model_name: the Groq model behind `model` (default: the answer model). Only the answer model's waits are
+    remembered: each Groq model has its own quota, so the vision model being limited says nothing about it."""
     global _groq_skip_until
     s = get_settings()
-    if groq_skip_remaining() > 0 and llm_helpers.fallback_available():
+    name = model_name or s.answer_model
+    remember = name == s.answer_model
+    if remember and groq_skip_remaining() > 0 and llm_helpers.fallback_available():
         return await _stream_fallback(messages, config, node, groq_skip_remaining(), None)
     for attempt in range(MAX_RATE_LIMIT_WAITS + 1):
         try:
             text, usage = await _consume(model, messages, config)
-            return text, usage, s.answer_model
+            return text, usage, name
         except groq.RateLimitError as e:
             header = e.response.headers.get("retry-after") if e.response is not None else None
             wait = float(header) if header else 10.0
             last = attempt == MAX_RATE_LIMIT_WAITS
             if (wait > QUICK_WAIT_S or last) and llm_helpers.fallback_available():
-                _groq_skip_until = time.monotonic() + min(wait, MAX_SKIP_S)
+                if remember:
+                    _groq_skip_until = time.monotonic() + min(wait, MAX_SKIP_S)
                 return await _stream_fallback(messages, config, node, wait, e)
             if last or wait > MAX_WAIT_S:
                 raise RateLimitedError(wait) from e
@@ -279,9 +307,12 @@ async def guard(state: AgentState) -> dict:
     }
 
 
-async def route(state: AgentState) -> dict:
+async def route(state: AgentState, config: RunnableConfig) -> dict:
     q, history = state["question"], state.get("messages", [])
     decision, source = rule_route(q), "rules"
+    if _screenshot(config) is not None and decision != "chitchat":
+        # the user chose to send what's on screen: answer from it (a "thanks" needs no picture)
+        return {"route": "visual", "route_source": "screenshot"}
     if decision is None:
         try:
             decision, source = await llm_helpers.classify_route(q, history), "llm"
@@ -303,7 +334,7 @@ async def retrieve(state: AgentState) -> dict:
     retry = state.get("attempts", 0) > 0
     query = state.get("search_query") or state["question"]
     history = state.get("messages", [])
-    if not retry and state["route"] == "page_qa" and history and needs_rewrite(state["question"]):
+    if not retry and state["route"] in ("page_qa", "visual") and history and needs_rewrite(state["question"]):
         _status("Understanding the follow-up…", "retrieve")
         try:
             query = await llm_helpers.rewrite_query(state["question"], history)
@@ -315,13 +346,21 @@ async def retrieve(state: AgentState) -> dict:
         _status("Finding the relevant parts of the page…", "retrieve")
     mode = "summary" if state["route"] == "summarize" else "qa"
     ctx = await build_context(page, query, mode=mode, top_k=30 if retry else 20)
-    chunks, guard = await _guard_chunks([asdict(c) for c in ctx.chunks], known=page.metadata.get("injection_scan"))
+    picked, tokens = ctx.chunks, ctx.tokens
+    if state["route"] == "visual":
+        # the screenshot takes 2,048 tokens of the 8K/minute budget: keep the best excerpts that fit the rest
+        budget, picked, tokens = get_settings().vision_context_tokens, [], 0
+        for c in ctx.chunks:
+            if tokens + c.token_count <= budget:
+                picked.append(c)
+                tokens += c.token_count
+    chunks, guard = await _guard_chunks([asdict(c) for c in picked], known=page.metadata.get("injection_scan"))
     return {
         **guard,
         "search_query": query,
         "chunks": chunks,
         "strategy": ctx.strategy,
-        "ctx_tokens": ctx.tokens,
+        "ctx_tokens": tokens,
     }
 
 
@@ -343,6 +382,29 @@ async def answer(state: AgentState, config: RunnableConfig) -> dict:
         llm_helpers.get_chat_model(get_settings().answer_model), msgs, config, "answer"
     )
     return {"answer": text, "usage": usage, "model": model}
+
+
+async def vision_answer(state: AgentState, config: RunnableConfig) -> dict:
+    """Answer from the screenshot plus a few page excerpts, with the vision model. Not verified afterwards: the
+    checker reads text only, so it would call every fact taken from the picture unsupported."""
+    s = get_settings()
+    page = _page(state)
+    image = _screenshot(config)
+    if image is None:  # can't happen through the API (the route needs one); keep the node safe anyway
+        raise RuntimeError("visual route without a screenshot")
+    _status("Looking at the screenshot…", "vision_answer")
+    msgs = build_vision_messages(
+        url=page.url,
+        title=page.title,
+        chunks=[ChunkRecord(**c) for c in state["chunks"]],
+        question=state["question"],
+        image_url=image,
+        history=state.get("messages", []),
+    )
+    text, usage, model = await _stream_llm(
+        llm_helpers.get_chat_model(s.vision_model), msgs, config, "vision_answer", model_name=s.vision_model
+    )
+    return {"answer": text, "usage": usage, "model": model, "verdict": "skipped"}
 
 
 async def verify(state: AgentState) -> dict:
@@ -579,6 +641,10 @@ def _after_search(state: AgentState) -> str:
     return "answer_web" if state.get("web_results") else "finalize_web"
 
 
+def _after_retrieve(state: AgentState) -> str:
+    return "vision_answer" if state["route"] == "visual" else "answer"
+
+
 def _after_verify(state: AgentState) -> str:
     return "retrieve" if state.get("retry") else "finalize"
 
@@ -590,6 +656,7 @@ def build_graph(checkpointer: Any):
     g.add_node("retrieve", retrieve)
     g.add_node("answer", answer)
     g.add_node("verify", verify)
+    g.add_node("vision_answer", vision_answer)
     g.add_node("direct_reply", direct_reply)
     g.add_node("finalize", finalize)
     g.add_node("plan_search", plan_search)
@@ -604,7 +671,8 @@ def build_graph(checkpointer: Any):
     g.add_conditional_edges(
         "route", _after_route, {"direct_reply": "direct_reply", "retrieve": "retrieve", "plan_search": "plan_search"}
     )
-    g.add_edge("retrieve", "answer")
+    g.add_conditional_edges("retrieve", _after_retrieve, {"answer": "answer", "vision_answer": "vision_answer"})
+    g.add_edge("vision_answer", "finalize")
     g.add_edge("answer", "verify")
     g.add_conditional_edges("verify", _after_verify, {"retrieve": "retrieve", "finalize": "finalize"})
     g.add_edge("direct_reply", "finalize")

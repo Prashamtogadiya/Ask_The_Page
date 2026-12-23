@@ -25,6 +25,10 @@ log = logging.getLogger("askthepage.llm")
 
 def _groq_chat(model: str | None = None, max_tokens: int | None = None) -> BaseChatModel:
     s = get_settings()
+    extra = {}
+    if (model or s.answer_model) == s.vision_model:
+        # Qwen thinks out loud in the answer text unless told otherwise; gpt-oss rejects this parameter
+        extra["reasoning_format"] = "hidden"
     return ChatGroq(
         model=model or s.answer_model,
         api_key=s.groq_api_key.get_secret_value() if s.groq_api_key else None,
@@ -32,6 +36,7 @@ def _groq_chat(model: str | None = None, max_tokens: int | None = None) -> BaseC
         max_tokens=max_tokens or s.max_output_tokens,
         max_retries=0,  # 429s are handled by the caller, which tells the user it is waiting
         timeout=60,
+        **extra,
     )
 
 

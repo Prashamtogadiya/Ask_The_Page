@@ -7,23 +7,25 @@ and awaiting_approval (true when the agent paused for a web-search approval → 
 """
 
 import asyncio
+import base64
+import binascii
 import dataclasses
 import logging
 import time
 import uuid
-from collections.abc import AsyncIterable
+from collections.abc import AsyncGenerator, AsyncIterable
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.types import Command
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app import observability
 from app.agent import answer_cache
 from app.agent.citations import strip_all_citations
-from app.agent.graph import STREAM_TAG, RateLimitedError, get_graph
+from app.agent.graph import STREAM_TAG, RateLimitedError, attach_screenshot, detach_screenshot, get_graph
 from app.agent.llm import chunk_text
 from app.agent.prompts import PROMPT_VERSION
 from app.api.deps import verify_token
@@ -38,12 +40,44 @@ router = APIRouter(prefix="/v1", tags=["chat"], dependencies=[Depends(verify_tok
 _thread_locks: dict[str, asyncio.Lock] = {}
 
 
+# the image types a browser screenshot comes as, and how each file starts
+_IMAGE_MAGIC = {"jpeg": (b"\xff\xd8\xff",), "png": (b"\x89PNG\r\n\x1a\n",), "webp": (b"RIFF",)}
+_DATA_URL_PREFIX = "data:image/"
+
+
+def check_screenshot(value: str) -> str:
+    """A screenshot must be a base64 data URL of a JPEG, PNG or WebP image under the size limit, whose bytes
+    really are that kind of image. Returns it unchanged; raises ValueError (→ 422) otherwise."""
+    head, sep, data = value.partition(";base64,")
+    kind = head.removeprefix(_DATA_URL_PREFIX)
+    if not sep or not head.startswith(_DATA_URL_PREFIX) or kind not in _IMAGE_MAGIC:
+        raise ValueError("screenshot must be a base64 data URL of a JPEG, PNG or WebP image")
+    if len(data) > get_settings().max_screenshot_bytes * 4 // 3 + 4:  # cheap check before decoding
+        raise ValueError("screenshot is too large")
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError("screenshot is not valid base64") from None
+    if not raw or len(raw) > get_settings().max_screenshot_bytes:
+        raise ValueError("screenshot is empty or too large")
+    if not raw.startswith(_IMAGE_MAGIC[kind]) or (kind == "webp" and raw[8:12] != b"WEBP"):
+        raise ValueError(f"screenshot is not a {kind.upper()} image")
+    return value
+
+
 class ChatRequest(BaseModel):
     page_id: str = Field(max_length=64)
     question: str = Field(min_length=1, max_length=2000)
     thread_id: str | None = Field(default=None, max_length=128)  # conversation memory; new one if omitted
     fresh: bool = False  # skip the answer cache (the user asked for a fresh answer)
     regenerate: bool = False  # replace the conversation's last turn (branch from the checkpoint before it)
+    # what's on the user's screen, as a data URL (week 7): sent only when they choose to include it
+    screenshot: str | None = Field(default=None, max_length=5_000_000)
+
+    @field_validator("screenshot")
+    @classmethod
+    def _valid_screenshot(cls, v: str | None) -> str | None:
+        return None if v is None else check_screenshot(v)
 
 
 class ResumeRequest(BaseModel):
@@ -79,8 +113,27 @@ async def _run(
     trace_id: str | None,
     cache: tuple[str, str] | None = None,
     run_config: dict | None = None,  # e.g. a checkpoint to branch from (regenerate); state is read from `config`
+    screenshot: str | None = None,
 ) -> AsyncIterable[ServerSentEvent]:
-    """Stream one graph run (a new question, or a resume after an approval) as SSE events."""
+    """Stream one graph run (a new question, or a resume after an approval) as SSE events. A screenshot is
+    held for this run only (it runs inside the conversation's lock) and dropped when it ends, however it ends."""
+    if screenshot:
+        attach_screenshot(thread_id, screenshot)
+    try:
+        async for ev in _run_graph(graph_input, config, thread_id, trace_id, cache, run_config):
+            yield ev
+    finally:
+        detach_screenshot(thread_id)
+
+
+async def _run_graph(
+    graph_input: Any,
+    config: dict,
+    thread_id: str,
+    trace_id: str | None,
+    cache: tuple[str, str] | None,
+    run_config: dict | None,
+) -> AsyncIterable[ServerSentEvent]:
     s = get_settings()
     t0 = time.perf_counter()
     graph = get_graph()
@@ -165,14 +218,20 @@ async def _run(
     )
 
 
-async def _locked(thread_id: str, events: AsyncIterable[ServerSentEvent]) -> AsyncIterable[ServerSentEvent]:
+async def _locked(thread_id: str, events: AsyncGenerator[ServerSentEvent]) -> AsyncIterable[ServerSentEvent]:
     lock = _thread_locks.setdefault(thread_id, asyncio.Lock())
     if lock.locked():
+        await events.aclose()  # never started: nothing to clean up, but don't leave it pending
         yield _error("busy", "This conversation is still answering; wait for it to finish.")
         return
     async with lock:
-        async for ev in events:
-            yield ev
+        try:
+            async for ev in events:
+                yield ev
+        finally:
+            # the client went away mid-answer: close the run now (its cleanup, e.g. dropping a screenshot,
+            # runs here inside the lock, not whenever the garbage collector gets to it)
+            await events.aclose()
     if not lock.locked():
         _thread_locks.pop(thread_id, None)
 
@@ -195,7 +254,7 @@ async def chat(req: ChatRequest) -> AsyncIterable[ServerSentEvent]:
             thread_id = str(uuid.uuid4())
             config, trace_id = _config(thread_id, req.page_id, "chat")
     cache = None
-    if s.answer_cache_enabled:
+    if s.answer_cache_enabled and not req.screenshot:  # an answer about a screenshot is never cached or replayed
         first = req.thread_id is None or not (await get_graph().aget_state(config)).values.get("messages")
         if first:  # follow-ups depend on the conversation: never cached
             key = answer_cache.cache_key(page, req.question)
@@ -207,7 +266,8 @@ async def chat(req: ChatRequest) -> AsyncIterable[ServerSentEvent]:
                     yield ev
                 return
     graph_input = {"page_id": req.page_id, "page": dataclasses.asdict(page), "question": req.question}
-    async for ev in _locked(thread_id, _run(graph_input, config, thread_id, trace_id, cache, run_config)):
+    run = _run(graph_input, config, thread_id, trace_id, cache, run_config, screenshot=req.screenshot)
+    async for ev in _locked(thread_id, run):
         yield ev
 
 
