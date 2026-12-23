@@ -25,7 +25,10 @@ export function starters(kind: StarterKind, headings: string[] = []): string[] {
   if (kind === 'selection') return ['Explain this simply', 'Summarize this', 'What are the key points?'];
   if (kind === 'video') return ['Summarize the video', 'What are the key moments?', 'Explain it simply'];
   const base = kind === 'pdf' ? ['What is this document about?', 'Summarize the main findings'] : ['Summarize this page'];
-  const fromHeadings = headings.slice(0, 2).map((h) => `What does it say about “${h}”?`);
+  const fromHeadings = headings
+    .filter((h) => h.length <= 28) // the question has to fit one line of the input
+    .slice(0, 2)
+    .map((h) => `What does it say about “${h}”?`);
   const fill = ['What are the key points?', 'Explain it simply', 'Make a table of the main facts'];
   return [...base, ...fromHeadings, ...fill].slice(0, 4);
 }

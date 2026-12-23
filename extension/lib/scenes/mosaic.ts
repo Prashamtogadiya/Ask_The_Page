@@ -177,6 +177,11 @@ class Swimmer implements Actor {
   private readonly phase: number;
   private readonly still: boolean;
 
+  /** Head position, for tests. */
+  get head() {
+    return { x: this.x, y: this.y };
+  }
+
   /** pose: fixed position/heading and no tail wave (the preview tool uses it to judge a silhouette). */
   constructor(
     w: World,
@@ -197,7 +202,8 @@ class Swimmer implements Actor {
   }
 
   private pickTarget(w: World) {
-    this.target = { x: between(w.rand, -w.w * 0.2, w.w * 1.2), y: between(w.rand, -w.h * 0.05, w.h * 1.05) };
+    // targets stay inside the panel; the body's length and the turn's arc still carry it past the edges now and then
+    this.target = { x: between(w.rand, w.w * 0.15, w.w * 0.85), y: between(w.rand, w.h * 0.1, w.h * 0.9) };
     this.retarget = between(w.rand, 5, 10);
   }
 
@@ -326,7 +332,7 @@ export const shark = (w: World, scale: number, pose?: { x: number; y: number; an
   const L = Math.min(w.w * 0.85, 360) * scale;
   return new Swimmer(
     w,
-    { length: L, samples: sharkSamples(L), speed: [34, 48], turnRadius: 150, wave: { amp: L * 0.075, freq: 4.2 }, sideView: true, look: SHARK_LOOK },
+    { length: L, samples: sharkSamples(L), speed: [62, 84], turnRadius: 130, wave: { amp: L * 0.075, freq: 4.2 }, sideView: true, look: SHARK_LOOK },
     pose,
   );
 };
@@ -386,8 +392,8 @@ const koi = (w: World, scale: number) => {
   return new Swimmer(w, {
     length: L,
     samples: koiSamples(L, w.rand),
-    speed: [42, 62],
-    turnRadius: 70,
+    speed: [80, 110],
+    turnRadius: 90,
     wave: { amp: L * 0.11, freq: 5.5 },
     sideView: false,
     look: KOI_LOOK,
@@ -485,8 +491,8 @@ const whale = (w: World, scale: number) => {
   return new Swimmer(w, {
     length: L,
     samples: whaleSamples(L),
-    speed: [20, 28],
-    turnRadius: 320,
+    speed: [38, 50],
+    turnRadius: 170,
     wave: { amp: L * 0.05, freq: 1.8 },
     sideView: true,
     look: WHALE_LOOK,
@@ -524,9 +530,9 @@ class Jellyfish implements Actor {
   }
   update(dt: number, w: World) {
     const slow = 1 - 0.65 * w.calm;
-    this.phase += dt * 2.1 * slow;
+    this.phase += dt * 3 * slow;
     const thrust = Math.max(0, Math.sin(this.phase)); // the bell contracts → a push upward
-    this.y -= (6 + 34 * thrust) * dt * slow;
+    this.y -= (10 + 60 * thrust) * dt * slow;
     this.x += Math.sin(w.t * 0.3 + this.sway) * 6 * dt * slow;
     if (this.y < -this.size * 4.5) this.reset(w, false);
   }
@@ -584,7 +590,7 @@ class Drift implements Actor {
     this.x = edge ? (w.rand() < 0.5 ? between(w.rand, 0, w.w * 0.2) : between(w.rand, w.w * 0.8, w.w)) : between(w.rand, 0, w.w);
     this.y = anywhere ? between(w.rand, 0, w.h) : this.down ? -6 : w.h + 6;
     this.vx = between(w.rand, -3, 3);
-    this.vy = (this.down ? 1 : -1) * between(w.rand, 3, 9);
+    this.vy = (this.down ? 1 : -1) * between(w.rand, 6, 16);
     this.ch = pick(w.rand, ['-', '-', '--', '.', '·']);
   }
   update(dt: number, w: World) {

@@ -714,6 +714,12 @@ export default function App() {
   const pageTitle = page.kind === 'ready' ? page.title : page.kind === 'needs_index' ? page.body.title : (tab?.title ?? '');
   const refresh = () => void loadPage(tab, true);
 
+  const suggestions = selectionId
+    ? starters('selection')
+    : page.kind === 'ready'
+      ? starters(page.pdf ? 'pdf' : page.video && !page.video.fallback ? 'video' : 'page', page.headings)
+      : starters('page');
+
   return (
     <main className="flex h-screen flex-col">
       <SceneCanvas theme={theme} calm={messages.length > 0} />
@@ -846,15 +852,10 @@ export default function App() {
           />
         )}
 
-        {chatKey && messages.length === 0 && (
+        {/* animated themes keep the empty panel for the art: the suggestions live in the input instead */}
+        {chatKey && messages.length === 0 && theme === 'plain' && (
           <EmptyState
-            suggestions={
-              selectionId
-                ? starters('selection')
-                : page.kind === 'ready'
-                  ? starters(page.pdf ? 'pdf' : page.video && !page.video.fallback ? 'video' : 'page', page.headings)
-                  : starters('page')
-            }
+            suggestions={suggestions}
             title={selectionId ? 'Ask about the selected text' : undefined}
             disabled={busy}
             onPick={(s) => void ask(s)}
@@ -897,6 +898,7 @@ export default function App() {
         inputRef={inputRef}
         context={composerContext}
         lastQuestion={[...messages].reverse().find((m) => m.role === 'user')?.text}
+        hints={chatKey && messages.length === 0 ? suggestions : undefined}
         onPasteLong={(text) => {
           const n = tab ? normalizeSelection(text) : null;
           if (!tab || !n) return;

@@ -101,7 +101,7 @@ export function run(canvas: HTMLCanvasElement, scene: Scene, opts: { animate: bo
   let raf = 0;
   let last = 0;
   let stopped = false;
-  const minFrame = 1000 / (opts.fps ?? 20);
+  const minFrame = 1000 / (opts.fps ?? 30);
 
   const resize = () => {
     const dpr = Math.min(window.devicePixelRatio || 1, 3);

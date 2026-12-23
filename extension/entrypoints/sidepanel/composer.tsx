@@ -115,6 +115,8 @@ function ContextChip({ ctx }: { ctx: ComposerContext }) {
   );
 }
 
+const HINT_MS = 4500; // how long each suggestion stays in the placeholder
+
 export function Composer(props: {
   value: string;
   onChange: (v: string) => void;
@@ -127,6 +129,8 @@ export function Composer(props: {
   inputRef: RefObject<HTMLTextAreaElement | null>;
   lastQuestion?: string;
   onPasteLong?: (text: string) => void;
+  /** Suggested questions: they rotate in the empty input's placeholder, and Tab fills the one shown in. */
+  hints?: string[];
 }) {
   const ref = props.inputRef;
   const [menuIndex, setMenuIndex] = useState(0);
@@ -147,6 +151,19 @@ export function Composer(props: {
     setMultiline(el.scrollHeight > ONE_LINE_PX); // a long question grows the pill and softens its corners
   }, [props.value, ref]);
   useEffect(() => setMenuIndex(0), [menu.length]);
+
+  // Rotating suggestions: the placeholder first says what the input is for, then cycles the hints.
+  const hints = props.hints ?? [];
+  const hintKey = hints.join('\n');
+  const [hintAt, setHintAt] = useState(-1); // -1 = the plain placeholder
+  const idle = !props.value && !props.disabled && !props.busy && hints.length > 0;
+  useEffect(() => setHintAt(-1), [hintKey]);
+  useEffect(() => {
+    if (!idle) return;
+    const id = setInterval(() => setHintAt((i) => (i + 1) % hints.length), HINT_MS);
+    return () => clearInterval(id);
+  }, [idle, hints.length]);
+  const hint = idle && hintAt >= 0 ? hints[hintAt % hints.length] : undefined;
   useEffect(() => setMenuDismissed(false), [props.value === '']);
 
   const submit = (text: string, clearInput = false) => {
@@ -201,7 +218,8 @@ export function Composer(props: {
       {/* toolbar: what the answer will read, and quick actions */}
       <div className="flex min-w-0 items-center gap-2">
         <div className="min-w-0 flex-1">{props.context && <ContextChip ctx={props.context} />}</div>
-        <div className="flex shrink-0 items-center">
+        {/* frosted, so the icons stay readable when the theme's art passes behind them */}
+        <div className={cn(glass, 'flex shrink-0 items-center rounded-full px-0.5')}>
           {COMMANDS.map((c) => {
             const Icon = COMMAND_ICON[c.id];
             return (
@@ -212,7 +230,7 @@ export function Composer(props: {
                     disabled={props.disabled || props.busy}
                     onClick={() => runCommand(c)}
                     aria-label={c.label}
-                    className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-[var(--glass-bg)] hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+                    className="grid size-7 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
                   >
                     <Icon className="size-[15px]" />
                   </button>
@@ -240,7 +258,7 @@ export function Composer(props: {
           ref={ref}
           rows={1}
           value={props.value}
-          placeholder={props.placeholder}
+          placeholder={hint ? `Try: ${hint}` : props.placeholder}
           disabled={props.disabled}
           aria-label="Ask a question"
           onChange={(e) => props.onChange(e.target.value)}
@@ -275,6 +293,11 @@ export function Composer(props: {
               props.onStop();
               return;
             }
+            if (e.key === 'Tab' && !e.shiftKey && hint && !props.value) {
+              e.preventDefault(); // take the suggestion; the next Tab moves focus on as usual
+              props.onChange(hint);
+              return;
+            }
             if (e.key === 'ArrowUp' && !props.value && props.lastQuestion) {
               e.preventDefault(); // edit the last question, like a terminal
               props.onChange(props.lastQuestion);
@@ -285,8 +308,13 @@ export function Composer(props: {
               if (canSend && resolved) submit(resolved, true);
             }
           }}
-          className="max-h-[132px] min-h-8 flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-5 outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
+          className="max-h-[132px] min-h-8 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-5 outline-none placeholder:truncate placeholder:text-muted-foreground disabled:cursor-not-allowed"
         />
+        {hint && (
+          <kbd className="mb-2 self-end rounded border border-border px-1 font-sans text-[10px] leading-4 text-muted-foreground" title="Press Tab to use this suggestion">
+            Tab
+          </kbd>
+        )}
         {props.value.length >= COUNTER_FROM && (
           <span className={cn('self-center text-[11px] tabular-nums', tooLong ? 'text-destructive' : 'text-muted-foreground')}>
             {props.value.length.toLocaleString()}/{MAX_QUESTION_CHARS.toLocaleString()}

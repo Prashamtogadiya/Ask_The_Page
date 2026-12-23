@@ -14,6 +14,7 @@ applyTheme(theme);
 const cites = [{ id: 'c54', chunk_no: 54, heading_path: 'War > Surrender', quote: 'The Instrument of Surrender was signed on 16 December 1971.' }];
 
 const params = new URLSearchParams(location.search);
+const empty = params.has('empty'); // the panel before the first question
 const bare = params.has('bare'); // the scene alone (to judge the art)
 if (params.has('pose')) {
   // still sharks, straight, no tail wave: judge the silhouette itself
@@ -37,18 +38,24 @@ if (params.has('pose')) {
 } else createRoot(document.getElementById('root')!).render(
   <TooltipProvider>
     <main className="flex h-screen flex-col">
-      <SceneCanvas theme={theme} calm={params.has('calm')} />
+      <SceneCanvas theme={theme} calm={!empty} />
       <Header backendOk canReset onNewChat={() => {}} theme={theme} onTheme={() => {}} />
       <PageChip title="Large language model" status={<span><span className="font-medium text-success">Ready</span> · 12,046 tokens · semantic search</span>} onRefresh={() => {}} />
       <section className="scene-text flex flex-1 flex-col gap-5 overflow-hidden px-4 py-4">
-        <EmptyState suggestions={starters('page', ['History', 'Training cost'])} disabled={false} onPick={() => {}} />
-        <UserMessage text="What does the page say about scaling laws?" />
-        <AssistantMessage onCite={() => {}} onFeedback={() => {}} msg={{ id: 1, role: 'assistant', citations: cites,
-          text: 'Larger models trained on **more data** keep improving in a predictable way [c54].\n\n- **Compute** and **data** should grow together.\n- Returns diminish but don\'t stop.' }} />
+        {empty ? (
+          theme === 'plain' && <EmptyState suggestions={starters('page', ['History', 'Training cost'])} disabled={false} onPick={() => {}} />
+        ) : (
+          <>
+            <UserMessage text="What does the page say about scaling laws?" />
+            <AssistantMessage onCite={() => {}} onFeedback={() => {}} msg={{ id: 1, role: 'assistant', citations: cites,
+              text: 'Larger models trained on **more data** keep improving in a predictable way [c54].\n\n- **Compute** and **data** should grow together.\n- Returns diminish but don\'t stop.' }} />
+          </>
+        )}
       </section>
       <Composer value="" onChange={() => {}} onSubmit={() => {}} onStop={() => {}} busy={false} disabled={false}
         placeholder="Ask about “Large language model”…" inputRef={{ current: null }}
-        context={{ kind: 'page', title: 'Large language model', detail: 'semantic search' }} />
+        context={{ kind: 'page', title: 'Large language model', detail: 'semantic search' }}
+        hints={empty ? starters('page', ['History', 'Training cost']) : undefined} />
     </main>
   </TooltipProvider>,
 );
