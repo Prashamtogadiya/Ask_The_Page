@@ -330,23 +330,38 @@ async def guard(state: AgentState) -> dict:
 async def route(state: AgentState, config: RunnableConfig) -> dict:
     q, history = state["question"], state.get("messages", [])
     decision, source = rule_route(q), "rules"
-    if _screenshot(config) is not None and decision != "chitchat":
-        # the user chose to send what's on screen: answer from it (a "thanks" needs no picture)
+    shot = _screenshot(config) is not None
+    if decision == "link" and _same_page(first_url(q) or "", _page(state).url):
+        decision = "page_qa"  # a link to the page that's already open: answer from it
+    if decision == "web" and shot and not web_search_available():
+        decision = "page_qa"  # no web search here: answer from the screenshot instead
+    if shot and decision not in ("chitchat", "web", "link"):
+        # the user chose to send what's on screen: answer from it. A "thanks" needs no picture, and an explicit
+        # "search the web for…" or another page's link is a different request: those go their own way.
         return {"route": "visual", "route_source": "screenshot"}
+    warnings = []
+    if shot and decision in ("web", "link"):
+        warnings.append(SCREENSHOT_UNUSED)
     if decision is None:
         try:
             decision, source = await llm_helpers.classify_route(q, history), "llm"
         except Exception as e:  # router must never block answering
             log.warning("router LLM failed (%s); defaulting to page_qa", type(e).__name__)
             decision, source = "page_qa", "fallback"
-    if decision == "link":
-        url = first_url(q) or ""
-        if url.split("#")[0].rstrip("/") == _page(state).url.split("#")[0].rstrip("/"):
-            decision = "page_qa"  # a link to the page that's already open: answer from it
+    if decision == "link" and _same_page(first_url(q) or "", _page(state).url):
+        decision = "page_qa"
     if decision == "web" and not web_search_available():
-        warning = {"type": "web_unavailable", "message": "Web search isn't set up, so this answer uses the page only."}
-        return {"route": "page_qa", "route_source": source, "warnings": [warning]}
-    return {"route": decision, "route_source": source}
+        warnings.append(WEB_UNAVAILABLE)
+        decision = "page_qa"
+    return {"route": decision, "route_source": source, **({"warnings": warnings} if warnings else {})}
+
+
+SCREENSHOT_UNUSED = {"type": "screenshot_unused", "message": "The screenshot isn't used for web searches or links."}
+WEB_UNAVAILABLE = {"type": "web_unavailable", "message": "Web search isn't set up, so this answer uses the page only."}
+
+
+def _same_page(a: str, b: str) -> bool:
+    return bool(a) and a.split("#")[0].rstrip("/") == b.split("#")[0].rstrip("/")
 
 
 async def retrieve(state: AgentState) -> dict:

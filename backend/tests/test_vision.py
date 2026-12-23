@@ -226,3 +226,28 @@ def test_images_are_masked_out_of_any_trace_data():
     out = mask(data=data)
     assert out["input"][0]["image_url"]["url"] == "[image not traced]"
     assert out["input"][1] == "see [image not traced] here"
+
+
+def test_an_explicit_web_search_or_link_wins_over_the_screenshot(client, auth, fake_llm, monkeypatch):
+    # "search the web for…" or another page's link is its own request: it goes its own way, and the user is told
+    # the picture went unused (the screenshot still never stays: it is dropped when the run ends)
+    monkeypatch.setattr(get_settings(), "web_search_enabled", True)
+    monkeypatch.setattr("app.agent.graph.web_search_available", lambda: True)
+    pid = ingest(client, auth)
+    asks = [("Search the web for pgvector 0.8", "web_search"), ("What does https://good.com/guide say?", "fetch_link")]
+    for q, kind in asks:
+        events = parse_sse(ask(client, auth, pid, q, JPEG).text)
+        assert dict(events)["approval_required"]["kind"] == kind
+        warnings = [d for n, d in events if n == "warning"]
+        assert [w["type"] for w in warnings] == ["screenshot_unused"]
+        assert len(fake_llm) == 0
+    assert graph_module._screenshots == {}
+
+
+def test_web_search_off_or_a_link_to_this_page_uses_the_screenshot(client, auth, fake_llm, monkeypatch):
+    monkeypatch.setattr("app.agent.graph.web_search_available", lambda: False)
+    pid = ingest(client, auth)
+    for q in ["Search the web for what this chart means", f"what does {SMALL['url']}#req show?"]:
+        events = parse_sse(ask(client, auth, pid, q, JPEG).text)
+        assert dict(events)["done"]["route"] == "visual"
+        assert not [d for n, d in events if n == "warning"]  # nothing to explain: the picture answered it
