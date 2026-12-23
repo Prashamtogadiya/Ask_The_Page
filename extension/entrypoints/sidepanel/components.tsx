@@ -42,7 +42,7 @@ export function Header(props: {
   onNewChat: () => void;
   onForget?: () => void; // set when the open page (or selection) is stored on the server
   theme: ThemeId;
-  onTheme: (id: ThemeId) => void;
+  onTheme: (id: ThemeId, from?: { x: number; y: number }) => void;
 }) {
   const { backendOk } = props;
   const label = backendOk ? 'Backend connected' : backendOk === false ? 'Backend offline' : 'Checking backend…';
@@ -93,7 +93,7 @@ const DATA_FLOWS: [string, string][] = [
 ];
 
 /** Theme picker: palette swatches with a one-line description of each animated scene. */
-function ThemePicker(props: { theme: ThemeId; onTheme: (id: ThemeId) => void }) {
+function ThemePicker(props: { theme: ThemeId; onTheme: (id: ThemeId, from?: { x: number; y: number }) => void }) {
   return (
     <Popover>
       <Tooltip>
@@ -112,7 +112,11 @@ function ThemePicker(props: { theme: ThemeId; onTheme: (id: ThemeId) => void }) 
           <button
             key={t.id}
             type="button"
-            onClick={() => props.onTheme(t.id)}
+            onClick={(e) => {
+              // the new theme opens from the swatch you picked (keyboard: its centre too)
+              const r = e.currentTarget.querySelector('span')!.getBoundingClientRect();
+              props.onTheme(t.id, { x: r.left + r.width / 2, y: r.top + r.height / 2 });
+            }}
             className={cn(
               'flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-accent',
               props.theme === t.id && 'bg-accent',
@@ -869,9 +873,15 @@ export function Notice(props: { title: string; description?: string; action?: Re
   );
 }
 
-export function EmptyState(props: { suggestions: string[]; title?: string; disabled: boolean; onPick: (s: string) => void }) {
+export function EmptyState(props: {
+  suggestions: string[];
+  title?: string;
+  disabled: boolean;
+  onPick: (s: string) => void;
+  className?: string;
+}) {
   return (
-    <div className="mt-8 flex flex-col items-center gap-3 text-center">
+    <div className={cn('mt-8 flex flex-col items-center gap-3 text-center', props.className)}>
       <div className={cn(glass, 'grid size-10 place-items-center rounded-xl')}>
         <Sparkles className="size-5 text-brand" />
       </div>

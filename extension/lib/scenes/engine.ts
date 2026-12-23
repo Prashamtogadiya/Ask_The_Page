@@ -150,6 +150,7 @@ export function run(canvas: HTMLCanvasElement, scene: Scene, opts: { animate: bo
   ro.observe(canvas);
   resize();
   if (opts.animate) {
+    frame(0); // the first frame now, not a frame later: a theme change's snapshot already shows the new scene
     raf = requestAnimationFrame(loop);
   } else {
     // a still, settled frame: advance the scene a few seconds without drawing in between

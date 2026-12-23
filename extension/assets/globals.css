@@ -36,6 +36,11 @@
   --glass-edge: oklch(1 0 0 / 0.8);
   --glass-shadow: 0 1px 1px oklch(0 0 0 / 0.04), 0 10px 28px -14px oklch(0 0 0 / 0.22);
   --shine: oklch(1 0 0 / 1); /* the composer's top rim: pure light */
+  /* the input's border: Plain keeps a still rim of light; animated themes flow their own colours around it */
+  --flow: linear-gradient(180deg, var(--shine) 0%, transparent 50%);
+  --flow-size: 100% 100%;
+  --flow-move: none;
+  --flow-glow: 0;
   /* neutral frosted backdrop: colourless light and shade (chroma 0) + grain (body::before) */
   --backdrop:
     radial-gradient(90% 40% at 0% 0%, oklch(1 0 0 / 0.95), transparent 70%),
@@ -84,6 +89,11 @@
 /* ---- Themes (data-theme on <html>, set by lib/theme.ts). Plain = :root above. Ember and Night also get
    .dark, so they start from the dark tokens and override. The animated scenes are drawn on a canvas. ---- */
 [data-theme="sharks"] {
+  /* the wake's teal, the sharks' lavender steel and warm taupe */
+  --flow: linear-gradient(90deg, #4fa89a, #8a7fd0, #b39a74, #6f8fc0, #4fa89a);
+  --flow-size: 200% 100%;
+  --flow-move: flow 7s linear infinite;
+  --flow-glow: 0.35;
   --halo: #fefefe; /* soft glow behind text, so it stays crisp over the moving art */
   /* near-monochrome like the mosaic: Plain's neutral tokens, pure white paper, the grid is the texture */
   --backdrop: #fefefe;
@@ -99,6 +109,11 @@
 }
 
 [data-theme="koi"] {
+  /* koi orange, cream, the pond's green */
+  --flow: linear-gradient(90deg, #f07a3c, #f6dcc0, #5f9a78, #f2a15c, #f07a3c);
+  --flow-size: 200% 100%;
+  --flow-move: flow 7s linear infinite;
+  --flow-glow: 0.3;
   --halo: #e8f1ec; /* soft glow behind text, so it stays crisp over the moving art */
   --background: oklch(0.95 0.015 160);
   --foreground: oklch(0.24 0.03 165);
@@ -130,6 +145,11 @@
 }
 
 [data-theme="jellyfish"] {
+  /* the jellies' glow: amber, coral, rose */
+  --flow: linear-gradient(90deg, #ffc478, #ff7a59, #e2607e, #ffb067, #ffc478);
+  --flow-size: 200% 100%;
+  --flow-move: flow 7s linear infinite;
+  --flow-glow: 0.45;
   --halo: #0d0c10;
   --background: oklch(0.15 0.005 60);
   --foreground: oklch(0.95 0.01 70);
@@ -156,6 +176,11 @@
 }
 
 [data-theme="whales"] {
+  /* deep blue, pale fin white, krill blue */
+  --flow: linear-gradient(90deg, #5d9be0, #d6e2ec, #7fa6d6, #9ec3ee, #5d9be0);
+  --flow-size: 200% 100%;
+  --flow-move: flow 7s linear infinite;
+  --flow-glow: 0.45;
   --halo: #0b1a2e;
   --background: oklch(0.2 0.045 250);
   --foreground: oklch(0.95 0.02 270);
@@ -194,21 +219,55 @@
   backdrop-filter: blur(24px) saturate(1.2);
 }
 
-/* A rim that catches the light: a 1px gradient border, bright at the top and gone by the middle. */
-@utility shine-rim {
+/* The input's border: a 1.5px ring that flows with the theme's colours (Plain: a still rim of light), and a faint
+   glow of the same colours just under it. The gradient is two copies wide and repeats, so moving it by one copy
+   loops seamlessly. Under "reduce motion" it stays still. */
+@utility shine-border {
   position: relative;
   &::before {
     content: "";
     position: absolute;
     inset: -1px;
-    padding: 1px;
+    padding: 1.5px;
     border-radius: inherit;
-    background: linear-gradient(180deg, var(--shine) 0%, transparent 50%);
+    background: var(--flow);
+    background-size: var(--flow-size);
+    background-repeat: repeat-x;
+    animation: var(--flow-move);
     -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
     -webkit-mask-composite: xor;
     mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
     pointer-events: none;
   }
+  &::after {
+    content: "";
+    position: absolute;
+    left: 12%;
+    right: 12%;
+    bottom: -7px;
+    height: 14px;
+    z-index: -1;
+    border-radius: 999px;
+    background: var(--flow);
+    background-size: var(--flow-size);
+    background-repeat: repeat-x;
+    animation: var(--flow-move);
+    filter: blur(10px);
+    opacity: var(--flow-glow);
+    pointer-events: none;
+  }
+}
+@keyframes flow { to { background-position-x: 200%; } }
+@media (prefers-reduced-motion: reduce) {
+  .shine-border::before, .shine-border::after { animation: none; }
+}
+
+/* Changing theme: the new one opens as a circle from where you picked it (lib/theme.ts runs the View Transition
+   and animates the clip). The browser's default cross-fade is turned off so only the circle moves. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
 }
 
 /* a full-width bar (header): glass fill, only a bottom edge */

@@ -1,5 +1,5 @@
 // The animated theme background: one canvas behind the whole panel. Still frame under "reduce motion".
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type Runner, run } from '@/lib/scenes/engine';
 import { prefersReducedMotion, type ThemeId, themeMeta } from '@/lib/theme';
 
@@ -15,7 +15,9 @@ export function SceneCanvas({ theme, calm = false }: { theme: ThemeId; calm?: bo
     return () => mq.removeEventListener('change', onChange);
   }, []);
   const make = themeMeta(theme).scene;
-  useEffect(() => {
+  // a layout effect: the new scene's first frame is drawn in the same commit as the theme change (the theme
+  // reveal's snapshot is taken right after it)
+  useLayoutEffect(() => {
     if (!ref.current || !make) return;
     const r = run(ref.current, make(), { animate: !still });
     r.setCalm(calm);

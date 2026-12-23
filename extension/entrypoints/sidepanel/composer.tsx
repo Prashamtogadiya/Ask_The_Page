@@ -1,5 +1,5 @@
 // The composer. Context chip + quick actions sit in a slim toolbar above a single-line pill input with a
-// light-catching top rim. Patterns (Shape of AI): scope visible at the input, context as a removable chip,
+// border that flows with the theme's colours. Patterns (Shape of AI): scope visible at the input, context as a removable chip,
 // quick actions as scaffolding, stop always in the send button's place. Icons: Radix Icons (15px grid: crisp
 // at small sizes; shadcn's original "new-york" set).
 import {
@@ -244,11 +244,11 @@ export function Composer(props: {
         </div>
       </div>
 
-      {/* the input: a single-line pill with a light-catching top rim */}
+      {/* the input: a single-line pill; its border flows with the theme's colours (Plain: a still rim of light) */}
       <div
         className={cn(
           glass,
-          'shine-rim flex items-end gap-1.5 py-1 pr-1 pl-4 transition-[border-radius,box-shadow,border-color]',
+          'shine-border flex items-end gap-1.5 py-1 pr-1 pl-4 transition-[border-radius,box-shadow,border-color]',
           multiline ? 'rounded-[20px]' : 'rounded-full',
           'focus-within:border-brand/40 focus-within:ring-4 focus-within:ring-brand/10',
           props.disabled && 'opacity-60',
