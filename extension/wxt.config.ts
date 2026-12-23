@@ -40,7 +40,7 @@ export default defineConfig({
     name: 'AskThePage',
     description: 'Ask questions about any web page and get answers with citations.',
     key: MANIFEST_KEY,
-    permissions: ['sidePanel', 'storage', 'tabs', 'scripting', 'activeTab', 'contextMenus'],
+    permissions: ['sidePanel', 'storage', 'tabs', 'scripting', 'activeTab', 'contextMenus', 'favicon'],
     host_permissions: ['http://127.0.0.1:8000/*', 'http://localhost:8000/*'],
     optional_host_permissions: ['<all_urls>'],
     action: { default_title: 'Ask this page' },

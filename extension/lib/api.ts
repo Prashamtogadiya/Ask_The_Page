@@ -237,7 +237,7 @@ export interface ChatHandlers {
 
 /** POST /v1/chat and parse the Server-Sent Events stream (EventSource can't do POST). */
 export const streamChat = (
-  body: { page_id: string; question: string; thread_id?: string; fresh?: boolean },
+  body: { page_id: string; question: string; thread_id?: string; fresh?: boolean; regenerate?: boolean },
   handlers: ChatHandlers,
   signal: AbortSignal,
 ) => streamSse('/v1/chat', body, handlers, signal);
