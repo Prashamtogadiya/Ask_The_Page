@@ -1,6 +1,6 @@
 // Presentational components for the side panel, built on shadcn/ui (Tailwind + Radix).
 // State and data flow live in App.tsx.
-import { AlertCircle, AlertTriangle, ArrowUp, Check, ChevronDown, ChevronRight, Clock, Copy, LocateFixed, TextSelect, X, RotateCw, Sparkles, Square, SquarePen, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { AlertCircle, AlertTriangle, ArrowUp, Check, ChevronDown, ChevronRight, Clock, Copy, ExternalLink, Globe, LocateFixed, Search, TextSelect, X, RotateCw, Sparkles, Square, SquarePen, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { Input } from '@/components/ui/input';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupText, InputGroupTextarea } from '@/components/ui/input-group';
 import { Message, MessageContent, MessageFooter } from '@/components/ui/message';
@@ -205,17 +206,30 @@ export interface Msg {
   note?: string;
   warnings?: { type: string; message: string }[];
   feedback?: 0 | 1;
+  /** The agent proposed a web search and is waiting (or was waiting) for the user's decision. */
+  approval?: {
+    query: string;
+    reason: 'asked' | 'page_doesnt_say';
+    threadId: string;
+    status: 'pending' | 'sending' | 'approved' | 'rejected' | 'expired';
+    searchedFor?: string;
+  };
+  web?: boolean; // this answer comes from a web search
 }
 
 /** Normalize citation markers into links. Handles [c3], [c3, c5], 【c3】, 【c3†L1-L4】, ［c3］ and \[c3\],
  *  after removing invisible characters (the model really emitted "[\u200bc54]"). */
 const INVISIBLE = /[\u200b-\u200f\u2060\ufeff\u00ad]/g;
-const CITE = /\\?[[\u3010\uff3b]\s*(c\d+(?:\u2020[^\]\u3011\uff3d]*)?(?:\s*[,;]\s*c\d+(?:\u2020[^\]\u3011\uff3d]*)?)*)\s*\\?[\]\u3011\uff3d]/g;
+const CITE = /\\?[[\u3010\uff3b]\s*([cw]\d+(?:\u2020[^\]\u3011\uff3d]*)?(?:\s*[,;]\s*[cw]\d+(?:\u2020[^\]\u3011\uff3d]*)?)*)\s*\\?[\]\u3011\uff3d]/g;
 
 export function linkCitations(text: string): string {
   return text
     .replace(INVISIBLE, '')
-    .replace(CITE, (_m, inner: string) => [...inner.matchAll(/c(\d+)/g)].map((x) => `[c${x[1]}](#cite-${x[1]})`).join(''));
+    .replace(CITE, (_m, inner: string) =>
+      [...inner.matchAll(/([cw])(\d+)/g)]
+        .map((x) => (x[1] === 'w' ? `[w${x[2]}](#web-${x[2]})` : `[c${x[2]}](#cite-${x[2]})`))
+        .join(''),
+    );
 }
 
 function plainAnswer(text: string): string {
@@ -225,6 +239,7 @@ function plainAnswer(text: string): string {
 function strategyLabel(d: DoneInfo): string {
   const n = d.context.chunks.length;
   const kind: Record<string, string> = { rag: 'semantic search', hybrid: 'hybrid search', keyword: 'keyword search', summary: 'whole-page overview' };
+  if (d.context.strategy === 'web') return 'web search';
   if (d.context.strategy === 'stuff') return 'whole page';
   if (d.context.strategy === 'none') return 'no page lookup';
   const [base, reranked] = d.context.strategy.split('+');
@@ -309,6 +324,75 @@ function ErrorAlert({ msg, onRetry }: { msg: Msg; onRetry?: () => void }) {
 }
 
 // Chat parts follow shadcn AI Elements (Message, Bubble, Inline Citation, Sources, Prompt Input), Radix variant.
+const hostOf = (url?: string) => {
+  try {
+    return url ? new URL(url).hostname.replace(/^www\./, '') : '';
+  } catch {
+    return '';
+  }
+};
+
+/** Human in the loop: the agent proposes a web search; nothing is sent until the user clicks Search. */
+function ApprovalCard(props: {
+  approval: NonNullable<Msg['approval']>;
+  onDecide?: (action: 'approve' | 'reject', query: string) => void;
+}) {
+  const a = props.approval;
+  const [query, setQuery] = useState(a.query);
+  const q = query.trim();
+  if (a.status !== 'pending' && a.status !== 'sending') {
+    const text =
+      a.status === 'approved'
+        ? `Searched the web for “${a.searchedFor ?? a.query}”.`
+        : a.status === 'rejected'
+          ? 'Web search skipped.'
+          : 'This search offer expired (a newer question was asked).';
+    return (
+      <div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+        <Globe className="size-3.5" />
+        {text}
+      </div>
+    );
+  }
+  const busy = a.status === 'sending' || !props.onDecide;
+  return (
+    <div className="mt-3 rounded-lg border bg-card p-3 shadow-xs">
+      <div className="flex items-center gap-2 text-sm font-medium">
+        <Globe className="size-4 text-brand" />
+        {a.reason === 'asked' ? 'Search the web?' : 'Search the web instead?'}
+      </div>
+      <p className="mt-1 text-xs text-muted-foreground">
+        Only this query is sent to the web search service. Results come from third-party sites.
+      </p>
+      <form
+        className="mt-2.5 flex flex-col gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (q && !busy) props.onDecide?.('approve', q);
+        }}
+      >
+        <Input
+          value={query}
+          maxLength={300}
+          disabled={busy}
+          onChange={(e) => setQuery(e.target.value)}
+          aria-label="Search query"
+          className="h-8 text-sm"
+        />
+        <div className="flex gap-2">
+          <Button type="submit" size="sm" disabled={busy || !q} className="flex-1">
+            <Search />
+            {a.status === 'sending' ? 'Searching…' : 'Search'}
+          </Button>
+          <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => props.onDecide?.('reject', q)}>
+            Not now
+          </Button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 export function UserMessage({ text }: { text: string }) {
   return (
     <Message align="end">
@@ -337,6 +421,27 @@ function CiteChip(props: { num: number; cite?: Citation; onClick: () => void }) 
     </Button>
   );
   if (!props.cite) return chip;
+  if (props.cite.kind === 'web') {
+    return (
+      <HoverCard openDelay={150} closeDelay={100}>
+        <HoverCardTrigger asChild>{chip}</HoverCardTrigger>
+        <HoverCardContent side="top" className="w-72 p-3">
+          <div className="flex items-center gap-2">
+            <Globe className="size-3.5 shrink-0 text-brand" />
+            <span className="truncate text-xs font-semibold">{props.cite.title}</span>
+          </div>
+          <div className="mt-0.5 truncate pl-5.5 text-[11px] text-muted-foreground">{hostOf(props.cite.url)}</div>
+          <blockquote className="mt-2 border-l-2 border-brand/40 pl-2.5 text-xs leading-relaxed text-muted-foreground">
+            {props.cite.quote}
+          </blockquote>
+          <Button variant="secondary" size="xs" className="mt-2.5" onClick={props.onClick}>
+            <ExternalLink />
+            Open source
+          </Button>
+        </HoverCardContent>
+      </HoverCard>
+    );
+  }
   return (
     <HoverCard openDelay={150} closeDelay={100}>
       <HoverCardTrigger asChild>{chip}</HoverCardTrigger>
@@ -364,6 +469,7 @@ export function AssistantMessage(props: {
   onCite: (chunkNo: number) => void;
   onFeedback: (value: 0 | 1) => void;
   onRetry?: () => void;
+  onDecide?: (action: 'approve' | 'reject', query: string) => void;
 }) {
   const { msg } = props;
   const [copied, setCopied] = useState(false);
@@ -373,6 +479,12 @@ export function AssistantMessage(props: {
   return (
     <Message align="start">
       <MessageContent className="gap-0">
+      {msg.web && (
+        <Badge variant="secondary" className="mb-2 gap-1 font-normal text-muted-foreground">
+          <Globe className="size-3" />
+          From the web
+        </Badge>
+      )}
       {msg.text && (
         <div
           className={cn(
@@ -390,10 +502,12 @@ export function AssistantMessage(props: {
             rehypePlugins={[rehypeSanitize]}
             components={{
               a: ({ href, children }) => {
-                const n = href?.match(/^#cite-(\d+)$/)?.[1];
-                if (n !== undefined) {
-                  const chunkNo = Number(n);
-                  return <CiteChip num={numberOf(chunkNo)} cite={cites.find((c) => c.chunk_no === chunkNo)} onClick={() => props.onCite(chunkNo)} />;
+                const m = href?.match(/^#(cite|web)-(\d+)$/);
+                if (m) {
+                  const chunkNo = Number(m[2]);
+                  const web = m[1] === 'web';
+                  const cite = cites.find((c) => c.chunk_no === chunkNo && (c.kind === 'web') === web);
+                  return <CiteChip num={cite ? cites.indexOf(cite) + 1 : 0} cite={cite} onClick={() => props.onCite(chunkNo)} />;
                 }
                 return (
                   <a href={href} target="_blank" rel="noreferrer noopener">
@@ -423,6 +537,7 @@ export function AssistantMessage(props: {
             {w.message}
           </div>
         ))}
+      {msg.approval && <ApprovalCard approval={msg.approval} onDecide={props.onDecide} />}
       {msg.error && <ErrorAlert msg={msg} onRetry={props.onRetry} />}
       {msg.note && <div className="mt-1 text-xs text-muted-foreground">{msg.note}</div>}
 
@@ -504,7 +619,9 @@ export function AssistantMessage(props: {
                       {i + 1}
                     </span>
                     <span className="min-w-0">
-                      <span className="block text-xs font-medium">{section(c)}</span>
+                      <span className="block truncate text-xs font-medium">
+                        {c.kind === 'web' ? `${c.title} · ${hostOf(c.url)}` : section(c)}
+                      </span>
                       <span className="line-clamp-3 text-xs text-muted-foreground">“{c.quote}”</span>
                     </span>
                   </button>
@@ -514,7 +631,7 @@ export function AssistantMessage(props: {
           </CollapsibleContent>
         </Collapsible>
       )}
-      {msg.done && (
+      {msg.done && msg.text && (
         <div className="mt-1.5 text-[11.5px] text-muted-foreground/80">
           {((msg.done.ttft_ms ?? 0) / 1000).toFixed(1)}s to first word · {(msg.done.latency_ms / 1000).toFixed(1)}s total ·{' '}
           {strategyLabel(msg.done)} · {msg.done.tokens.in?.toLocaleString() ?? '?'}→{msg.done.tokens.out ?? '?'} tokens
