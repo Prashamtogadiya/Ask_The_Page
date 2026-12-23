@@ -91,8 +91,10 @@ def _error(code: str, message: str, **extra) -> ServerSentEvent:
     return ServerSentEvent(event="error", data={"code": code, "message": message, **extra})
 
 
-def _config(thread_id: str, page_id: str, trace_name: str) -> tuple[dict, str | None]:
-    handler, trace_id = observability.new_trace_handler()
+def _config(thread_id: str, page_id: str, trace_name: str, traced: bool = True) -> tuple[dict, str | None]:
+    """traced=False: no Langfuse trace for this run (questions with a screenshot: the Langfuse SDK uploads images
+    it finds in prompts as media, before any masking, and a screenshot must not be stored anywhere)."""
+    handler, trace_id = observability.new_trace_handler() if traced else (None, None)
     return {
         "configurable": {"thread_id": thread_id},
         "recursion_limit": 25,
@@ -243,7 +245,8 @@ async def chat(req: ChatRequest) -> AsyncIterable[ServerSentEvent]:
         yield _error("page_not_found", "Page is not indexed on the server. Re-sending it.")
         return
     thread_id = req.thread_id or str(uuid.uuid4())
-    config, trace_id = _config(thread_id, req.page_id, "chat")
+    traced = not req.screenshot
+    config, trace_id = _config(thread_id, req.page_id, "chat", traced)
     s = get_settings()
     run_config = None
     if req.regenerate and req.thread_id:
@@ -252,7 +255,7 @@ async def chat(req: ChatRequest) -> AsyncIterable[ServerSentEvent]:
             run_config = {**config, "configurable": {**config["configurable"], **fork}}
         else:  # the last turn was the first one: regenerate it in a new conversation
             thread_id = str(uuid.uuid4())
-            config, trace_id = _config(thread_id, req.page_id, "chat")
+            config, trace_id = _config(thread_id, req.page_id, "chat", traced)
     cache = None
     if s.answer_cache_enabled and not req.screenshot:  # an answer about a screenshot is never cached or replayed
         first = req.thread_id is None or not (await get_graph().aget_state(config)).values.get("messages")

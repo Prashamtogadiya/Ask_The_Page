@@ -17,6 +17,8 @@ SECRET = re.compile(
 )
 CARD = re.compile(r"(?<![\d-])(?:\d[ -]?){12,18}\d(?![\d-])")
 PHONE = re.compile(r"(?<![\w+])\+\d{1,3}[\s.-]?\(?\d{1,4}\)?(?:[\s.-]?\d{2,4}){2,4}(?!\w)|\(\d{3}\)\s?\d{3}-\d{4}\b")
+# a screenshot (or any image) inlined as a data URL: never traced, whatever the settings
+IMAGE_DATA = re.compile(r"data:image/[\w.+-]+;base64,[A-Za-z0-9+/]*=*")
 PAGE_BLOCK = re.compile(
     r"(<<<UNTRUSTED_(?:PAGE|WEB)_[0-9a-f]+>>>|<page_content[^>]*>|<web_results[^>]*>).*?"
     r"(<<<END_UNTRUSTED_(?:PAGE|WEB)_[0-9a-f]+>>>|</page_content>|</web_results>)",
@@ -46,6 +48,7 @@ def mask(*, data: Any, **_kwargs) -> Any:
     """Langfuse `mask` hook: applied to every input/output/metadata value before it is sent."""
     s = get_settings()
     if isinstance(data, str):
+        data = IMAGE_DATA.sub("[image not traced]", data)
         if not s.trace_page_content:
             data = PAGE_BLOCK.sub(lambda m: f"{m.group(1)}[page content not traced]{m.group(2)}", data)
         return redact_text(data) if s.trace_redact_pii else data

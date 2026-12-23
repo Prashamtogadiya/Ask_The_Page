@@ -67,7 +67,7 @@ before sending a page, rather than silently refusing whole categories of sites.
 | Prompt | Spotlighting: random-boundary blocks, fake delimiters neutralised, reminder, language rule | T1–T6 | built; off until the answer-quality check |
 | Detection | LLM injection scanner at indexing (held-out: 12/12 caught, 0/12 false alarms); flagged sentences removed, user told. Regex only as fallback (0/12 held-out); Prompt Guard 2 dropped (misses fake system messages) | T1–T7 | ✅ on, week 6 |
 | Output | Output guard in the backend and at render time in the panel: no images; links only to the page's site or cited sources; credential/payment asks flagged | T2, T3 | ✅ on, week 6 |
-| Screenshots | Off by default and one question at a time; only the page's tab, captured at send time; the vision prompt treats text in the image as untrusted data; the image is kept outside the agent's saved state, dropped when the run ends, and screenshot answers are never cached; the output guard still runs on the answer | T11 | ✅ week 7 |
+| Screenshots | Off by default and one question at a time; only the page's tab, captured at send time; the vision prompt treats text in the image as untrusted data; the image is kept outside the agent's saved state, dropped when the run ends, never cached, and **not traced** (the Langfuse SDK uploads images in prompts as media before masking, so these runs get no trace; the mask also blanks any image data URL); the output guard still runs on the answer | T11 | ✅ week 7 |
 | Privacy | Langfuse masking of emails, phone and card numbers, keys (verified on Langfuse Cloud); "Where your data goes" panel; Forget this page (text, vectors and conversation) | data flows | ✅ week 6 |
 
 ## 5. How it is measured

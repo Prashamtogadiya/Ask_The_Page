@@ -198,3 +198,31 @@ def test_a_busy_conversation_does_not_keep_the_screenshot(client, auth, fake_llm
     events = asyncio.run(busy())
     assert events[0].event == "error" and events[0].data["code"] == "busy"
     assert graph_module._screenshots == {}
+
+
+def test_screenshot_questions_are_not_traced(client, auth, fake_llm, monkeypatch):
+    """Langfuse uploads images it finds in a prompt as media before masking anything, so a run with a screenshot
+    gets no trace at all; other questions are traced as usual."""
+    from app import observability
+
+    started: list[int] = []
+
+    def handler():
+        started.append(1)
+        return None, "trace-1234"
+
+    monkeypatch.setattr(observability, "new_trace_handler", handler)
+    pid = ingest(client, auth)
+    with_image = dict(parse_sse(ask(client, auth, pid, "What's in the picture?", JPEG).text))["done"]
+    assert started == [] and with_image["trace_id"] is None
+    text_only = dict(parse_sse(ask(client, auth, pid, "How much is the Pro plan?").text))["done"]
+    assert started == [1] and text_only["trace_id"] == "trace-1234"
+
+
+def test_images_are_masked_out_of_any_trace_data():
+    from app.security.redact import mask
+
+    data = {"input": [{"type": "image_url", "image_url": {"url": JPEG}}, "see " + PNG + " here"]}
+    out = mask(data=data)
+    assert out["input"][0]["image_url"]["url"] == "[image not traced]"
+    assert out["input"][1] == "see [image not traced] here"
