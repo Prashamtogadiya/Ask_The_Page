@@ -97,6 +97,7 @@ const DATA_FLOWS: [string, string][] = [
   ['Linked sites', 'Only links you approved; never private or local addresses.'],
   ['Langfuse', 'Quality traces. Emails, card and phone numbers and keys are masked first.'],
   ['Database (Neon)', 'Pages you indexed and conversation memory, until you forget them.'],
+  ['Panel background', 'A blurred snapshot of the visible page, kept only in this panel. Never sent anywhere.'],
 ];
 
 /** Where data goes, in plain words, plus a way to delete what's stored for the open page. */

@@ -44,6 +44,7 @@
     radial-gradient(90% 38% at 100% 100%, oklch(0.88 0 0 / 0.65), transparent 72%),
     oklch(0.95 0 0);
   --grain-opacity: 0.08;
+  --veil: oklch(0.985 0 0 / 0.5); /* over the blurred page snapshot, for readable text */
 }
 
 .dark {
@@ -79,6 +80,7 @@
     radial-gradient(95% 42% at 100% 100%, oklch(0.32 0 0 / 0.7), transparent 72%),
     oklch(0.16 0 0);
   --grain-opacity: 0.1;
+  --veil: oklch(0.13 0 0 / 0.5);
 }
 
 @utility glass {

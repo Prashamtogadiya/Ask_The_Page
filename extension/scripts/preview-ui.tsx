@@ -75,6 +75,11 @@ const html = renderToStaticMarkup(
 // `composer` as a second argument renders only the composer variants (easier to inspect).
 const onlyComposer = process.argv.includes('composer');
 const dark = process.argv.includes('dark');
+// `backdrop=<image>`: simulate the live page snapshot behind the glass (the real one comes from captureVisibleTab)
+const backdropArg = process.argv.find((a) => a.startsWith('backdrop='))?.slice(9);
+const backdropHtml = backdropArg
+  ? `<div style="position:fixed;inset:0;z-index:-20;overflow:hidden;pointer-events:none"><img src="data:image/png;base64,${readFileSync(backdropArg).toString('base64')}" style="position:absolute;inset:-12%;width:124%;height:124%;max-width:none;object-fit:cover;object-position:right;filter:blur(40px) saturate(1.8)"><div style="position:absolute;inset:0;background:var(--veil)"></div></div>`
+  : '';
 const composerHtml = renderToStaticMarkup(
   <TooltipProvider><main className="flex flex-col gap-1 py-2">
     {([
@@ -94,5 +99,5 @@ const cssFile = readdirSync(assetsDir).find((f) => f.startsWith('sidepanel') && 
 const css = readFileSync(`${assetsDir}/${cssFile}`, 'utf8');
 const out = process.argv[2] ?? 'preview.html';
 writeFileSync(out, `<!doctype html><html${dark ? ' class="dark"' : ''}><head><meta charset="utf-8"><style>${css}
-body{width:400px;border-right:1px solid #ddd}</style></head><body>${onlyComposer ? composerHtml : html}</body></html>`);
+body{width:400px;border-right:1px solid #ddd}</style></head><body>${backdropHtml}${onlyComposer ? composerHtml : html}</body></html>`);
 console.log('wrote', out);

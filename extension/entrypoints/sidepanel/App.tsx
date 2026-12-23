@@ -32,6 +32,7 @@ import {
 import { fetchPdf, looksLikePdf, PdfDownloadError, pdfFilename, pdfPageOf } from '@/lib/pdf';
 import { cleanVideoTitle, fmtTime, seekVideo, timeOfSection, youtubeVideoId } from '@/lib/youtube';
 import { headingsOf, starters } from '@/lib/starters';
+import { usePageBackdrop } from '@/lib/backdrop';
 import { useTheme } from '@/lib/theme';
 import { cn, glass } from '@/lib/utils';
 import {
@@ -125,6 +126,7 @@ export default function App() {
   const loadedKey = useRef<string | null>(null); // tabId + URL (without #hash) of the last load started
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const [theme, cycleTheme] = useTheme();
+  const backdrop = usePageBackdrop(tab ? `${tab.id}|${tab.url}|${page.kind}` : null);
   // "Ask about selection": while set, questions go to the selected text (its own small page), not the page.
   const [selection, setSelection] = useState<SelectionView | null>(null);
   const selectionRef = useRef<SelectionView | null>(null);
@@ -715,6 +717,18 @@ export default function App() {
 
   return (
     <main className="flex h-screen flex-col">
+      {/* glass backdrop: the page you're reading, heavily blurred, under a veil (and the grain, body::before) */}
+      <div aria-hidden className="pointer-events-none fixed inset-0 -z-20 overflow-hidden">
+        {backdrop && (
+          <img
+            key={backdrop.length}
+            src={backdrop}
+            alt=""
+            className="absolute inset-[-12%] size-[124%] max-w-none animate-in object-cover object-right blur-[40px] saturate-[1.8] duration-700 fade-in"
+          />
+        )}
+        <div className="absolute inset-0 bg-[var(--veil)]" />
+      </div>
       <Header
         theme={theme}
         onTheme={cycleTheme}
