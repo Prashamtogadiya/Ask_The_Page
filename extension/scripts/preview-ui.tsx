@@ -21,7 +21,7 @@ const answer = `The war ended with a ceasefire on **17 December 1971** [\u200bc5
 - Signed by **Lt Gen Jagjit Singh Aurora** and **Lt Gen A. A. K. Niazi** [c54].`;
 const html = renderToStaticMarkup(
   <TooltipProvider><main className="flex flex-col">
-    <Header backendOk={true} canReset={true} onNewChat={() => {}} theme="system" onTheme={() => {}} />
+    <Header backendOk={true} canReset={true} onNewChat={() => {}} theme="lagoon" onTheme={() => {}} />
     <PageChip favicon="https://en.wikipedia.org/static/favicon/wikipedia.ico" title="India–Pakistan war of 1971 - Wikipedia" status={<span><span className="ok-text">Ready</span> · 71,730 tokens · semantic search · Gemini 2</span>} onRefresh={() => {}} />
     <section className="flex flex-col gap-5 px-4 py-4">
       <EmptyState suggestions={starters('page', ['History', 'Training cost'])} disabled={false} onPick={() => {}} />
