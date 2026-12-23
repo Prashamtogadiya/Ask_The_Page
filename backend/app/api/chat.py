@@ -43,6 +43,7 @@ class ChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
     thread_id: str | None = Field(default=None, max_length=128)  # conversation memory; new one if omitted
     fresh: bool = False  # skip the answer cache (the user asked for a fresh answer)
+    regenerate: bool = False  # replace the conversation's last turn (branch from the checkpoint before it)
 
 
 class ResumeRequest(BaseModel):
@@ -72,7 +73,12 @@ def _config(thread_id: str, page_id: str, trace_name: str) -> tuple[dict, str | 
 
 
 async def _run(
-    graph_input: Any, config: dict, thread_id: str, trace_id: str | None, cache: tuple[str, str] | None = None
+    graph_input: Any,
+    config: dict,
+    thread_id: str,
+    trace_id: str | None,
+    cache: tuple[str, str] | None = None,
+    run_config: dict | None = None,  # e.g. a checkpoint to branch from (regenerate); state is read from `config`
 ) -> AsyncIterable[ServerSentEvent]:
     """Stream one graph run (a new question, or a resume after an approval) as SSE events."""
     s = get_settings()
@@ -82,7 +88,7 @@ async def _run(
     this_run: dict = {}  # updates from THIS run only (citations/warnings of earlier runs aren't repeated)
     try:
         async for part in graph.astream(
-            graph_input, config, stream_mode=["messages", "updates", "custom"], version="v2"
+            graph_input, run_config or config, stream_mode=["messages", "updates", "custom"], version="v2"
         ):
             kind, data = part["type"], part["data"]
             if kind == "messages":
@@ -180,20 +186,44 @@ async def chat(req: ChatRequest) -> AsyncIterable[ServerSentEvent]:
     thread_id = req.thread_id or str(uuid.uuid4())
     config, trace_id = _config(thread_id, req.page_id, "chat")
     s = get_settings()
+    run_config = None
+    if req.regenerate and req.thread_id:
+        fork = await _checkpoint_before_last_turn(config)
+        if fork is not None:
+            run_config = {**config, "configurable": {**config["configurable"], **fork}}
+        else:  # the last turn was the first one: regenerate it in a new conversation
+            thread_id = str(uuid.uuid4())
+            config, trace_id = _config(thread_id, req.page_id, "chat")
     cache = None
     if s.answer_cache_enabled:
         first = req.thread_id is None or not (await get_graph().aget_state(config)).values.get("messages")
         if first:  # follow-ups depend on the conversation: never cached
             key = answer_cache.cache_key(page, req.question)
             cache = (key, page.id)
-            hit = None if req.fresh else await get_repository().get_cached_answer(key, s.answer_cache_days)
+            skip = req.fresh or req.regenerate
+            hit = None if skip else await get_repository().get_cached_answer(key, s.answer_cache_days)
             if hit:
                 async for ev in _locked(thread_id, _replay(hit, page, req.question, config, thread_id)):
                     yield ev
                 return
     graph_input = {"page_id": req.page_id, "page": dataclasses.asdict(page), "question": req.question}
-    async for ev in _locked(thread_id, _run(graph_input, config, thread_id, trace_id, cache)):
+    async for ev in _locked(thread_id, _run(graph_input, config, thread_id, trace_id, cache, run_config)):
         yield ev
+
+
+async def _checkpoint_before_last_turn(config: dict) -> dict | None:
+    """The configurable (with checkpoint_id) of the last completed state before the final question/answer
+    pair, so a new run branches from there and memory never holds the question twice. None if the last
+    turn was the conversation's first (there's nothing to branch from)."""
+    graph = get_graph()
+    current = await graph.aget_state(config)
+    n = len(current.values.get("messages", []))
+    if n < 4:
+        return None
+    async for snap in graph.aget_state_history(config):
+        if len(snap.values.get("messages", [])) == n - 2 and not snap.next:
+            return dict(snap.config["configurable"])
+    return None
 
 
 async def _replay(hit: dict, page, question: str, config: dict, thread_id: str) -> AsyncIterable[ServerSentEvent]:

@@ -95,3 +95,27 @@ def test_cache_can_be_turned_off(client, auth, fake_llm, monkeypatch):
     chat(client, auth, pid, "How much is Pro?")
     chat(client, auth, pid, "How much is Pro?")
     assert len(fake_llm) == 2
+
+
+def test_regenerate_replaces_the_last_turn_in_memory(client, auth, fake_llm):
+    fake_llm.answers = ["Python 3.11 [c0].", "Pro is $12 [c0].", "Pro costs $12 a month [c0]."]
+    pid = page(client, auth)
+    tid = dict(chat(client, auth, pid, "Which Python?"))["done"]["thread_id"]
+    chat(client, auth, pid, "How much is Pro?", thread_id=tid)
+    body = {"page_id": pid, "question": "How much is Pro?", "thread_id": tid, "regenerate": True}
+    ev = parse_sse(client.post("/v1/chat", json=body, headers=auth).text)
+    assert text_of(ev) == "Pro costs $12 a month [c0]." and dict(ev)["done"]["thread_id"] == tid
+    msgs = get_graph().get_state({"configurable": {"thread_id": tid}}).values["messages"]
+    assert [m.content for m in msgs if m.type == "human"] == ["Which Python?", "How much is Pro?"]  # not twice
+    assert msgs[-1].content == "Pro costs $12 a month ."
+
+
+def test_regenerating_a_first_question_starts_fresh(client, auth, fake_llm):
+    fake_llm.answers = ["First [c0].", "Second [c0]."]
+    pid = page(client, auth)
+    tid = dict(chat(client, auth, pid, "How much is Pro?"))["done"]["thread_id"]
+    body = {"page_id": pid, "question": "How much is Pro?", "thread_id": tid, "regenerate": True}
+    ev = parse_sse(client.post("/v1/chat", json=body, headers=auth).text)
+    done = dict(ev)["done"]
+    assert text_of(ev) == "Second [c0]." and done["thread_id"] != tid and done["cached"] is False
+    assert text_of(chat(client, auth, pid, "How much is Pro?")) == "Second [c0]."  # the cache now holds it
