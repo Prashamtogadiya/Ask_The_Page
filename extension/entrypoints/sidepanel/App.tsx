@@ -797,7 +797,7 @@ export default function App() {
             title="Allow AskThePage to read pages"
             description="Chrome asks once. Pages are still only sent when you click."
             action={
-              <Button className="w-full" onClick={async () => (await requestPageAccess()) && void loadPage(tab, true)}>
+              <Button size="sm" onClick={async () => (await requestPageAccess()) && void loadPage(tab, true)}>
                 Allow reading pages
               </Button>
             }
@@ -810,12 +810,12 @@ export default function App() {
             action={
               <div className="flex gap-2">
                 <Button
-                  className="flex-1"
+                  size="sm"
                   onClick={() => void browser.tabs.create({ url: `chrome://extensions/?id=${browser.runtime.id}` })}
                 >
                   Open extension settings
                 </Button>
-                <Button variant="outline" onClick={refresh}>
+                <Button size="sm" variant="outline" onClick={refresh}>
                   Try again
                 </Button>
               </div>
@@ -837,7 +837,7 @@ export default function App() {
             description={page.message}
             destructive
             action={
-              <Button variant="outline" className="w-full" onClick={refresh}>
+              <Button size="sm" variant="outline" onClick={refresh}>
                 Try again
               </Button>
             }

@@ -142,7 +142,7 @@ function DataPopover(props: { onForget?: () => void }) {
                 </Button>
               </div>
             ) : (
-              <Button size="sm" variant="outline" className="w-full" onClick={() => setConfirm(true)}>
+              <Button size="sm" variant="outline" onClick={() => setConfirm(true)}>
                 <Trash2 />
                 Forget this page
               </Button>
@@ -216,7 +216,7 @@ export function IndexCard(props: {
           <CardDescription>Small page ({e.n_tokens.toLocaleString()} tokens). Nothing has been sent yet.</CardDescription>
         </CardHeader>
         <CardContent className="px-5">
-          <Button className="w-full" onClick={() => props.onIndex(true)}>
+          <Button size="sm" onClick={() => props.onIndex(true)}>
             Use this page
           </Button>
           <p className="mt-2 text-xs text-muted-foreground">Free: no embedding quota needed.</p>
@@ -237,7 +237,7 @@ export function IndexCard(props: {
       </CardHeader>
       <CardContent className="flex flex-col gap-3 px-5">
         <div>
-          <Button className="w-full" disabled={!model} onClick={() => props.onIndex(true)}>
+          <Button size="sm" disabled={!model} onClick={() => props.onIndex(true)}>
             Index with embeddings
           </Button>
           <p className="mt-1.5 text-xs text-muted-foreground">
@@ -249,7 +249,7 @@ export function IndexCard(props: {
           </p>
         </div>
         <div>
-          <Button variant="outline" className="w-full" onClick={() => props.onIndex(false)}>
+          <Button size="sm" variant="outline" onClick={() => props.onIndex(false)}>
             Keyword search only
           </Button>
           <p className="mt-1.5 text-xs text-muted-foreground">Free and instant · weaker when your words differ from the page's.</p>
@@ -478,7 +478,7 @@ function ApprovalCard(props: {
         </p>
         <div className="mt-2 rounded-md border bg-muted/50 px-2.5 py-1.5 font-mono text-xs break-all">{a.url}</div>
         <div className="mt-2.5 flex gap-2">
-          <Button size="sm" disabled={busy} className="flex-1" onClick={() => props.onDecide?.('approve', '')}>
+          <Button size="sm" disabled={busy} onClick={() => props.onDecide?.('approve', '')}>
             <ExternalLink />
             {a.status === 'sending' ? 'Reading…' : 'Read link'}
           </Button>
@@ -514,7 +514,7 @@ function ApprovalCard(props: {
           className="h-8 text-sm"
         />
         <div className="flex gap-2">
-          <Button type="submit" size="sm" disabled={busy || !q} className="flex-1">
+          <Button type="submit" size="sm" disabled={busy || !q}>
             <Search />
             {a.status === 'sending' ? 'Searching…' : 'Search'}
           </Button>
