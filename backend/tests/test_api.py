@@ -300,7 +300,7 @@ def test_stale_flag_for_old_chunker_and_delete(client, auth, isolated_backend):
     assert r["stale"] is False
     repo.pages[r["page_id"]].metadata["chunker"] = 1  # pretend it was indexed before cleaning existed
     assert client.post("/v1/pages/check", json=SMALL, headers=auth).json()["indexed"]["stale"] is True
-    assert client.delete(f"/v1/pages/{r['page_id']}", headers=auth).json() == {"deleted": True}
+    assert client.delete(f"/v1/pages/{r['page_id']}", headers=auth).json() == {"deleted": True, "conversation_deleted": False}
     assert client.post("/v1/pages/check", json=SMALL, headers=auth).json()["indexed"] is None
 
 
@@ -437,3 +437,16 @@ def test_selection_pages_never_use_embedding_quota(client, auth, isolated_backen
     assert r["strategy"] == "rag" and r["keyword_only"] is True and getattr(emb, "doc_calls", 0) == 0
     done = ask(client, auth, r["page_id"], "How much does the Pro plan cost per month?")[-1]
     assert done[0] == "done" and done[1]["context"]["strategy"] == "keyword"
+
+
+def test_forget_page_and_its_conversation(client, auth, fake_llm):
+    from app.agent.graph import get_graph
+
+    page_id = client.post("/v1/pages/ingest", json=SMALL, headers=auth).json()["page_id"]
+    thread_id = dict(ask(client, auth, page_id, "Which Python?"))["done"]["thread_id"]
+    cfg = {"configurable": {"thread_id": thread_id}}
+    assert get_graph().get_state(cfg).values.get("messages")
+    r = client.delete(f"/v1/pages/{page_id}", params={"thread_id": thread_id}, headers=auth).json()
+    assert r == {"deleted": True, "conversation_deleted": True}
+    assert not get_graph().get_state(cfg).values.get("messages")  # memory is gone too
+    assert dict(ask(client, auth, page_id, "again?"))["error"]["code"] == "page_not_found"

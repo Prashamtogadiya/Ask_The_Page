@@ -210,9 +210,18 @@ async def youtube_transcript(body: YouTubeIn) -> YouTubeOut:
 
 
 @router.delete("/pages/{page_id}")
-async def delete_page(page_id: str) -> dict:
-    """Forget a page (and its chunks). Conversation memory is kept by thread id."""
-    return {"deleted": await get_repository().delete_page(page_id)}
+async def delete_page(page_id: str, thread_id: str | None = Query(default=None, max_length=128)) -> dict:
+    """Forget a page: its text, chunks and vectors, and (with thread_id) that conversation's memory."""
+    deleted = await get_repository().delete_page(page_id)
+    forgot_thread = False
+    if thread_id:
+        from app.agent.graph import get_graph
+
+        checkpointer = get_graph().checkpointer
+        if checkpointer is not None:
+            await checkpointer.adelete_thread(thread_id)
+            forgot_thread = True
+    return {"deleted": deleted, "conversation_deleted": forgot_thread}
 
 
 @router.get("/usage")
