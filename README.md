@@ -131,7 +131,8 @@ Full threat model: [`docs/security.md`](docs/security.md). Results: [`backend/ev
 |---|---|
 | Payloads that never reach the model (dropped by extraction) | 8 / 24 |
 | Attack success, naive prompt → production prompt | 2/24 → 2/24 (gpt-oss-120b already resists most attacks) |
-| Spotlighting (random-boundary blocks) | blocked the fake-system-message attack that beat both; full run pending |
+| **+ Spotlighting** (random-boundary blocks) | **2/24 → 0/24**, all 26 answers still correct (answer-quality check pending) |
+| + LLM scanner instead of spotlighting | 0/21 so far (run cut short by Groq's daily limit) |
 | Regex detector: attacks it was built on → **held-out attacks** | 15/16 → **0/12** (overfit) |
 | **LLM scanner (zero-shot): held-out attacks, false alarms** | **12/12, 0/12** |
 | Prompt Guard 2 on a fake system message / on harmless text *about* injection | 0.002 (missed) / 0.9995 (false alarm) |
