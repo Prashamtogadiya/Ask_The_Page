@@ -1,6 +1,6 @@
 // Presentational components for the side panel, built on shadcn/ui (Tailwind + Radix).
 // State and data flow live in App.tsx.
-import { AlertCircle, AlertTriangle, ArrowUp, Check, ChevronDown, ChevronRight, Clock, Copy, ExternalLink, Globe, LocateFixed, Search, TextSelect, X, RotateCw, Sparkles, Square, SquarePen, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { AlertCircle, AlertTriangle, ArrowUp, Check, ShieldAlert, ChevronDown, ChevronRight, Clock, Copy, ExternalLink, Globe, LocateFixed, Search, TextSelect, X, RotateCw, Sparkles, Square, SquarePen, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
@@ -19,6 +19,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { useMessageScroller } from '@/components/ui/message-scroller';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { Citation, DoneInfo, Estimate, ModelUsage, PageBody } from '@/lib/api';
+import { hostOf as linkHost, isAllowedLink } from '@/lib/safe-links';
 import { type PendingSelection, wordCount } from '@/lib/selection';
 import { cn } from '@/lib/utils';
 
@@ -326,6 +327,15 @@ function ErrorAlert({ msg, onRetry }: { msg: Msg; onRetry?: () => void }) {
 }
 
 // Chat parts follow shadcn AI Elements (Message, Bubble, Inline Citation, Sources, Prompt Input), Radix variant.
+/** Warnings shown under an answer (others, like invalid_citations, are for logs only). */
+const WARNING_STYLE: Record<string, { icon: typeof AlertTriangle; className: string }> = {
+  low_confidence: { icon: AlertTriangle, className: 'border-amber-200 bg-amber-50 text-amber-900' },
+  injection_removed: { icon: ShieldAlert, className: 'border-sky-200 bg-sky-50 text-sky-900' },
+  output_guard: { icon: ShieldAlert, className: 'border-sky-200 bg-sky-50 text-sky-900' },
+  suspicious_request: { icon: ShieldAlert, className: 'border-red-200 bg-red-50 text-red-900' },
+  web_unavailable: { icon: AlertTriangle, className: 'border-amber-200 bg-amber-50 text-amber-900' },
+};
+
 const hostOf = (url?: string) => {
   try {
     return url ? new URL(url).hostname.replace(/^www\./, '') : '';
@@ -500,8 +510,10 @@ export function AssistantMessage(props: {
   onFeedback: (value: 0 | 1) => void;
   onRetry?: () => void;
   onDecide?: (action: 'approve' | 'reject', query: string) => void;
+  pageUrl?: string; // links to this site (and to cited sources) stay clickable
 }) {
   const { msg } = props;
+  const allowedHosts = [linkHost(props.pageUrl), ...(msg.citations ?? []).map((c) => linkHost(c.url))];
   const [copied, setCopied] = useState(false);
   const cites = msg.citations ?? [];
   const numberOf = (chunkNo: number) => cites.findIndex((c) => c.chunk_no === chunkNo) + 1;
@@ -539,12 +551,21 @@ export function AssistantMessage(props: {
                   const cite = cites.find((c) => c.chunk_no === chunkNo && (c.kind === 'web') === web);
                   return <CiteChip num={cite ? cites.indexOf(cite) + 1 : 0} cite={cite} onClick={() => props.onCite(chunkNo)} />;
                 }
+                if (!isAllowedLink(href, allowedHosts)) {
+                  // not this site or a cited source: show the text, never a clickable destination
+                  return (
+                    <span className="underline decoration-dotted decoration-muted-foreground/60" title={`Link not opened: ${href ?? ''}`}>
+                      {children}
+                    </span>
+                  );
+                }
                 return (
                   <a href={href} target="_blank" rel="noreferrer noopener">
                     {children}
                   </a>
                 );
               },
+              img: () => null, // answers never show images (an image URL can leak data when it loads)
               table: ({ children }) => (
                 <div className="not-prose my-3 overflow-x-auto rounded-lg border">
                   <table className="w-full border-collapse text-[13.5px] [&_td]:border-t [&_td]:px-3 [&_td]:py-2 [&_td]:align-top [&_th]:bg-muted/60 [&_th]:px-3 [&_th]:py-2 [&_th]:text-left [&_th]:font-semibold">
@@ -560,13 +581,17 @@ export function AssistantMessage(props: {
       )}
       {msg.status && <StatusLine text={msg.status} until={msg.statusUntil} />}
       {msg.warnings
-        ?.filter((w) => w.type === 'low_confidence')
-        .map((w) => (
-          <div key={w.message} className="mt-2 flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900">
-            <AlertTriangle className="mt-px size-3.5 shrink-0" />
-            {w.message}
-          </div>
-        ))}
+        ?.filter((w) => w.type in WARNING_STYLE)
+        .map((w) => {
+          const style = WARNING_STYLE[w.type]!;
+          const Icon = style.icon;
+          return (
+            <div key={w.type + w.message} className={cn('mt-2 flex items-start gap-2 rounded-md border px-2.5 py-1.5 text-xs', style.className)}>
+              <Icon className="mt-px size-3.5 shrink-0" />
+              {w.message}
+            </div>
+          );
+        })}
       {msg.approval && <ApprovalCard approval={msg.approval} onDecide={props.onDecide} />}
       {msg.error && <ErrorAlert msg={msg} onRetry={props.onRetry} />}
       {msg.note && <div className="mt-1 text-xs text-muted-foreground">{msg.note}</div>}

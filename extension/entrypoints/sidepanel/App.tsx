@@ -795,6 +795,7 @@ export default function App() {
                 onFeedback={(v) => void giveFeedback(m, v)}
                 onRetry={m.error && !busy && !m.web ? () => retry(m) : undefined}
                 onDecide={!busy && m.approval?.status === 'pending' ? (a, q) => void decide(m, a, q) : undefined}
+                pageUrl={page.kind === 'ready' ? page.url : tab?.url}
               />
             )}
           </MessageScrollerItem>
