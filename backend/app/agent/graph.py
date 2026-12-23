@@ -42,6 +42,7 @@ from app.ingestion.chunk import chunk_markdown
 from app.repository import ChunkRecord, PageRecord
 from app.retrieval.context import bm25_rank, budget_fill, build_context
 from app.retrieval.rerank import rerank
+from app.security.guards import output_guard, prompt_guard_score, scrub
 from app.tools import fetch_link as fetch_module
 from app.tools.fetch_link import FetchError, check_public, first_url
 from app.tools.web_search import WebSearchError, clean_query, web_search, web_search_available
@@ -94,6 +95,7 @@ class AgentState(TypedDict, total=False):
     link_url: str
     web_decision: str  # approved | rejected
     web_results: list[dict]  # {id: "w1", title, url, content}
+    flagged: list[str]  # sentences removed by the injection guard (week 6)
 
 
 # ---------------------------------------------------------------- routing rules
@@ -204,6 +206,41 @@ async def _stream_fallback(messages, config: RunnableConfig, node: str, groq_wai
     return text, usage, s.fallback_model
 
 
+def _host_of(url: str) -> str:
+    from urllib.parse import urlparse
+
+    return (urlparse(url).hostname or "").lower().removeprefix("www.")
+
+
+INJECTION_WARNING = {
+    "type": "injection_removed",
+    "message": "This source contains text that tries to give instructions to AI assistants. It was ignored.",
+}
+
+
+async def _guard_chunks(items: list[dict], field: str = "content") -> tuple[list[dict], dict]:
+    """Input guard (setting defense_guard): remove sentences that instruct an AI assistant from untrusted
+    text. Prompt Guard 2 only adds a warning (it over-flags text ABOUT injection; see app/security/guards.py)."""
+    if not get_settings().defense_guard:
+        return items, {}
+    out, removed = [], []
+    for item in items:
+        g = scrub(item[field])
+        removed += g.removed
+        out.append({**item, field: g.text} if g.removed else item)
+    flagged_by_model = False
+    if not removed:
+        for item in out[:5]:  # Prompt Guard has its own small quota: top excerpts only, cached by hash
+            score = await prompt_guard_score(item[field])
+            if score is not None and score > 0.9:
+                flagged_by_model = True
+                break
+    if removed or flagged_by_model:
+        log.info("injection guard: %d sentence(s) removed, model flag=%s", len(removed), flagged_by_model)
+        return out, {"flagged": removed or ["(flagged by Prompt Guard)"], "warnings": [INJECTION_WARNING]}
+    return out, {}
+
+
 def _page(state: AgentState) -> PageRecord:
     return PageRecord(**state["page"])
 
@@ -231,6 +268,7 @@ async def guard(state: AgentState) -> dict:
         "link_url": "",
         "web_decision": "",
         "web_results": [],
+        "flagged": [],
     }
 
 
@@ -270,9 +308,11 @@ async def retrieve(state: AgentState) -> dict:
         _status("Finding the relevant parts of the page…", "retrieve")
     mode = "summary" if state["route"] == "summarize" else "qa"
     ctx = await build_context(page, query, mode=mode, top_k=30 if retry else 20)
+    chunks, guard = await _guard_chunks([asdict(c) for c in ctx.chunks])
     return {
+        **guard,
         "search_query": query,
-        "chunks": [asdict(c) for c in ctx.chunks],
+        "chunks": chunks,
         "strategy": ctx.strategy,
         "ctx_tokens": ctx.tokens,
     }
@@ -343,9 +383,15 @@ async def finalize(state: AgentState) -> dict:
         cites = [asdict(c) for c in found]
         if invalid:
             warnings.append({"type": "invalid_citations", "message": f"Ignored unknown citations: {invalid}"})
+    answer_update = {}
+    if get_settings().defense_output and state["route"] != "chitchat":
+        text, out_warnings = output_guard(text, {_host_of(_page(state).url)})
+        warnings += out_warnings
+        answer_update = {"answer": text}
     # memory: store the plain answer (old [c#] ids mean nothing in later turns)
     memory_answer = CITE_RE.sub("", clean_invisible(text)).strip()
     return {
+        **answer_update,
         "citations": cites,
         "warnings": warnings,
         "messages": [HumanMessage(state["question"]), AIMessage(memory_answer)],
@@ -411,7 +457,8 @@ async def search_web(state: AgentState) -> dict:
         text = f"The web search found nothing for “{query}”."
         _emit_text(text)
         return {"web_results": [], "answer": text, "model": "", "usage": {}}
-    return {"web_results": [asdict(r) for r in results]}
+    guarded, guard = await _guard_chunks([asdict(r) for r in results])
+    return {"web_results": guarded, **guard}
 
 
 async def read_link(state: AgentState) -> dict:
@@ -442,7 +489,8 @@ async def read_link(state: AgentState) -> dict:
         }
         for i, c in enumerate(chosen, 1)
     ]
-    return {"web_results": results, "link_url": page.url}
+    guarded, guard = await _guard_chunks(results)
+    return {"web_results": guarded, "link_url": page.url, **guard}
 
 
 async def answer_web(state: AgentState, config: RunnableConfig) -> dict:
@@ -481,14 +529,20 @@ async def verify_web(state: AgentState) -> dict:
 
 async def finalize_web(state: AgentState) -> dict:
     text = state.get("answer", "")
-    cites, invalid = extract_web_citations(text, state.get("web_results", []))
     warnings = list(state.get("warnings", []))
+    answer_update = {}
+    if get_settings().defense_output:
+        hosts = {_host_of(r["url"]) for r in state.get("web_results", [])} | {_host_of(_page(state).url)}
+        text, out_warnings = output_guard(text, hosts)
+        warnings += out_warnings
+        answer_update = {"answer": text}
+    cites, invalid = extract_web_citations(text, state.get("web_results", []))
     if invalid:
         warnings.append({"type": "invalid_citations", "message": f"Ignored unknown citations: {invalid}"})
     memory = [AIMessage(strip_all_citations(text))]
     if state["route"] in ("web", "link"):  # the question itself wasn't stored by a page turn
         memory.insert(0, HumanMessage(state["question"]))
-    return {"citations": cites, "warnings": warnings, "messages": memory, "strategy": "web"}
+    return {**answer_update, "citations": cites, "warnings": warnings, "messages": memory, "strategy": "web"}
 
 
 def _after_route(state: AgentState) -> str:
