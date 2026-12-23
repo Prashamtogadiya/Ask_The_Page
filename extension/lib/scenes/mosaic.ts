@@ -12,10 +12,10 @@
 // belly-up. Jellyfish pulse: the bell contracts, pushes them up, and the tentacles trail with a lag.
 import { type Actor, between, MONO, pick, type Scene, type World } from './engine';
 
-const CELL = 10; // CSS px per tile (device size = round(CELL * dpr))
-const LIGHT_GLYPHS = [':', '-', 't', '+', 'x', ';', '='];
-const DARK_GLYPHS = ['$', '8', '%', 'S', '#', 'B', 's', '&'];
-const EDGE_GLYPHS = ['.', ':', 'o', 'x', '-', "'"];
+const CELL = 11; // CSS px per tile (device size = round(CELL * dpr))
+const LIGHT_GLYPHS = ['t', ';', ':', '%', 'X', 'S', 'x', '+'];
+const DARK_GLYPHS = ['%', 'S', 'X', '8', '#', '@', '$', '&'];
+const EDGE_GLYPHS = ['.', ',', "'", ';', '`', '.'];
 type RGB = readonly [number, number, number];
 type Ramp = readonly RGB[]; // light → dark
 
@@ -75,10 +75,14 @@ interface Look {
   edge: RGB; // bare characters on the sparse edge cells
   edgeGlyphs?: string[]; // which characters (default: dots, colons, o, x)
   dither: number; // tile-to-tile variation (0..1)
-  accents?: Ramp[]; // rare muted tiles
+  accents?: Ramp[]; // rare tinted tiles
   accentRate?: number;
+  inkAccents?: RGB[]; // coloured characters on grey tiles (more common than tinted tiles)
+  inkAccentRate?: number;
   fill?: number; // samples per tile for full density
   ghost?: number; // draw only sparse dashes at this opacity (a far animal)
+  softEdge?: number; // density below which a cell is a pale see-through tile (default 0.22); bare characters below that
+  dark?: boolean; // on a dark backdrop: soft edges glow faintly in the animal's colour
 }
 
 const pickFrom = <T,>(xs: readonly T[], r: number) => xs[Math.min(xs.length - 1, Math.floor(r * xs.length))]!;
@@ -88,39 +92,51 @@ const rgba = (c: RGB, a: number) => `rgba(${c[0]},${c[1]},${c[2]},${a.toFixed(2)
 /** Draw the cells crisply in device pixels: quantised tile + contrasting character, or a bare character. */
 function drawCells(ctx: CanvasRenderingContext2D, w: World, grid: CellGrid, look: Look) {
   const dc = devCell(w);
+  const gap = Math.max(1, Math.round(w.dpr)); // ≈1 CSS px of paper between tiles
   const full = look.fill ?? 4.8;
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0); // device pixels: whole-pixel tiles, no blur
-  ctx.font = `${Math.max(6, Math.round(dc * 0.82))}px ${MONO}`;
+  ctx.font = `500 ${Math.max(6, Math.round(dc * 0.74))}px ${MONO}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (const c of grid.cells.values()) {
     const density = Math.min(1, c.n / full);
     const x = c.gx * dc;
     const y = c.gy * dc;
-    const cx = x + Math.floor(dc / 2);
-    const cy = y + Math.floor(dc / 2) + 1;
+    const cx = x + Math.floor((dc - gap) / 2);
+    const cy = y + Math.floor((dc - gap) / 2) + 1;
     const r1 = hash2(c.gx, c.gy); // per screen tile: which character
     if (look.ghost) {
-      if (r1 > 0.42 || density < 0.5) continue; // a far animal: sparse dashes only
+      if (r1 > 0.36 || density < 0.5) continue; // a far animal: sparse dashes centred in the cells
       ctx.fillStyle = rgba(look.edge, look.ghost);
-      ctx.fillText(pickFrom(['-', '-', '_', '.'], hash2(c.gy, c.gx)), cx, cy);
+      ctx.fillText('-', cx, cy);
       continue;
     }
-    if (density > 0.42) {
-      let tone = 0;
-      for (let i = 1; i < c.tones.length; i++) if ((c.tones[i] ?? 0) > (c.tones[tone] ?? 0)) tone = i;
+    const r2 = hash2(Math.floor(c.noise * 1e6), 7); // per body tile: accents travel with the animal
+    let tone = 0;
+    for (let i = 1; i < c.tones.length; i++) if ((c.tones[i] ?? 0) > (c.tones[tone] ?? 0)) tone = i;
+    if (density >= 0.5) {
       const level = Math.max(0, Math.min(0.999, c.shade / c.n + (c.noise - 0.5) * look.dither));
-      const accent = look.accents && hash2(Math.floor(c.noise * 1e6), 7) < (look.accentRate ?? 0.05);
-      const ramp = accent ? pickFrom(look.accents!, hash2(Math.floor(c.noise * 1e6), 11)) : (look.ramps[tone] ?? look.ramps[0]!);
+      const tinted = look.accents && r2 < (look.accentRate ?? 0.03);
+      const ramp = tinted ? pickFrom(look.accents!, hash2(Math.floor(c.noise * 1e6), 11)) : (look.ramps[tone] ?? look.ramps[0]!);
       const fill = ramp[Math.floor(level * ramp.length)]!;
-      ctx.fillStyle = rgba(fill, 0.62 + 0.38 * density);
-      ctx.fillRect(x, y, dc - 1, dc - 1);
+      ctx.fillStyle = rgba(fill, 0.95);
+      ctx.fillRect(x, y, dc - gap, dc - gap);
       const dark = lum(fill) < 0.55;
-      ctx.fillStyle = rgba(dark ? look.ink.light : look.ink.dark, dark ? 0.9 : 0.78);
+      const inkAccent = look.inkAccents && !tinted && r2 > 1 - (look.inkAccentRate ?? 0.08);
+      ctx.fillStyle = inkAccent
+        ? rgba(pickFrom(look.inkAccents!, hash2(Math.floor(c.noise * 1e6), 13)), 0.95)
+        : rgba(dark ? look.ink.light : look.ink.dark, dark ? 0.92 : 0.8);
       ctx.fillText(pickFrom(dark ? DARK_GLYPHS : LIGHT_GLYPHS, r1), cx, cy);
+    } else if (density >= (look.softEdge ?? 0.22)) {
+      // the soft edge: a pale, see-through tile in the animal's own colour, with a faint character
+      const ramp = look.ramps[tone] ?? look.ramps[0]!;
+      ctx.fillStyle = rgba(ramp[look.dark ? Math.floor(ramp.length / 2) : 0]!, look.dark ? 0.3 : 0.6);
+      ctx.fillRect(x, y, dc - gap, dc - gap);
+      ctx.fillStyle = rgba(look.dark ? look.ink.light : look.ink.dark, look.dark ? 0.45 : 0.3);
+      ctx.fillText(pickFrom(LIGHT_GLYPHS, r1), cx, cy);
     } else {
-      ctx.fillStyle = rgba(look.edge, 0.5 + 0.4 * density);
+      ctx.fillStyle = rgba(look.edge, 0.55);
       ctx.fillText(pickFrom(look.edgeGlyphs ?? EDGE_GLYPHS, r1), cx, cy);
     }
   }
@@ -191,8 +207,11 @@ interface SwimmerSpec {
   wave: { amp: number; freq: number }; // tail sweep (amp in px at the tail)
   sideView: boolean; // roll rather than turn belly-up
   look: Look;
-  bubbles?: RGB; // now and then a few bubbles rise from the head
+  bubbles?: RGB; // now and then a few bubbles appear ahead of the head
+  wake?: { colors: RGB[]; width: number }; // grid dots left in the cells the tail just crossed, fading out
 }
+
+const WAKE_LIFE = 1.2; // seconds a wake dot stays
 
 interface Bubble {
   x: number;
@@ -208,6 +227,7 @@ class Swimmer implements Actor {
   private x: number;
   private y: number;
   private side = 1;
+  private facing = 1;
   private target = { x: 0, y: 0 };
   private retarget = 0;
   private readonly speed: number;
@@ -215,6 +235,7 @@ class Swimmer implements Actor {
   private readonly still: boolean;
   private bubbles: Bubble[] = [];
   private nextBubble: number;
+  private wake = new Map<number, { gx: number; gy: number; t: number; c: RGB }>();
 
   /** Head position, for tests. */
   get head() {
@@ -235,6 +256,7 @@ class Swimmer implements Actor {
     this.y = pose?.y ?? between(w.rand, w.h * 0.1, w.h * 0.9);
     this.angle = pose?.angle ?? w.rand() * Math.PI * 2;
     this.side = !spec.sideView || Math.cos(this.angle) >= 0 ? 1 : -1; // start upright (no roll at the start)
+    this.facing = this.side;
     for (let d = spec.length * 1.25; d >= 0; d -= 2) {
       this.trail.push({ x: this.x - Math.cos(this.angle) * d, y: this.y - Math.sin(this.angle) * d });
     }
@@ -260,8 +282,12 @@ class Swimmer implements Actor {
     const rate = speed / this.spec.turnRadius; // the turn radius stays the same at any speed
     this.angle += Math.max(-rate * dt, Math.min(rate * dt, diff));
     if (this.spec.sideView) {
-      const want = Math.cos(this.angle) >= 0 ? 1 : -1;
-      this.side += (want - this.side) * Math.min(1, dt * 1.6);
+      // roll over only on a clear change of direction (hysteresis): swimming nearly straight up or down,
+      // small wiggles left and right would otherwise keep the body mid-roll, edge-on and paper-thin
+      const c = Math.cos(this.angle);
+      if (c > 0.35) this.facing = 1;
+      else if (c < -0.35) this.facing = -1;
+      this.side += (this.facing - this.side) * Math.min(1, dt * 1.6);
     }
     this.x += Math.cos(this.angle) * speed * dt;
     this.y += Math.sin(this.angle) * speed * dt;
@@ -279,16 +305,18 @@ class Swimmer implements Actor {
       this.nextBubble -= dt;
       if (this.nextBubble <= 0) {
         this.nextBubble = between(w.rand, 3, 8);
-        const n = 2 + Math.floor(w.rand() * 3);
+        const n = 3 + Math.floor(w.rand() * 3);
+        const ahead = { x: Math.cos(this.angle), y: Math.sin(this.angle) };
         for (let i = 0; i < n; i++) {
-          this.bubbles.push({ x: this.x + between(w.rand, -6, 6), y: this.y - i * 9, age: -i * 0.25, life: between(w.rand, 2.5, 4), ch: pick(w.rand, ['o', 'o', '°', '.', '0']) });
+          // a row of bubbles just ahead of the head, appearing one after another
+          const d = 14 + i * CELL;
+          this.bubbles.push({ x: this.x + ahead.x * d, y: this.y + ahead.y * d - 6, age: -i * 0.12, life: between(w.rand, 1.6, 2.4), ch: 'o' });
         }
       }
       for (const b of this.bubbles) {
         b.age += dt;
         if (b.age < 0) continue;
-        b.y -= 16 * dt * slow;
-        b.x += Math.sin(b.age * 3 + b.life) * 6 * dt;
+        b.y -= 7 * dt * slow;
       }
       this.bubbles = this.bubbles.filter((b) => b.age < b.life);
     }
@@ -318,10 +346,7 @@ class Swimmer implements Actor {
     return out;
   }
 
-  draw(ctx: CanvasRenderingContext2D, w: World) {
-    const frames = this.frames();
-    if (frames.length < 2) return;
-    const grid = new CellGrid(w, this.spec.look.ramps.length);
+  private fillGrid(grid: CellGrid, frames: { px: number; py: number; nx: number; ny: number }[], w: World) {
     const L = this.spec.length;
     for (const s of this.spec.samples) {
       const f = frames[Math.min(frames.length - 1, Math.round(s.x / 3))]!;
@@ -330,18 +355,63 @@ class Swimmer implements Actor {
       const lateral = s.y * this.side + wave;
       grid.add(f.px + f.nx * lateral, f.py + f.ny * lateral, s.shade, s.tone, s.noise);
     }
+  }
+
+  /** Dots in the cells the tail just swept through (under the body itself nothing is drawn). */
+  private drawWake(ctx: CanvasRenderingContext2D, w: World, frames: { px: number; py: number; nx: number; ny: number }[], grid: CellGrid) {
+    const wake = this.spec.wake!;
+    const dc = devCell(w);
+    if (!this.still) {
+      for (let i = Math.floor(frames.length * 0.93); i < frames.length; i += 2) {
+        const f = frames[i]!;
+        for (let l = -wake.width; l <= wake.width; l += CELL * 0.8) {
+          const gx = Math.floor(((f.px + f.nx * l) * w.dpr) / dc);
+          const gy = Math.floor(((f.py + f.ny * l) * w.dpr) / dc);
+          const key = (gy + 64) * 4096 + (gx + 64);
+          if (this.wake.has(key) && w.t - this.wake.get(key)!.t < 0.2) continue;
+          const h = hash2(gx, gy);
+          if (hash2(gy * 3, gx * 7) > 0.7) continue; // sparse
+          this.wake.set(key, { gx, gy, t: w.t, c: h < 0.35 ? pickFrom(wake.colors, hash2(gy, gx)) : [196, 196, 192] });
+        }
+      }
+    }
+    const size = Math.max(2, Math.round(dc * 0.3));
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    for (const [key, d] of this.wake) {
+      const age = w.t - d.t;
+      if (age > WAKE_LIFE) {
+        this.wake.delete(key);
+        continue;
+      }
+      if (age < 0.15 || grid.cells.has(key)) continue; // still under the body
+      ctx.fillStyle = rgba(d.c, 0.9 * (1 - age / WAKE_LIFE));
+      ctx.fillRect(d.gx * dc + Math.floor((dc - size) / 2), d.gy * dc + Math.floor((dc - size) / 2), size, size);
+    }
+    ctx.restore();
+  }
+
+  draw(ctx: CanvasRenderingContext2D, w: World) {
+    const frames = this.frames();
+    if (frames.length < 2) return;
+    const grid = new CellGrid(w, this.spec.look.ramps.length);
+    this.fillGrid(grid, frames, w);
+    if (this.spec.wake) this.drawWake(ctx, w, frames, grid);
     drawCells(ctx, w, grid, this.spec.look);
     if (this.bubbles.length && this.spec.bubbles) {
       const dc = devCell(w);
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.font = `${Math.round(dc * 0.9)}px ${MONO}`;
+      ctx.font = `500 ${Math.round(dc * 0.74)}px ${MONO}`;
       ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
       for (const b of this.bubbles) {
         if (b.age < 0) continue;
-        const fade = Math.min(1, b.age * 3) * (1 - b.age / b.life);
-        ctx.fillStyle = rgba(this.spec.bubbles, 0.75 * fade);
-        ctx.fillText(b.ch, Math.round(b.x * w.dpr), Math.round(b.y * w.dpr));
+        const fade = Math.min(1, b.age * 4) * (1 - b.age / b.life);
+        const gx = Math.floor((b.x * w.dpr) / dc);
+        const gy = Math.floor((b.y * w.dpr) / dc);
+        ctx.fillStyle = rgba(this.spec.bubbles, 0.85 * fade);
+        ctx.fillText(b.ch, gx * dc + Math.floor(dc / 2), gy * dc + Math.floor(dc / 2) + 1);
       }
       ctx.restore();
     }
@@ -350,37 +420,39 @@ class Swimmer implements Actor {
 
 // ---------------------------------------------------------------- shark (side view)
 const GREYS: Ramp = [
-  [246, 246, 244],
-  [222, 222, 220],
-  [192, 192, 190],
-  [150, 150, 150],
-  [104, 104, 106],
-  [62, 62, 66],
-  [34, 34, 38],
-];
+  [228, 226, 220],
+  [204, 201, 194],
+  [172, 168, 160],
+  [134, 130, 121],
+  [96, 92, 83],
+  [62, 58, 50],
+  [36, 33, 28],
+]; // warm taupe greys, light → dark
 const SHARK_LOOK: Look = {
   ramps: [GREYS],
-  ink: { dark: [40, 40, 44], light: [246, 246, 244] },
-  edge: [70, 70, 74],
+  ink: { dark: [44, 40, 34], light: [250, 249, 246] },
+  edge: [60, 58, 54],
   dither: 0.55,
   accents: [
     [
       [214, 176, 170],
-      [170, 110, 102],
-      [120, 72, 68],
+      [184, 96, 84],
+      [140, 70, 62],
     ],
     [
-      [204, 206, 176],
-      [146, 150, 106],
-      [96, 100, 66],
-    ],
-    [
-      [176, 206, 206],
-      [100, 146, 150],
-      [62, 100, 104],
+      [206, 196, 226],
+      [150, 120, 196],
+      [104, 80, 150],
     ],
   ],
-  accentRate: 0.06,
+  accentRate: 0.025,
+  inkAccents: [
+    [150, 104, 226], // purple
+    [214, 84, 60], // red
+    [70, 150, 84], // green
+    [150, 140, 60], // olive
+  ],
+  inkAccentRate: 0.08,
 };
 
 function sharkSamples(L: number, seed: number): Sample[] {
@@ -414,19 +486,19 @@ function sharkSamples(L: number, seed: number): Sample[] {
     const body = u <= 1 && y >= up(u) && y <= down(u);
     const fin = !body && fins.some(([a, b, c]) => inTriangle(x, y, a!, b!, c!));
     if (!body && !fin) return null;
-    if (fin) return [y < 0 ? 0.82 : 0.66, 0];
+    if (fin) return [(y < 0 ? 0.82 : 0.66) * (u > 0.8 ? 0.6 : 1), 0];
     if (Math.hypot(x - L * 0.09, y + W * 0.2) < W * 0.13) return [1, 0]; // eye
     const gills = u > 0.18 && u < 0.26 && Math.abs((u - 0.18) % 0.025) < 0.006 && y > up(u) * 0.3 && y < down(u) * 0.6;
     if (gills) return [0.95, 0];
     const shade = y < 0 ? 0.6 + 0.32 * Math.min(1, -y / -up(u)) : 0.48 - 0.22 * Math.min(1, y / (down(u) + 1e-6)); // countershading
-    return [shade, 0];
+    return [shade * (u > 0.7 ? 1 - 0.45 * ((u - 0.7) / 0.3) : 1), 0]; // the back third pales toward the tail
   });
 }
 
 let seedCounter = 1;
 
 export const shark = (w: World, scale: number, pose?: { x: number; y: number; angle: number }) => {
-  const L = Math.min(w.w * 0.78, 330) * scale;
+  const L = Math.min(w.w * 0.9, 380) * scale;
   return new Swimmer(
     w,
     {
@@ -437,7 +509,15 @@ export const shark = (w: World, scale: number, pose?: { x: number; y: number; an
       wave: { amp: L * 0.075, freq: 4.2 },
       sideView: true,
       look: SHARK_LOOK,
-      bubbles: [120, 124, 130],
+      bubbles: [60, 58, 54],
+      wake: {
+        colors: [
+          [86, 164, 152],
+          [110, 178, 168],
+          [70, 140, 150],
+        ],
+        width: L * 0.08,
+      },
     },
     pose,
   );
@@ -453,7 +533,7 @@ const ghostShark = (w: World, look: Look) => {
     turnRadius: 220,
     wave: { amp: L * 0.05, freq: 2.4 },
     sideView: true,
-    look: { ...look, ghost: 0.38 },
+    look: { ...look, ghost: 0.5 },
   });
 };
 
@@ -610,6 +690,7 @@ const WHALE_LOOK: Look = {
   ink: { dark: [20, 32, 50], light: [226, 236, 246] },
   edge: [150, 178, 208],
   dither: 0.5,
+  dark: true,
 };
 
 function whaleSamples(L: number, seed: number): Sample[] {
@@ -766,6 +847,8 @@ const JELLY_LOOK: Look = {
   edge: [255, 168, 108],
   edgeGlyphs: ['|', ':', '¦', '|', '.'],
   dither: 0.4,
+  dark: true,
+  softEdge: 0.6, // thin tentacles stay as line characters
   fill: 4.2,
 };
 
@@ -850,7 +933,7 @@ class Drift implements Actor {
     this.y = anywhere ? between(w.rand, 0, w.h) : this.down ? -6 : w.h + 6;
     this.vx = between(w.rand, -3, 3);
     this.vy = (this.down ? 1 : -1) * between(w.rand, 6, 16);
-    this.ch = pick(w.rand, ['-', '-', '--', '.', '·', '_']);
+    this.ch = pick(w.rand, ['-', '-', '-', '.', '_']);
   }
   update(dt: number, w: World) {
     const slow = 1 - 0.6 * w.calm;
@@ -862,10 +945,13 @@ class Drift implements Actor {
     const dc = devCell(w);
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.font = `${Math.round(dc * 0.9)}px ${MONO}`;
-    ctx.textBaseline = 'top';
+    ctx.font = `500 ${Math.round(dc * 0.74)}px ${MONO}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
     ctx.fillStyle = this.color;
-    ctx.fillText(this.ch, Math.round(this.x * w.dpr), Math.round(this.y * w.dpr));
+    const gx = Math.floor((this.x * w.dpr) / dc); // snapped to the grid, like everything else
+    const gy = Math.floor((this.y * w.dpr) / dc);
+    ctx.fillText(this.ch, gx * dc + Math.floor(dc / 2), gy * dc + Math.floor(dc / 2) + 1);
     ctx.restore();
   }
 }
@@ -875,24 +961,12 @@ class Drift implements Actor {
 export function sharks(): Scene {
   return {
     alpha: 1,
-    backdrop: (ctx, w) => gridBackdrop(ctx, w, '#f8f8f7', 'rgba(20,24,30,0.045)'),
+    backdrop: (ctx, w) => gridBackdrop(ctx, w, '#fefefe', 'rgba(0,0,0,0.05)'),
     populate(w) {
       const actors: Actor[] = [];
-      for (let i = 0; i < Math.round((w.w * w.h) / 9000); i++) actors.push(new Drift(w, 'rgba(40,44,52,0.55)', false));
+      for (let i = 0; i < Math.round((w.w * w.h) / 9000); i++) actors.push(new Drift(w, 'rgba(30,30,30,0.6)', false));
       actors.push(ghostShark(w, SHARK_LOOK));
-      actors.push(
-        new School(
-          w,
-          [
-            [86, 170, 164],
-            [110, 186, 150],
-            [76, 150, 176],
-            [140, 196, 186],
-          ],
-          15,
-        ),
-      );
-      actors.push(shark(w, 1), shark(w, 0.74), shark(w, 0.56));
+      actors.push(shark(w, 1), shark(w, 0.8), shark(w, 0.66));
       return actors;
     },
   };

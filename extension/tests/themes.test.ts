@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { seeded } from '@/lib/scenes/engine';
+import { shark } from '@/lib/scenes/mosaic';
 import { storedTheme, THEMES } from '@/lib/theme';
 
 describe('scenes', () => {
@@ -54,5 +55,16 @@ describe('themes', () => {
         expect(ops, t.id).toBeGreaterThan(50);
       }
     }
+  });
+
+  it('a shark in view draws its tiles', () => {
+    const rects: number[] = [];
+    const ctx = new Proxy({} as Record<string, unknown>, {
+      get: (_t, k) => (k === 'fillRect' ? (...a: number[]) => void rects.push(a[2]!) : () => {}),
+      set: () => true,
+    }) as unknown as CanvasRenderingContext2D;
+    const w = { w: 400, h: 760, t: 0, rand: seeded(2), dpr: 1.25, calm: 0 };
+    shark(w, 1, { x: 200, y: 300, angle: 0.3 }).draw(ctx, w);
+    expect(rects.length).toBeGreaterThan(40); // a body is dozens of tiles
   });
 });
