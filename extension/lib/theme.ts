@@ -2,10 +2,9 @@
 // Stored in localStorage so it's applied before the first paint (no flash of the wrong theme).
 import { useEffect, useState } from 'react';
 import type { Scene } from '@/lib/scenes/engine';
-import { sharks } from '@/lib/scenes/mosaic';
-import { ember, meadow, night } from '@/lib/scenes/scenes';
+import { jellyfish, koiPond, sharks, whales } from '@/lib/scenes/mosaic';
 
-export type ThemeId = 'plain' | 'sharks' | 'meadow' | 'ember' | 'night';
+export type ThemeId = 'plain' | 'sharks' | 'koi' | 'jellyfish' | 'whales';
 
 export interface ThemeMeta {
   id: ThemeId;
@@ -18,10 +17,10 @@ export interface ThemeMeta {
 
 export const THEMES: ThemeMeta[] = [
   { id: 'plain', name: 'Plain', description: 'Calm, no animation', dark: false, swatch: ['#f2f2f2', '#1f1f1f', '#2563eb'] },
-  { id: 'sharks', name: 'Sharks', description: 'ASCII-mosaic sharks swimming on a fine grid', dark: false, swatch: ['#f7f7f6', '#606a7a', '#80705c'], scene: sharks },
-  { id: 'meadow', name: 'Meadow', description: 'Drifting petals, hearts and butterflies', dark: false, swatch: ['#fff1e2', '#f28cb1', '#6aa84f'], scene: meadow },
-  { id: 'ember', name: 'Ember', description: 'Dark grid with rising pixel embers', dark: true, swatch: ['#0e0d0c', '#ff7a1a', '#ffd27a'], scene: ember },
-  { id: 'night', name: 'Night', description: 'Pixel stars, a satellite and shooting stars', dark: true, swatch: ['#121638', '#b9a7ff', '#cfe8ff'], scene: night },
+  { id: 'sharks', name: 'Sharks', description: 'Mosaic sharks gliding over a fine grid', dark: false, swatch: ['#f7f7f6', '#5c6676', '#7e6e5a'], scene: sharks },
+  { id: 'koi', name: 'Koi', description: 'Koi weaving between lily pads', dark: false, swatch: ['#e8f1ec', '#ee6228', '#1e1e22'], scene: koiPond },
+  { id: 'jellyfish', name: 'Jellyfish', description: 'Glowing jellies pulsing upward', dark: true, swatch: ['#0d0c10', '#ffc478', '#ff7a59'], scene: jellyfish },
+  { id: 'whales', name: 'Whales', description: 'Humpbacks drifting through deep water', dark: true, swatch: ['#0b1a2e', '#466080', '#d6e2ec'], scene: whales },
 ];
 
 const KEY = 'askthepage-theme';

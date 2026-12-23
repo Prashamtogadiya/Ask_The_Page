@@ -7,6 +7,8 @@ export interface World {
   h: number;
   t: number; // seconds since start
   rand: () => number;
+  dpr: number; // device pixels per CSS pixel (draw crisp tiles on whole device pixels)
+  calm: number; // 0 = full scene, 1 = calm (a conversation is open): eased, read by actors to slow down
 }
 
 export interface Actor {
@@ -83,13 +85,18 @@ export function seeded(seed: number): () => number {
 
 export interface Runner {
   stop(): void;
+  /** Calm mode (a conversation is open): the scene fades and slows down, smoothly. */
+  setCalm(calm: boolean): void;
 }
+
+const CALM_ALPHA = 0.16; // how much of the scene stays visible while you're reading
 
 /** Run `scene` on `canvas`. `animate=false` draws a single still frame (reduced motion). */
 export function run(canvas: HTMLCanvasElement, scene: Scene, opts: { animate: boolean; fps?: number }): Runner {
   const ctx = canvas.getContext('2d');
-  if (!ctx) return { stop() {} };
-  const world: World = { w: 0, h: 0, t: 0, rand: seeded(7) };
+  if (!ctx) return { stop() {}, setCalm() {} };
+  const world: World = { w: 0, h: 0, t: 0, rand: seeded(7), dpr: 1, calm: 0 };
+  let calmTarget = 0;
   let actors: Actor[] = [];
   let raf = 0;
   let last = 0;
@@ -97,7 +104,8 @@ export function run(canvas: HTMLCanvasElement, scene: Scene, opts: { animate: bo
   const minFrame = 1000 / (opts.fps ?? 20);
 
   const resize = () => {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    world.dpr = dpr;
     const { width, height } = canvas.getBoundingClientRect();
     const resized = Math.round(width) !== world.w || Math.round(height) !== world.h;
     world.w = Math.round(width);
@@ -111,11 +119,12 @@ export function run(canvas: HTMLCanvasElement, scene: Scene, opts: { animate: bo
 
   const frame = (dt: number) => {
     world.t += dt;
+    world.calm += (calmTarget - world.calm) * (dt ? Math.min(1, dt * 1.8) : 1); // ~1 s ease
     ctx.clearRect(0, 0, world.w, world.h);
     scene.backdrop(ctx, world);
     if (scene.spawn) actors = scene.spawn(world, actors);
     ctx.save();
-    ctx.globalAlpha = scene.alpha;
+    ctx.globalAlpha = scene.alpha * (1 - (1 - CALM_ALPHA) * world.calm);
     for (const a of actors) {
       if (dt) a.update(dt, world);
       a.draw(ctx, world);
@@ -155,6 +164,10 @@ export function run(canvas: HTMLCanvasElement, scene: Scene, opts: { animate: bo
       stopped = true;
       cancelAnimationFrame(raf);
       ro.disconnect();
+    },
+    setCalm(calm: boolean) {
+      calmTarget = calm ? 1 : 0;
+      if (!opts.animate) frame(0); // the still frame redraws at the new strength
     },
   };
 }

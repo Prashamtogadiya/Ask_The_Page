@@ -716,7 +716,7 @@ export default function App() {
 
   return (
     <main className="flex h-screen flex-col">
-      <SceneCanvas theme={theme} />
+      <SceneCanvas theme={theme} calm={messages.length > 0} />
       <Header
         theme={theme}
         onTheme={chooseTheme}

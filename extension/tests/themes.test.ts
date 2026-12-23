@@ -1,14 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { seeded } from '@/lib/scenes/engine';
-import { mirror } from '@/lib/scenes/scenes';
 import { storedTheme, THEMES } from '@/lib/theme';
 
 describe('scenes', () => {
-  it('mirrors ASCII sprites so fish can swim both ways', () => {
-    expect(mirror(['><(((º>'])).toEqual(['<º)))><']);
-    expect(mirror(['/\\', '<>'])).toEqual(['/\\', '<>']);
-  });
-
   it('uses a deterministic random source (the still frame looks the same every time)', () => {
     const a = seeded(7);
     const b = seeded(7);
@@ -20,15 +14,45 @@ describe('scenes', () => {
 
 describe('themes', () => {
   it('has a calm theme and four animated ones', () => {
-    expect(THEMES.map((t) => t.id)).toEqual(['plain', 'sharks', 'meadow', 'ember', 'night']);
+    expect(THEMES.map((t) => t.id)).toEqual(['plain', 'sharks', 'koi', 'jellyfish', 'whales']);
     expect(THEMES.filter((t) => t.scene).length).toBe(4);
     expect(THEMES.find((t) => t.id === 'plain')?.scene).toBeUndefined();
   });
 
   it('remembers the choice and ignores unknown values', () => {
-    localStorage.setItem('askthepage-theme', 'night');
-    expect(storedTheme()).toBe('night');
+    localStorage.setItem('askthepage-theme', 'whales');
+    expect(storedTheme()).toBe('whales');
     localStorage.setItem('askthepage-theme', 'disco');
     expect(['sharks', 'plain']).toContain(storedTheme()); // default (plain if the OS asks for less motion)
+  });
+
+  it('moves people off the retired themes', () => {
+    for (const old of ['lagoon', 'meadow', 'ember', 'night']) {
+      localStorage.setItem('askthepage-theme', old);
+      expect(['sharks', 'plain']).toContain(storedTheme());
+    }
+  });
+
+  it('draws every scene, full and calm, without throwing', () => {
+    // a fake 2D context that records how much gets drawn
+    let ops = 0;
+    const ctx = new Proxy({} as Record<string, unknown>, {
+      get: (_t, k) => (k === 'measureText' ? () => ({ width: 5 }) : () => void ops++),
+      set: () => true,
+    }) as unknown as CanvasRenderingContext2D;
+    for (const t of THEMES.filter((x) => x.scene)) {
+      const scene = t.scene!();
+      const w = { w: 400, h: 800, t: 0, rand: seeded(1), dpr: 1.25, calm: 0 };
+      const actors = scene.populate(w);
+      expect(actors.length).toBeGreaterThan(0);
+      for (const calm of [0, 1]) {
+        w.calm = calm;
+        ops = 0;
+        scene.backdrop(ctx, w);
+        for (let f = 0; f < 30; f++) for (const a of actors) a.update(1 / 20, w);
+        for (const a of actors) a.draw(ctx, w);
+        expect(ops, t.id).toBeGreaterThan(50);
+      }
+    }
   });
 });

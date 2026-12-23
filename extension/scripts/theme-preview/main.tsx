@@ -6,7 +6,7 @@ import { AssistantMessage, EmptyState, Header, PageChip, UserMessage } from '@/e
 import { Composer } from '@/entrypoints/sidepanel/composer';
 import { SceneCanvas } from '@/entrypoints/sidepanel/scene-canvas';
 import { starters } from '@/lib/starters';
-import { MosaicShark, sharks as sharkScene } from '@/lib/scenes/mosaic';
+import { shark, sharks as sharkScene } from '@/lib/scenes/mosaic';
 import { seeded } from '@/lib/scenes/engine';
 
 const theme = (new URLSearchParams(location.search).get('theme') ?? 'sharks') as ThemeId;
@@ -22,21 +22,22 @@ if (params.has('pose')) {
   canvas.height = innerHeight;
   document.body.appendChild(canvas);
   const ctx = canvas.getContext('2d')!;
-  const world = { w: innerWidth, h: innerHeight, t: 0, rand: seeded(3) };
+  const world = { w: innerWidth, h: innerHeight, t: 0, rand: seeded(3), dpr: 1, calm: 0 };
   sharkScene().backdrop(ctx, world);
   for (const [x, y, angle, scale, pal] of [
     [80, 160, 0, 1, 'slate'],
     [innerWidth - 80, 430, Math.PI, 0.8, 'sand'],
     [140, 560, -0.5, 0.6, 'steel'],
   ] as const) {
-    new MosaicShark(world, scale, pal, { x: x + (angle === 0 ? 300 : 0), y, angle }).draw(ctx, world);
+    void pal;
+    shark(world, scale, { x: x + (angle === 0 ? 300 : 0), y, angle }).draw(ctx, world);
   }
 } else if (bare) {
-  createRoot(document.getElementById('root')!).render(<SceneCanvas theme={theme} />);
+  createRoot(document.getElementById('root')!).render(<SceneCanvas theme={theme} calm={params.has('calm')} />);
 } else createRoot(document.getElementById('root')!).render(
   <TooltipProvider>
     <main className="flex h-screen flex-col">
-      <SceneCanvas theme={theme} />
+      <SceneCanvas theme={theme} calm={params.has('calm')} />
       <Header backendOk canReset onNewChat={() => {}} theme={theme} onTheme={() => {}} />
       <PageChip title="Large language model" status={<span><span className="font-medium text-success">Ready</span> · 12,046 tokens · semantic search</span>} onRefresh={() => {}} />
       <section className="scene-text flex flex-1 flex-col gap-5 overflow-hidden px-4 py-4">

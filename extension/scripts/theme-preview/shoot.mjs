@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 
 const [chrome, page, outDir, ...themes] = process.argv.slice(2);
 const port = 9335;
-const W = Number(process.env.SHOT_W ?? 400), H = Number(process.env.SHOT_H ?? 860), Q = process.env.SHOT_QUERY ?? '';
+const W = Number(process.env.SHOT_W ?? 400), H = Number(process.env.SHOT_H ?? 860), Q = process.env.SHOT_QUERY ?? '', DPR = Number(process.env.SHOT_DPR ?? 1);
 const proc = spawn(chrome, ['--headless=new', `--remote-debugging-port=${port}`, '--allow-file-access-from-files', '--window-size=400,860', `--user-data-dir=${process.env.TEMP}/theme-shoot`, 'about:blank'], { stdio: 'ignore' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 try {
@@ -17,7 +17,7 @@ try {
   let id = 0; const pending = new Map();
   ws.addEventListener('message', (e) => { const m = JSON.parse(e.data); pending.get(m.id)?.(m); });
   const send = (method, params = {}) => new Promise((r) => { pending.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
-  await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
+  await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: DPR, mobile: false });
   for (const theme of themes.length ? themes : ['plain', 'lagoon', 'meadow', 'ember', 'night']) {
     await send('Page.navigate', { url: `${pathToFileURL(page).href}?theme=${theme}${Q}` });
     await sleep(Number(process.env.WAIT_MS ?? 3000));
