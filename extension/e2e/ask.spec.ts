@@ -9,10 +9,7 @@ const EXTENSION = resolve(import.meta.dirname, '../.output/chrome-mv3-e2e');
 const TOKEN = 'e2e-test-token-0123456789'; // backend/scripts/e2e_server.py
 const SITE = 'http://127.0.0.1:8788/pricing.html';
 
-declare const chrome: {
-  tabs: { query(q: { url: string; active?: boolean }): Promise<{ id?: number }[]> };
-  windows: { create(o: { url: string; focused?: boolean }): Promise<unknown> };
-};
+declare const chrome: { tabs: { query(q: { url: string; active?: boolean }): Promise<{ id?: number }[]> } };
 
 let context: BrowserContext;
 let worker: Worker;
@@ -74,39 +71,67 @@ test('ask about a page and follow the citation back to it', async () => {
   expect(highlighted).toContain('Pro plan costs $12 per month');
 });
 
-test('ask about what is on screen, with a screenshot', async () => {
+test('attach images by upload, paste and drop, and ask about them', async () => {
   const page = await context.newPage();
   await page.goto(PAGE);
   const tabId = await worker.evaluate(async (url) => (await chrome.tabs.query({ url, active: true }))[0]?.id, PAGE);
   expect(tabId).toBeTruthy();
-
-  // the panel in a window of its own: the page stays the tab showing in its window, as beside the real side panel
-  // (a screenshot is of the tab in front)
   const extensionId = new URL(worker.url()).host;
-  const url = `chrome-extension://${extensionId}/sidepanel.html?tabId=${tabId}`;
-  const [panel] = await Promise.all([
-    context.waitForEvent('page', (p) => p.url() === url),
-    worker.evaluate((u) => chrome.windows.create({ url: u }), url),
-  ]);
-
+  const panel = await context.newPage();
+  await panel.goto(`chrome-extension://${extensionId}/sidepanel.html?tabId=${tabId}`);
   await connect(panel);
 
-  // switch the screenshot on, ask: the question goes with it (the fake vision model only answers when a real
-  // JPEG screenshot reached it), and the switch turns itself off for the next question
-  const shot = panel.getByRole('button', { name: 'Include a screenshot' });
-  await expect(shot).toHaveAttribute('aria-pressed', 'false');
-  await shot.click();
-  await expect(shot).toHaveAttribute('aria-pressed', 'true');
-  const input = panel.getByLabel('Ask a question');
-  await input.fill('What does the pricing table show?');
-  await input.press('Enter');
-  await expect(panel.getByText('With a screenshot')).toBeVisible();
-  await expect(panel.getByText('In the screenshot, the Pro plan costs $12 per month')).toBeVisible();
-  await expect(shot).toHaveAttribute('aria-pressed', 'false');
+  // a real picture: a PNG of the page (the panel re-encodes it as JPEG before sending)
+  const png = await page.screenshot();
+  // the thumbnails of prepared images (a placeholder shows while one is prepared)
+  const toSend = panel.getByRole('img', { name: /^Image \d to send$/ });
 
-  // the next question goes without one
+  // 1. upload
+  await panel.locator('input[type="file"]').setInputFiles({ name: 'pricing.png', mimeType: 'image/png', buffer: png });
+  await expect(toSend).toHaveCount(1);
+
+  // 2. paste (a snip on the clipboard), 3. drop on the panel
+  const b64 = png.toString('base64');
+  const give = (how: 'paste' | 'drop') =>
+    panel.evaluate(
+      async ([data, how]) => {
+        const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+        const dt = new DataTransfer();
+        dt.items.add(new File([bytes], 'snip.png', { type: 'image/png' }));
+        if (how === 'paste') {
+          document.querySelector('textarea')!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+        } else {
+          const main = document.querySelector('main')!;
+          for (const type of ['dragenter', 'dragover', 'drop'])
+            main.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
+        }
+      },
+      [b64, how] as const,
+    );
+  await give('paste');
+  await expect(toSend).toHaveCount(2);
+  await give('drop');
+  await expect(toSend).toHaveCount(3);
+
+  // a fourth is refused, with the reason; the upload button stops too
+  await give('paste');
+  await expect(panel.getByText('Up to 3 images per question.')).toBeVisible();
+  await expect(toSend).toHaveCount(3);
+  await expect(panel.getByRole('button', { name: 'Attach images' })).toBeDisabled();
+
+  // remove one, then send with nothing typed: it asks what they show, and both images reach the vision model
+  await panel.getByRole('button', { name: 'Remove image 3' }).click();
+  await expect(toSend).toHaveCount(2);
+  await panel.getByRole('button', { name: 'Send' }).click();
+  await expect(panel.getByText('What do these images show?')).toBeVisible();
+  await expect(panel.getByRole('list', { name: 'Attached images' }).getByRole('listitem')).toHaveCount(2);
+  await expect(panel.getByText('Looking at 2 image(s), the Pro plan costs $12 per month')).toBeVisible();
+  await expect(toSend).toHaveCount(0); // sent once, then gone from the input
+
+  // the next question goes without them
+  const input = panel.getByLabel('Ask a question');
   await input.fill('And the free plan?');
   await input.press('Enter');
   await expect(panel.getByText('The Pro plan costs $12 per month').last()).toBeVisible();
-  await expect(panel.getByText('With a screenshot')).toHaveCount(1);
+  await expect(panel.getByRole('list', { name: 'Attached images' })).toHaveCount(1);
 });
