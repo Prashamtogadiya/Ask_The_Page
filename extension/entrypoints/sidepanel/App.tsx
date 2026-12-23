@@ -714,6 +714,11 @@ export default function App() {
   const pageTitle = page.kind === 'ready' ? page.title : page.kind === 'needs_index' ? page.body.title : (tab?.title ?? '');
   const refresh = () => void loadPage(tab, true);
 
+  // Before the first question the input sits in the middle of the panel; it glides down when the chat starts. Not
+  // while a notice (permission, indexing choice, error) needs the room.
+  const notice = !selection && ['needs_permission', 'needs_file_access', 'needs_index', 'error'].includes(page.kind);
+  const centered = messages.length === 0 && !notice;
+
   const suggestions = selectionId
     ? starters('selection')
     : page.kind === 'ready'
@@ -855,6 +860,7 @@ export default function App() {
         {/* animated themes keep the empty panel for the art: the suggestions live in the input instead */}
         {chatKey && messages.length === 0 && theme === 'plain' && (
           <EmptyState
+            className={centered ? 'mt-auto mb-1' : undefined}
             suggestions={suggestions}
             title={selectionId ? 'Ask about the selected text' : undefined}
             disabled={busy}
@@ -915,6 +921,14 @@ export default function App() {
                 ? `Ask about “${page.title.length > 40 ? `${page.title.slice(0, 38)}…` : page.title || 'this page'}”…`
                 : 'Waiting for the page…'
         }
+      />
+      {/* the space under the input while there's no chat, none once it starts. Animated themes: the input lands near
+          the middle of the panel (the space under it is larger than the empty area above, which starts below the
+          header). Plain: an even split, so the welcome card above has room. */}
+      <div
+        aria-hidden
+        className="basis-0 transition-[flex-grow] duration-500 ease-out motion-reduce:transition-none"
+        style={{ flexGrow: centered ? (theme === 'plain' ? 1 : 1.6) : 0 }}
       />
     </main>
   );
