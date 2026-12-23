@@ -6,7 +6,7 @@ import { AssistantMessage, EmptyState, Header, PageChip, UserMessage } from '@/e
 import { Composer } from '@/entrypoints/sidepanel/composer';
 import { SceneCanvas } from '@/entrypoints/sidepanel/scene-canvas';
 import { starters } from '@/lib/starters';
-import { shark, sharks as sharkScene } from '@/lib/scenes/mosaic';
+import { SHARK_KINDS, shark, sharks as sharkScene } from '@/lib/scenes/mosaic';
 import { seeded } from '@/lib/scenes/engine';
 
 const theme = (new URLSearchParams(location.search).get('theme') ?? 'sharks') as ThemeId;
@@ -25,14 +25,10 @@ if (params.has('pose')) {
   const ctx = canvas.getContext('2d')!;
   const world = { w: innerWidth, h: innerHeight, t: 0, rand: seeded(3), dpr: 1, calm: 0 };
   sharkScene().backdrop(ctx, world);
-  for (const [x, y, angle, scale, pal] of [
-    [80, 160, 0, 1, 'slate'],
-    [innerWidth - 80, 430, Math.PI, 0.8, 'sand'],
-    [140, 560, -0.5, 0.6, 'steel'],
-  ] as const) {
-    void pal;
-    shark(world, scale, { x: x + (angle === 0 ? 300 : 0), y, angle }).draw(ctx, world);
-  }
+  // each kind of shark in a different colouring, pointing left so the whole body is in view
+  SHARK_KINDS.forEach((kind, i) => {
+    shark(world, 0.8, { x: 40, y: 110 + i * (innerHeight / 4.2), angle: Math.PI }, kind, i).draw(ctx, world);
+  });
 } else if (bare) {
   createRoot(document.getElementById('root')!).render(<SceneCanvas theme={theme} calm={params.has('calm')} />);
 } else createRoot(document.getElementById('root')!).render(

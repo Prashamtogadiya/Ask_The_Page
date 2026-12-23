@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { seeded } from '@/lib/scenes/engine';
-import { shark } from '@/lib/scenes/mosaic';
+import { shark, sharks } from '@/lib/scenes/mosaic';
 import { storedTheme, THEMES } from '@/lib/theme';
 
 describe('scenes', () => {
@@ -66,5 +66,31 @@ describe('themes', () => {
     const w = { w: 400, h: 760, t: 0, rand: seeded(2), dpr: 1.25, calm: 0 };
     shark(w, 1, { x: 200, y: 300, angle: 0.3 }).draw(ctx, w);
     expect(rects.length).toBeGreaterThan(40); // a body is dozens of tiles
+  });
+
+  it('sharks keep clear of each other', () => {
+    type S = { spine: { x: number; y: number }[]; halfWidth: number; update: (d: number, w: unknown) => void };
+    let frames = 0;
+    let overlapping = 0;
+    for (const seed of [1, 2, 3]) {
+      const w = { w: 400, h: 760, t: 0, rand: seeded(seed), dpr: 1, calm: 0 };
+      const sh = sharks().populate(w).filter((a) => 'spine' in a) as unknown as S[];
+      expect(sh).toHaveLength(3);
+      const inside = (p: { x: number; y: number }) => p.x > 0 && p.x < w.w && p.y > 0 && p.y < w.h;
+      for (let f = 0; f < 20 * 120; f++) {
+        w.t += 0.05;
+        for (const a of sh) a.update(0.05, w);
+        frames++;
+        let hit = false;
+        for (let i = 0; i < sh.length; i++)
+          for (let j = i + 1; j < sh.length; j++) {
+            const lim = (sh[i]!.halfWidth + sh[j]!.halfWidth) * 0.9;
+            for (const p of sh[i]!.spine)
+              for (const q of sh[j]!.spine) if (inside(p) && inside(q) && Math.hypot(p.x - q.x, p.y - q.y) < lim) hit = true;
+          }
+        if (hit) overlapping++;
+      }
+    }
+    expect(overlapping / frames).toBeLessThan(0.06); // ~78% without avoidance
   });
 });

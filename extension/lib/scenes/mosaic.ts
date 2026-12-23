@@ -36,6 +36,9 @@ interface Cell {
   tones: number[]; // sample counts per tone
 }
 
+const STEP = CELL / 3; // body sampling pitch: 3×3 samples per tile, so tile coverage is measured finely
+const FULL = 9 * 0.92; // samples in a fully covered tile (a little under 9: lattice phase varies)
+
 const devCell = (w: World) => Math.max(5, Math.round(CELL * w.dpr));
 
 /** Accumulate world-space points (CSS px) into device-pixel grid cells. */
@@ -93,7 +96,7 @@ const rgba = (c: RGB, a: number) => `rgba(${c[0]},${c[1]},${c[2]},${a.toFixed(2)
 function drawCells(ctx: CanvasRenderingContext2D, w: World, grid: CellGrid, look: Look) {
   const dc = devCell(w);
   const gap = Math.max(1, Math.round(w.dpr)); // ≈1 CSS px of paper between tiles
-  const full = look.fill ?? 4.8;
+  const full = look.fill ?? FULL;
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0); // device pixels: whole-pixel tiles, no blur
   ctx.font = `500 ${Math.max(6, Math.round(dc * 0.74))}px ${MONO}`;
@@ -116,7 +119,8 @@ function drawCells(ctx: CanvasRenderingContext2D, w: World, grid: CellGrid, look
     let tone = 0;
     for (let i = 1; i < c.tones.length; i++) if ((c.tones[i] ?? 0) > (c.tones[tone] ?? 0)) tone = i;
     if (density >= 0.5) {
-      const level = Math.max(0, Math.min(0.999, c.shade / c.n + (c.noise - 0.5) * look.dither));
+      // inside the body a tile is never paper-pale (that reads as a hole); pale tiles belong to the soft edge
+      const level = Math.max(0.16, Math.min(0.999, c.shade / c.n + (c.noise - 0.5) * look.dither));
       const tinted = look.accents && r2 < (look.accentRate ?? 0.03);
       const ramp = tinted ? pickFrom(look.accents!, hash2(Math.floor(c.noise * 1e6), 11)) : (look.ramps[tone] ?? look.ramps[0]!);
       const fill = ramp[Math.floor(level * ramp.length)]!;
@@ -176,7 +180,7 @@ function inTriangle(px: number, py: number, a: number[], b: number[], c: number[
   return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
 }
 
-/** Sample a shape on a fine lattice (≈2 samples per tile edge). `at` returns [shade, tone] or null if outside. */
+/** Sample a shape on a fine lattice (3 samples per tile edge). `at` returns [shade, tone] or null if outside. */
 function lattice(
   seed: number,
   x0: number,
@@ -184,7 +188,7 @@ function lattice(
   y0: number,
   y1: number,
   at: (x: number, y: number) => [number, number] | null,
-  step = CELL / 2.2,
+  step = STEP,
 ) {
   const out: Sample[] = [];
   for (let x = x0; x <= x1; x += step) {
@@ -209,9 +213,24 @@ interface SwimmerSpec {
   look: Look;
   bubbles?: RGB; // now and then a few bubbles appear ahead of the head
   wake?: { colors: RGB[]; width: number }; // grid dots left in the cells the tail just crossed, fading out
+  halfWidth: number; // body half-width (px): how much room it needs when passing others
+  reach?: number; // how far the shape extends behind the head, in body lengths (default 1.15)
 }
 
 const WAKE_LIFE = 1.2; // seconds a wake dot stays
+
+/** Avoidance tuning (measured in a simulation: overlap vs time in view; see tests/themes.test.ts). */
+// Swept in a simulation (400×760 panel, 8 seeds × 4 min): visible overlap fell from ~78% (no avoidance) to
+// 2.5%, with 1.75 of the 3 sharks in view on average (2.58 without avoidance: they dodge past the edges).
+export const AVOID = {
+  clearance: 1.5, // × the two half-widths, + one tile
+  ahead: [0.1, 0.4, 0.75], // look-ahead points, in own body lengths
+  gain: 3.5, // how much harder it turns when something is in the way
+  outsideIgnore: 0, // outside the panel, ignore threats below this level (0: never; more lets them re-enter into each other)
+};
+
+/** The three sharks' sizes (× the panel-based length). */
+export const SHARK_SIZES = [0.8, 0.66, 0.54];
 
 interface Bubble {
   x: number;
@@ -236,6 +255,13 @@ class Swimmer implements Actor {
   private bubbles: Bubble[] = [];
   private nextBubble: number;
   private wake = new Map<number, { gx: number; gy: number; t: number; c: RGB }>();
+  /** The animals this one keeps clear of (set by the scene; they share one array). */
+  pod: Swimmer[] | null = null;
+  /** Points along the body, head to tail (updated every step): what others steer around. */
+  spine: { x: number; y: number }[] = [];
+  get halfWidth() {
+    return this.spec.halfWidth;
+  }
 
   /** Head position, for tests. */
   get head() {
@@ -257,10 +283,11 @@ class Swimmer implements Actor {
     this.angle = pose?.angle ?? w.rand() * Math.PI * 2;
     this.side = !spec.sideView || Math.cos(this.angle) >= 0 ? 1 : -1; // start upright (no roll at the start)
     this.facing = this.side;
-    for (let d = spec.length * 1.25; d >= 0; d -= 2) {
+    for (let d = spec.length * ((spec.reach ?? 1.15) + 0.1); d >= 0; d -= 2) {
       this.trail.push({ x: this.x - Math.cos(this.angle) * d, y: this.y - Math.sin(this.angle) * d });
     }
     this.pickTarget(w);
+    this.updateSpine();
   }
 
   private pickTarget(w: World) {
@@ -277,9 +304,14 @@ class Swimmer implements Actor {
     const dx = this.target.x - this.x;
     const dy = this.target.y - this.y;
     if (this.retarget <= 0 || dx * dx + dy * dy < 70 * 70) this.pickTarget(w);
-    let diff = Math.atan2(dy, dx) - this.angle;
+    let desired = Math.atan2(dy, dx);
+    // Keep clear of the others: look ahead along the path; if another body is in the way, turn away from it,
+    // harder the closer it is, and pick a new goal on that side (so it doesn't swing straight back).
+    const urgency = this.avoid(w);
+    if (urgency.level > 0) desired = this.angle + urgency.turn * (Math.PI / 2);
+    let diff = desired - this.angle;
     diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-    const rate = speed / this.spec.turnRadius; // the turn radius stays the same at any speed
+    const rate = (speed / this.spec.turnRadius) * (1 + AVOID.gain * urgency.level); // the turn radius stays the same at any speed
     this.angle += Math.max(-rate * dt, Math.min(rate * dt, diff));
     if (this.spec.sideView) {
       // roll over only on a clear change of direction (hysteresis): swimming nearly straight up or down,
@@ -296,11 +328,12 @@ class Swimmer implements Actor {
     let length = 0;
     for (let i = this.trail.length - 1; i > 0; i--) {
       length += Math.hypot(this.trail[i]!.x - this.trail[i - 1]!.x, this.trail[i]!.y - this.trail[i - 1]!.y);
-      if (length > this.spec.length * 1.2) {
+      if (length > this.spec.length * ((this.spec.reach ?? 1.15) + 0.05)) {
         this.trail.splice(0, i - 1);
         break;
       }
     }
+    this.updateSpine();
     if (this.spec.bubbles) {
       this.nextBubble -= dt;
       if (this.nextBubble <= 0) {
@@ -322,9 +355,81 @@ class Swimmer implements Actor {
     }
   }
 
+  private updateSpine() {
+    const gap = this.spec.length / 7;
+    const out: { x: number; y: number }[] = [{ x: this.x, y: this.y }];
+    let acc = 0;
+    let next = gap;
+    for (let i = this.trail.length - 1; i > 0 && out.length < 8; i--) {
+      const a = this.trail[i]!;
+      const b = this.trail[i - 1]!;
+      acc += Math.hypot(a.x - b.x, a.y - b.y);
+      if (acc >= next) {
+        out.push({ x: b.x, y: b.y });
+        next += gap;
+      }
+    }
+    this.spine = out;
+  }
+
+  /** How urgently to turn, and which way (+1 clockwise / -1 counter-clockwise on screen). */
+  private avoid(w: World): { level: number; turn: number } {
+    if (!this.pod) return { level: 0, turn: 0 };
+    const cos = Math.cos(this.angle);
+    const sin = Math.sin(this.angle);
+    let level = 0;
+    let push = 0;
+    for (const o of this.pod) {
+      if (o === this) continue;
+      const clear = (this.spec.halfWidth + o.halfWidth) * AVOID.clearance + CELL;
+      for (const q of o.spine) {
+        for (const k of AVOID.ahead) {
+          const ax = this.x + cos * this.spec.length * k;
+          const ay = this.y + sin * this.spec.length * k;
+          const d = Math.hypot(ax - q.x, ay - q.y);
+          if (d >= clear) continue;
+          const u = (1 - d / clear) * (1 - k); // nearer the head matters more
+          // which side is it on? (screen y points down, so a positive cross product is clockwise)
+          const cross = cos * (q.y - this.y) - sin * (q.x - this.x);
+          push += (cross > 0 ? -1 : 1) * u;
+          level = Math.max(level, u);
+        }
+      }
+    }
+    if (level === 0) return { level: 0, turn: 0 };
+    // outside the panel, coming back in comes first (the goal is always inside); dodge only if it's close
+    const outside = this.x < 0 || this.x > w.w || this.y < 0 || this.y > w.h;
+    if (outside && level < AVOID.outsideIgnore) return { level: 0, turn: 0 };
+    // near an edge, prefer dodging back toward the middle rather than out of the panel
+    const edge = Math.min(this.x, w.w - this.x, this.y, w.h - this.y);
+    const edgeness = Math.max(0, 1 - edge / 120);
+    const towardMiddle = cos * (w.h / 2 - this.y) - sin * (w.w / 2 - this.x) > 0 ? 1 : -1;
+    // (only as a tie-break: when the other is nearly dead ahead, either way works, so pick the inward one)
+    const turn = Math.abs(push) < 0.25 * level && edgeness > 0 ? towardMiddle : push >= 0 ? 1 : -1;
+    if (level > 0.25) {
+      // a new goal on the side we're turning toward: of a few points well inside the panel, the one that lies
+      // most in that direction (a goal clamped to the edge would lead it out of view)
+      const a = this.angle + turn * (Math.PI / 2);
+      let best = this.target;
+      let bestScore = -Infinity;
+      for (let i = 0; i < 6; i++) {
+        const c = { x: between(w.rand, w.w * 0.18, w.w * 0.82), y: between(w.rand, w.h * 0.12, w.h * 0.88) };
+        const d = Math.hypot(c.x - this.x, c.y - this.y) || 1;
+        const score = (Math.cos(a) * (c.x - this.x) + Math.sin(a) * (c.y - this.y)) / d;
+        if (score > bestScore) {
+          bestScore = score;
+          best = c;
+        }
+      }
+      this.target = best;
+      this.retarget = between(w.rand, 2.5, 4);
+    }
+    return { level: Math.min(1, level), turn };
+  }
+
   private frames() {
     const out: { px: number; py: number; nx: number; ny: number }[] = [];
-    const want = Math.ceil((this.spec.length * 1.15) / 3) + 1;
+    const want = Math.ceil((this.spec.length * (this.spec.reach ?? 1.15)) / 3) + 1;
     let i = this.trail.length - 1;
     let acc = 0;
     let target = 0;
@@ -418,21 +523,59 @@ class Swimmer implements Actor {
   }
 }
 
-// ---------------------------------------------------------------- shark (side view)
-const GREYS: Ramp = [
-  [228, 226, 220],
-  [204, 201, 194],
-  [172, 168, 160],
-  [134, 130, 121],
-  [96, 92, 83],
-  [62, 58, 50],
-  [36, 33, 28],
-]; // warm taupe greys, light → dark
-const SHARK_LOOK: Look = {
-  ramps: [GREYS],
+// ---------------------------------------------------------------- sharks (seen from above)
+// Seen from above a shark is symmetric: broad blunt head, pectoral fins out to both sides, a body tapering to a
+// thin tail. No roll needed, so it never turns edge-on. Kinds differ in outline and markings; palettes differ.
+export type SharkKind = 'reef' | 'hammerhead' | 'tiger' | 'thresher';
+export const SHARK_KINDS: SharkKind[] = ['reef', 'hammerhead', 'tiger', 'thresher'];
+
+export const SHARK_PALETTES: Ramp[] = [
+  // warm taupe
+  [
+    [214, 211, 204],
+    [192, 188, 180],
+    [164, 160, 151],
+    [130, 126, 117],
+    [96, 92, 83],
+    [62, 58, 50],
+    [36, 33, 28],
+  ],
+  // cool lavender steel
+  [
+    [212, 212, 224],
+    [188, 188, 204],
+    [158, 158, 178],
+    [124, 124, 148],
+    [92, 92, 116],
+    [62, 62, 84],
+    [38, 38, 54],
+  ],
+  // neutral grey
+  [
+    [214, 214, 212],
+    [190, 190, 188],
+    [160, 160, 158],
+    [126, 126, 124],
+    [92, 92, 90],
+    [60, 60, 58],
+    [34, 34, 34],
+  ],
+  // blue slate
+  [
+    [206, 214, 222],
+    [180, 190, 200],
+    [148, 160, 174],
+    [114, 126, 142],
+    [82, 94, 110],
+    [54, 64, 78],
+    [32, 40, 50],
+  ],
+];
+
+const SHARK_BASE: Omit<Look, 'ramps'> = {
   ink: { dark: [44, 40, 34], light: [250, 249, 246] },
   edge: [60, 58, 54],
-  dither: 0.55,
+  dither: 0.5,
   accents: [
     [
       [214, 176, 170],
@@ -455,60 +598,77 @@ const SHARK_LOOK: Look = {
   inkAccentRate: 0.08,
 };
 
-function sharkSamples(L: number, seed: number): Sample[] {
-  const W = L * 0.14;
-  const up = (u: number) =>
-    -(u < 0.1
-      ? W * 0.55 * Math.pow(u / 0.1, 0.75)
-      : u < 0.36
-        ? W * (0.55 + 0.4 * ((u - 0.1) / 0.26))
-        : u < 0.86
-          ? W * (0.95 - 0.8 * Math.pow((u - 0.36) / 0.5, 1.2))
-          : W * 0.15 * Math.max(0, 1 - (u - 0.86) / 0.14));
-  const down = (u: number) =>
-    u < 0.12
-      ? W * 0.38 * Math.pow(u / 0.12, 0.7)
-      : u < 0.34
-        ? W * (0.38 + 0.37 * ((u - 0.12) / 0.22))
-        : u < 0.86
-          ? W * (0.75 - 0.65 * Math.pow((u - 0.34) / 0.52, 1.1))
-          : W * 0.1 * Math.max(0, 1 - (u - 0.86) / 0.14);
-  const fins = [
-    [[L * 0.32, up(0.32)], [L * 0.5, up(0.5)], [L * 0.47, up(0.47) - W * 1.35]], // first dorsal
-    [[L * 0.7, up(0.7)], [L * 0.76, up(0.76)], [L * 0.77, up(0.77) - W * 0.4]], // second dorsal
-    [[L * 0.22, down(0.22)], [L * 0.32, down(0.32)], [L * 0.42, down(0.4) + W * 1.15]], // pectoral
-    [[L * 0.6, down(0.6)], [L * 0.66, down(0.66)], [L * 0.7, down(0.68) + W * 0.42]], // pelvic
-    [[L * 0.84, up(0.84)], [L * 0.93, 0], [L * 1.12, -W * 1.55]], // tail, upper lobe
-    [[L * 0.86, 0], [L * 0.93, 0], [L * 1.03, W * 0.9]], // tail, lower lobe
+const SHARK_SHAPE: Record<SharkKind, { width: number; reach: number; speed: [number, number]; size: number }> = {
+  reef: { width: 0.12, reach: 1.13, speed: [64, 84], size: 1 },
+  hammerhead: { width: 0.11, reach: 1.13, speed: [58, 76], size: 1.05 },
+  tiger: { width: 0.135, reach: 1.13, speed: [52, 68], size: 1.1 },
+  thresher: { width: 0.105, reach: 1.55, speed: [70, 92], size: 0.85 }, // the long whip of a tail
+};
+
+function sharkSamples(L: number, kind: SharkKind, seed: number): Sample[] {
+  const { width, reach } = SHARK_SHAPE[kind];
+  const W = L * width;
+  const hammer = kind === 'hammerhead';
+  const hw = (u: number) => {
+    if (hammer && u >= 0.012 && u < 0.07) return W * 1.7; // the hammer
+    if (hammer && u >= 0.07 && u < 0.13) return W * 0.5; // the neck behind it
+    if (u < 0.09) return W * 0.62 * Math.sqrt(Math.max(0, u) / 0.09); // rounded snout
+    if (u < 0.3) return W * (0.62 + 0.38 * ((u - 0.09) / 0.21));
+    if (u < 0.88) return W * (1 - 0.86 * Math.pow((u - 0.3) / 0.58, 1.15));
+    return W * 0.14 * Math.max(0.3, 1 - (u - 0.88) / (reach - 0.88)); // the tail, seen from above: a thin blade
+  };
+  // fins on both sides: [root front u, root back u, tip u, tip reach beyond the body (× W)]
+  const fins: [number, number, number, number][] = [
+    [0.2, 0.42, 0.5, 1.7], // pectoral: a broad base, swept back
+    [0.6, 0.7, 0.76, 0.5], // pelvic
   ];
-  return lattice(seed, 0, L * 1.13, -W * 2.6, W * 2.2, (x, y) => {
+  return lattice(seed, 0, L * reach, -W * 2.7, W * 2.7, (x, y) => {
     const u = x / L;
-    const body = u <= 1 && y >= up(u) && y <= down(u);
-    const fin = !body && fins.some(([a, b, c]) => inTriangle(x, y, a!, b!, c!));
-    if (!body && !fin) return null;
-    if (fin) return [(y < 0 ? 0.82 : 0.66) * (u > 0.8 ? 0.6 : 1), 0];
-    if (Math.hypot(x - L * 0.09, y + W * 0.2) < W * 0.13) return [1, 0]; // eye
-    const gills = u > 0.18 && u < 0.26 && Math.abs((u - 0.18) % 0.025) < 0.006 && y > up(u) * 0.3 && y < down(u) * 0.6;
-    if (gills) return [0.95, 0];
-    const shade = y < 0 ? 0.6 + 0.32 * Math.min(1, -y / -up(u)) : 0.48 - 0.22 * Math.min(1, y / (down(u) + 1e-6)); // countershading
-    return [shade * (u > 0.7 ? 1 - 0.45 * ((u - 0.7) / 0.3) : 1), 0]; // the back third pales toward the tail
+    const ay = Math.abs(y);
+    const half = hw(u);
+    const fade = u > 0.75 ? 1 - 0.35 * Math.min(1, (u - 0.75) / 0.4) : 1; // pales toward the tail
+    if (u <= reach && ay <= half) {
+      const rim = hammer && u < 0.07 && ay > W * 1.45; // eyes at the ends of the hammer
+      const eye = !hammer && Math.abs(u - 0.1) < 0.018 && Math.abs(ay - half * 0.72) < W * 0.12;
+      if (rim || eye) return [1, 0];
+      let shade = 0.84 - 0.5 * (ay / (half + 1e-6)); // a dark back along the spine, lighter flanks
+      if (u > 0.34 && u < 0.48 && ay < W * 0.18) shade = 1; // the dorsal fin, seen from above
+      if (u < 0.05 && !hammer) shade -= 0.15; // the snout catches the light
+      if (kind === 'tiger' && u > 0.2 && u < 0.85 && Math.sin((u * L) / 7) > 0.55 && ay < half * 0.8) shade += 0.3; // stripes
+      return [shade * fade, 0];
+    }
+    for (const [f0, f1, ft, out] of fins) {
+      if (u < f0 - 0.01 || u > ft + 0.01) continue;
+      const a = [L * f0, hw(f0) * 0.6];
+      const b = [L * f1, hw(f1) * 0.6];
+      const c = [L * ft, hw(f1) + W * out]; // the tip trails behind the base
+      if (inTriangle(x, ay, a, b, c)) return [0.62 * fade, 0];
+    }
+    return null;
   });
 }
 
 let seedCounter = 1;
 
-export const shark = (w: World, scale: number, pose?: { x: number; y: number; angle: number }) => {
-  const L = Math.min(w.w * 0.9, 380) * scale;
+export const shark = (
+  w: World,
+  scale: number,
+  pose?: { x: number; y: number; angle: number },
+  kind: SharkKind = 'reef',
+  palette = 0,
+) => {
+  const shape = SHARK_SHAPE[kind];
+  const L = Math.min(w.w * 0.9, 380) * scale * shape.size;
   return new Swimmer(
     w,
     {
       length: L,
-      samples: sharkSamples(L, seedCounter++),
-      speed: [62, 84],
+      samples: sharkSamples(L, kind, seedCounter++),
+      speed: shape.speed,
       turnRadius: 130,
-      wave: { amp: L * 0.075, freq: 4.2 },
-      sideView: true,
-      look: SHARK_LOOK,
+      wave: { amp: L * (kind === 'thresher' ? 0.1 : 0.07), freq: 4.2 },
+      sideView: false,
+      look: { ...SHARK_BASE, ramps: [SHARK_PALETTES[palette % SHARK_PALETTES.length]!] },
       bubbles: [60, 58, 54],
       wake: {
         colors: [
@@ -518,23 +678,11 @@ export const shark = (w: World, scale: number, pose?: { x: number; y: number; an
         ],
         width: L * 0.08,
       },
+      halfWidth: L * shape.width,
+      reach: shape.reach,
     },
     pose,
   );
-};
-
-/** A far shark: bigger, slower, drawn only with sparse dashes. */
-const ghostShark = (w: World, look: Look) => {
-  const L = Math.min(w.w * 1.1, 460);
-  return new Swimmer(w, {
-    length: L,
-    samples: sharkSamples(L, seedCounter++).filter((_, i) => i % 2 === 0),
-    speed: [26, 34],
-    turnRadius: 220,
-    wave: { amp: L * 0.05, freq: 2.4 },
-    sideView: true,
-    look: { ...look, ghost: 0.5 },
-  });
 };
 
 // ---------------------------------------------------------------- koi (top view)
@@ -619,6 +767,8 @@ const koi = (w: World, scale: number) => {
     wave: { amp: L * 0.11, freq: 5.5 },
     sideView: false,
     look: KOI_LOOK,
+    halfWidth: L * 0.15,
+    reach: 1.3,
     bubbles: [110, 140, 124],
   });
 };
@@ -639,6 +789,7 @@ class LilyPads implements Actor {
     ink: { dark: [24, 52, 30], light: [228, 244, 226] },
     edge: [70, 120, 80],
     dither: 0.5,
+    fill: 4.8, // sampled at CELL / 2.2
   };
   constructor(w: World) {
     this.pads = [
@@ -742,83 +893,128 @@ const whale = (w: World, scale: number, ghost?: number) => {
     wave: { amp: L * 0.05, freq: 1.8 },
     sideView: true,
     look: ghost ? { ...WHALE_LOOK, ghost } : WHALE_LOOK,
+    halfWidth: L * 0.13,
+    reach: 1.1,
     bubbles: ghost ? undefined : [170, 196, 222],
   });
 };
 
-// ================================================================ school of tiny fish
-/** A fast school: a leader wanders, the others hold loose places around it and catch up with a lag,
- *  so the school stretches and bends; each fish is a short streak of dots. */
-class School implements Actor {
-  private x: number;
-  private y: number;
-  private angle: number;
-  private target = { x: 0, y: 0 };
-  private retarget = 0;
-  private readonly speed: number;
-  private fish: { ox: number; oy: number; x: number; y: number; a: number; c: RGB; lag: number }[] = [];
+// ================================================================ schools of tiny fish
+interface BoidsOptions {
+  count: number;
+  glyphs: string[]; // each fish is one character, snapped to the grid like everything else
+  colors: string[];
+  speed: number; // px/s
+  predators?: () => { x: number; y: number }[]; // points to flee from (the big animals' bodies)
+}
+
+/** A school (boids): each fish holds toward the group, matches its neighbours' heading and keeps a little
+ *  space; the school wanders between goals and scatters from predators, then regroups. */
+class Boids implements Actor {
+  private fish: { x: number; y: number; vx: number; vy: number; ch: string; c: string }[] = [];
+  private goal = { x: 0, y: 0 };
+  private regoal = 0;
 
   constructor(
     w: World,
-    private colors: RGB[],
-    count: number,
+    private o: BoidsOptions,
   ) {
-    this.speed = between(w.rand, 95, 125);
-    this.x = between(w.rand, 0, w.w);
-    this.y = between(w.rand, w.h * 0.2, w.h * 0.8);
-    this.angle = w.rand() * 6.28;
-    for (let i = 0; i < count; i++) {
-      const row = Math.floor(i / 5);
-      const col = i % 5;
-      const ox = -row * 14 + between(w.rand, -4, 4) - (col % 2) * 6;
-      const oy = (col - 2) * 9 + between(w.rand, -3, 3);
-      this.fish.push({ ox, oy, x: this.x, y: this.y, a: this.angle, c: pick(w.rand, colors), lag: between(w.rand, 3, 6) });
+    const cx = between(w.rand, w.w * 0.2, w.w * 0.8);
+    const cy = between(w.rand, w.h * 0.15, w.h * 0.85);
+    const a = w.rand() * 6.28;
+    for (let i = 0; i < o.count; i++) {
+      this.fish.push({
+        x: cx + between(w.rand, -40, 40),
+        y: cy + between(w.rand, -30, 30),
+        vx: Math.cos(a) * o.speed,
+        vy: Math.sin(a) * o.speed,
+        ch: pick(w.rand, o.glyphs),
+        c: pick(w.rand, o.colors),
+      });
     }
-    this.pickTarget(w);
+    this.pickGoal(w);
   }
 
-  private pickTarget(w: World) {
-    this.target = { x: between(w.rand, w.w * 0.05, w.w * 0.95), y: between(w.rand, w.h * 0.08, w.h * 0.92) };
-    this.retarget = between(w.rand, 3, 6);
+  private pickGoal(w: World) {
+    this.goal = { x: between(w.rand, w.w * 0.08, w.w * 0.92), y: between(w.rand, w.h * 0.08, w.h * 0.92) };
+    this.regoal = between(w.rand, 4, 8);
   }
 
   update(dt: number, w: World) {
-    const speed = this.speed * (1 - 0.65 * w.calm);
-    this.retarget -= dt;
-    const dx = this.target.x - this.x;
-    const dy = this.target.y - this.y;
-    if (this.retarget <= 0 || dx * dx + dy * dy < 50 * 50) this.pickTarget(w);
-    let diff = Math.atan2(dy, dx) - this.angle;
-    diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-    const rate = speed / 70;
-    this.angle += Math.max(-rate * dt, Math.min(rate * dt, diff));
-    this.x += Math.cos(this.angle) * speed * dt;
-    this.y += Math.sin(this.angle) * speed * dt;
-    const cos = Math.cos(this.angle);
-    const sin = Math.sin(this.angle);
+    const s = this.o.speed * (1 - 0.65 * w.calm);
+    let cx = 0;
+    let cy = 0;
+    let ax = 0;
+    let ay = 0;
     for (const f of this.fish) {
-      const tx = this.x + f.ox * cos - f.oy * sin;
-      const ty = this.y + f.ox * sin + f.oy * cos;
-      const k = Math.min(1, dt * f.lag);
-      const nx = f.x + (tx - f.x) * k;
-      const ny = f.y + (ty - f.y) * k;
-      if (Math.hypot(nx - f.x, ny - f.y) > 0.01) f.a = Math.atan2(ny - f.y, nx - f.x);
-      f.x = nx;
-      f.y = ny;
+      cx += f.x;
+      cy += f.y;
+      ax += f.vx;
+      ay += f.vy;
+    }
+    const n = this.fish.length;
+    cx /= n;
+    cy /= n;
+    const al = Math.hypot(ax, ay) || 1;
+    this.regoal -= dt;
+    if (this.regoal <= 0 || Math.hypot(this.goal.x - cx, this.goal.y - cy) < 40) this.pickGoal(w);
+    const predators = this.o.predators?.() ?? [];
+    for (const f of this.fish) {
+      // toward the goal, along with the school, toward its middle
+      const gl = Math.hypot(this.goal.x - f.x, this.goal.y - f.y) || 1;
+      let dx = ((this.goal.x - f.x) / gl) * s * 0.55 + (ax / al) * s * 0.45 + (cx - f.x) * 0.3;
+      let dy = ((this.goal.y - f.y) / gl) * s * 0.55 + (ay / al) * s * 0.45 + (cy - f.y) * 0.3;
+      // a little space between neighbours
+      for (const g of this.fish) {
+        if (g === f) continue;
+        const ex = f.x - g.x;
+        const ey = f.y - g.y;
+        const d2 = ex * ex + ey * ey;
+        if (d2 > 0 && d2 < 22 * 22) {
+          // loose spacing (1–2 tiles), so the school reads as an airy pattern rather than a block
+          const d = Math.sqrt(d2);
+          dx += (ex / d) * (22 - d) * 5;
+          dy += (ey / d) * (22 - d) * 5;
+        }
+      }
+      // scatter from the big animals
+      for (const p of predators) {
+        const ex = f.x - p.x;
+        const ey = f.y - p.y;
+        const d = Math.hypot(ex, ey);
+        if (d > 0 && d < 85) {
+          dx += (ex / d) * s * 3 * (1 - d / 85);
+          dy += (ey / d) * s * 3 * (1 - d / 85);
+        }
+      }
+      const k = Math.min(1, dt * 2.5);
+      f.vx += (dx - f.vx) * k;
+      f.vy += (dy - f.vy) * k;
+      const v = Math.hypot(f.vx, f.vy) || 1;
+      const clamp = Math.max(s * 0.5, Math.min(s * 1.8, v)) / v;
+      f.vx *= clamp;
+      f.vy *= clamp;
+      f.x += f.vx * dt;
+      f.y += f.vy * dt;
     }
   }
 
   draw(ctx: CanvasRenderingContext2D, w: World) {
-    const d = Math.max(2, Math.round(2 * w.dpr));
+    const dc = devCell(w);
+    const taken = new Set<number>();
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.font = `500 ${Math.round(dc * 0.74)}px ${MONO}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
     for (const f of this.fish) {
-      for (let k = 0; k < 3; k++) {
-        const px = Math.round((f.x - Math.cos(f.a) * k * 4.5) * w.dpr);
-        const py = Math.round((f.y - Math.sin(f.a) * k * 4.5) * w.dpr);
-        ctx.fillStyle = rgba(f.c, 0.85 - k * 0.25);
-        ctx.fillRect(px, py, k === 0 ? d + 1 : d, k === 0 ? d + 1 : d);
-      }
+      const gx = Math.floor((f.x * w.dpr) / dc);
+      const gy = Math.floor((f.y * w.dpr) / dc);
+      const key = (gy + 64) * 4096 + (gx + 64);
+      if (taken.has(key)) continue; // one fish per cell: the school reads as a clean pattern
+      taken.add(key);
+      ctx.fillStyle = f.c;
+      ctx.fillText(f.ch, gx * dc + Math.floor(dc / 2), gy * dc + Math.floor(dc / 2) + 1);
     }
     ctx.restore();
   }
@@ -957,16 +1153,44 @@ class Drift implements Actor {
 }
 
 // ================================================================ scenes
-// Draw order = depth: drifting specks, the far ghost, the school, then the main animals.
+// Draw order = depth: drifting specks, schools of tiny fish, then the big animals (who keep clear of each other).
+
+/** A pod: animals that steer around each other; also what the small fish flee from. */
+function pod(members: Swimmer[]) {
+  for (const m of members) m.pod = members;
+  return { members, bodies: () => members.flatMap((m) => m.spine) };
+}
+
+/** n different items from xs (a shuffled prefix). */
+function distinct<T>(rand: () => number, xs: readonly T[], n: number): T[] {
+  const a = [...xs];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [a[i], a[j]] = [a[j]!, a[i]!];
+  }
+  return a.slice(0, n);
+}
+
 export function sharks(): Scene {
   return {
     alpha: 1,
     backdrop: (ctx, w) => gridBackdrop(ctx, w, '#fefefe', 'rgba(0,0,0,0.05)'),
     populate(w) {
       const actors: Actor[] = [];
-      for (let i = 0; i < Math.round((w.w * w.h) / 9000); i++) actors.push(new Drift(w, 'rgba(30,30,30,0.6)', false));
-      actors.push(ghostShark(w, SHARK_LOOK));
-      actors.push(shark(w, 1), shark(w, 0.8), shark(w, 0.66));
+      for (let i = 0; i < Math.round((w.w * w.h) / 16000); i++) actors.push(new Drift(w, 'rgba(30,30,30,0.5)', false));
+      // three different sharks: different kinds, colourings and sizes
+      const kinds = distinct(w.rand, SHARK_KINDS, 3);
+      const palettes = distinct(w.rand, [0, 1, 2, 3], 3);
+      const p = pod(kinds.map((k, i) => shark(w, SHARK_SIZES[i]!, undefined, k, palettes[i]!)));
+      const school = (count: number) =>
+        new Boids(w, {
+          count,
+          glyphs: ['-', '-', '-', '-', '.', '_'],
+          colors: ['rgba(28,28,28,0.72)', 'rgba(28,28,28,0.55)', 'rgba(110,110,106,0.6)'],
+          speed: 70,
+          predators: p.bodies,
+        });
+      actors.push(school(34), school(26), ...p.members);
       return actors;
     },
   };
@@ -979,18 +1203,17 @@ export function koiPond(): Scene {
     populate(w) {
       const actors: Actor[] = [new LilyPads(w)];
       for (let i = 0; i < Math.round((w.w * w.h) / 14000); i++) actors.push(new Drift(w, 'rgba(40,80,60,0.45)', false));
+      const p = pod([1, 0.85, 0.72].map((s) => koi(w, s)));
       actors.push(
-        new School(
-          w,
-          [
-            [150, 150, 140],
-            [228, 140, 90],
-            [120, 132, 124],
-          ],
-          12,
-        ),
+        new Boids(w, {
+          count: 22,
+          glyphs: ['·', '-', '.'],
+          colors: ['rgba(120,120,110,0.7)', 'rgba(214,120,70,0.75)', 'rgba(90,110,100,0.6)'],
+          speed: 60,
+          predators: p.bodies,
+        }),
+        ...p.members,
       );
-      for (const s of [1, 0.85, 0.72]) actors.push(koi(w, s));
       return actors;
     },
   };
@@ -1016,19 +1239,18 @@ export function whales(): Scene {
     populate(w) {
       const actors: Actor[] = [];
       for (let i = 0; i < Math.round((w.w * w.h) / 7000); i++) actors.push(new Drift(w, 'rgba(210,228,245,0.45)', true));
-      actors.push(whale(w, 1.3, 0.3));
+      actors.push(whale(w, 1.3, 0.3)); // far away, in dashes (not part of the pod: it's at another depth)
+      const p = pod([whale(w, 1), whale(w, 0.55)]);
       actors.push(
-        new School(
-          w,
-          [
-            [150, 200, 230],
-            [190, 220, 240],
-            [120, 170, 210],
-          ],
-          15,
-        ),
+        new Boids(w, {
+          count: 30,
+          glyphs: ['-', '·', '-', '.'],
+          colors: ['rgba(170,205,235,0.75)', 'rgba(200,225,245,0.6)', 'rgba(130,175,215,0.7)'],
+          speed: 64,
+          predators: p.bodies,
+        }),
+        ...p.members,
       );
-      actors.push(whale(w, 1), whale(w, 0.55));
       return actors;
     },
   };
