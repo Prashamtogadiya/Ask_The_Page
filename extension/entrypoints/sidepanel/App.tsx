@@ -10,6 +10,7 @@ import {
   getUsage,
   ingestPage,
   type IngestResult,
+  resumeChat,
   type ModelUsage,
   type PageBody,
   sendFeedback,
@@ -390,7 +391,10 @@ export default function App() {
     setChats((c) => ({
       ...c,
       [key]: [
-        ...(c[key] ?? []),
+        // a new question discards any search offer still waiting (the backend does the same)
+        ...(c[key] ?? []).map((m) =>
+          m.approval?.status === 'pending' ? { ...m, approval: { ...m.approval, status: 'expired' as const } } : m,
+        ),
         { id: nextId++, role: 'user', text: question },
         { id: nextId++, role: 'assistant', text: '', streaming: true, status: 'Thinking…' },
       ],
@@ -411,6 +415,12 @@ export default function App() {
           // the checker found the first draft unsupported → a better answer replaces it
           onAnswerReset: () => updateLast(key, (m) => ({ ...m, text: '', citations: undefined, status: 'Double-checking…' })),
           onCitations: (c) => updateLast(key, (m) => ({ ...m, citations: c })),
+          onApproval: (a) =>
+            updateLast(key, (m) => ({
+              ...m,
+              status: undefined,
+              approval: { query: a.query, reason: a.reason, threadId: a.thread_id, status: 'pending' },
+            })),
           onWarning: (w) => updateLast(key, (m) => ({ ...m, warnings: [...(m.warnings ?? []), w] })),
           onDone: (d) => {
             setThreads((t) => ({ ...t, [key]: d.thread_id }));
@@ -465,7 +475,82 @@ export default function App() {
     }
   };
 
+  /** The user's answer to a web-search offer. Approve streams the web answer into a new message. */
+  const decide = async (msg: Msg, action: 'approve' | 'reject', query: string) => {
+    const appr = msg.approval;
+    if (!chatKey || busy || !appr || appr.status !== 'pending') return;
+    const key = chatKey;
+    const setApproval = (status: NonNullable<Msg['approval']>['status'], searchedFor?: string) =>
+      setChats((c) => ({
+        ...c,
+        [key]: (c[key] ?? []).map((m) => (m.id === msg.id && m.approval ? { ...m, approval: { ...m.approval, status, searchedFor } } : m)),
+      }));
+    setApproval('sending');
+    if (action === 'approve') {
+      setChats((c) => ({
+        ...c,
+        [key]: [...(c[key] ?? []), { id: nextId++, role: 'assistant', text: '', streaming: true, web: true, status: 'Searching the web…' }],
+      }));
+    }
+    setBusy(true);
+    const ac = new AbortController();
+    abortRef.current = ac;
+    let outcome: NonNullable<Msg['approval']>['status'] = action === 'approve' ? 'approved' : 'rejected';
+    const onWeb = (patch: (m: Msg) => Msg) => action === 'approve' && updateLast(key, patch);
+    try {
+      await resumeChat(
+        { page_id: key, thread_id: appr.threadId, action, query },
+        {
+          onStatus: (s, waitS) =>
+            onWeb((m) => ({ ...m, status: s, statusUntil: waitS ? Date.now() + waitS * 1000 : undefined })),
+          onToken: (t) => onWeb((m) => ({ ...m, text: m.text + t, status: undefined, statusUntil: undefined })),
+          onCitations: (c) => onWeb((m) => ({ ...m, citations: c })),
+          onWarning: (w) => onWeb((m) => ({ ...m, warnings: [...(m.warnings ?? []), w] })),
+          onDone: (d) => {
+            setThreads((t) => ({ ...t, [key]: d.thread_id }));
+            onWeb((m) => ({ ...m, done: d, streaming: false, status: undefined }));
+          },
+          onError: (err) => {
+            if (err.code === 'nothing_pending') outcome = 'expired';
+            const wait = err.retry_after_s ?? undefined;
+            onWeb((m) => ({
+              ...m,
+              error: err.code === 'nothing_pending' ? 'This search offer has expired. Ask the question again.' : err.message,
+              errorCode: err.code,
+              retryAfterS: wait,
+              retryAt: wait ? Date.now() + wait * 1000 : undefined,
+              streaming: false,
+              status: undefined,
+            }));
+          },
+        },
+        ac.signal,
+      );
+    } catch (e) {
+      const aborted = e instanceof DOMException && e.name === 'AbortError';
+      if (e instanceof UnauthorizedError) setHasToken(false);
+      if (!aborted && action === 'reject') outcome = 'pending'; // let the user decide again
+      onWeb((m) => ({
+        ...m,
+        streaming: false,
+        status: undefined,
+        error: aborted ? undefined : e instanceof Error ? e.message : String(e),
+        note: aborted ? 'Stopped.' : m.note,
+      }));
+    } finally {
+      setApproval(outcome, outcome === 'approved' ? query : undefined);
+      onWeb((m) => ({ ...m, streaming: false }));
+      setBusy(false);
+      abortRef.current = null;
+    }
+  };
+
   const showCitation = async (msg: Msg, chunkNo: number) => {
+    const webCite = msg.web ? msg.citations?.find((c) => c.kind === 'web' && c.chunk_no === chunkNo) : undefined;
+    if (webCite?.url && /^https?:\/\//i.test(webCite.url)) {
+      await browser.tabs.create({ url: webCite.url, active: true }); // a web source: open it beside the page
+      return;
+    }
     const cite = msg.citations?.find((c) => c.chunk_no === chunkNo);
     if (!tab || !cite || !chatKey) return;
     const setNote = (note: string | undefined) =>
@@ -691,7 +776,8 @@ export default function App() {
                 msg={m}
                 onCite={(n) => void showCitation(m, n)}
                 onFeedback={(v) => void giveFeedback(m, v)}
-                onRetry={m.error && !busy ? () => retry(m) : undefined}
+                onRetry={m.error && !busy && !m.web ? () => retry(m) : undefined}
+                onDecide={!busy && m.approval?.status === 'pending' ? (a, q) => void decide(m, a, q) : undefined}
               />
             )}
           </MessageScrollerItem>
