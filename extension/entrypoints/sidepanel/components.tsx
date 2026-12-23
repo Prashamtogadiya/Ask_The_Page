@@ -1,6 +1,6 @@
 // Presentational components for the side panel, built on shadcn/ui (Tailwind + Radix).
 // State and data flow live in App.tsx.
-import { AlertCircle, AlertTriangle, ArrowUp, Check, ShieldAlert, ChevronDown, ChevronRight, Clock, Copy, ExternalLink, Globe, LocateFixed, Search, TextSelect, X, RotateCw, Sparkles, Square, SquarePen, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { AlertCircle, AlertTriangle, ArrowUp, Check, Shield, ShieldAlert, Trash2, ChevronDown, ChevronRight, Clock, Copy, ExternalLink, Globe, LocateFixed, Search, TextSelect, X, RotateCw, Sparkles, Square, SquarePen, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
@@ -12,6 +12,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupText, InputGroupTextarea } from '@/components/ui/input-group';
 import { Message, MessageContent, MessageFooter } from '@/components/ui/message';
@@ -34,7 +35,12 @@ export function fmtDuration(s: number): string {
 }
 
 // ---------------------------------------------------------------- header
-export function Header(props: { backendOk: boolean | null; canReset: boolean; onNewChat: () => void }) {
+export function Header(props: {
+  backendOk: boolean | null;
+  canReset: boolean;
+  onNewChat: () => void;
+  onForget?: () => void; // set when the open page (or selection) is stored on the server
+}) {
   const { backendOk } = props;
   const label = backendOk ? 'Backend connected' : backendOk === false ? 'Backend offline' : 'Checking backend…';
   return (
@@ -46,6 +52,7 @@ export function Header(props: { backendOk: boolean | null; canReset: boolean; on
         <span className="text-[15px] font-semibold tracking-tight">AskThePage</span>
       </div>
       <div className="flex items-center gap-1">
+        <DataPopover onForget={props.onForget} />
         <Tooltip>
           <TooltipTrigger asChild>
             <span
@@ -68,6 +75,71 @@ export function Header(props: { backendOk: boolean | null; canReset: boolean; on
         </Tooltip>
       </div>
     </header>
+  );
+}
+
+const DATA_FLOWS: [string, string][] = [
+  ['Groq', 'Answers: up to ~3,000 tokens of excerpts, your question and recent chat.'],
+  ['Google Gemini', 'Embeddings when you index with embeddings; backup answers when Groq is busy.'],
+  ['Jina', 'Reranks excerpts of long pages against your question.'],
+  ['Tavily', 'Only a web-search query you approved.'],
+  ['Linked sites', 'Only links you approved; never private or local addresses.'],
+  ['Langfuse', 'Quality traces. Emails, card and phone numbers and keys are masked first.'],
+  ['Database (Neon)', 'Pages you indexed and conversation memory, until you forget them.'],
+];
+
+/** Where data goes, in plain words, plus a way to delete what's stored for the open page. */
+function DataPopover(props: { onForget?: () => void }) {
+  const [confirm, setConfirm] = useState(false);
+  return (
+    <Popover onOpenChange={() => setConfirm(false)}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <PopoverTrigger asChild>
+            <Button variant="ghost" size="icon-sm" aria-label="Where your data goes">
+              <Shield />
+            </Button>
+          </PopoverTrigger>
+        </TooltipTrigger>
+        <TooltipContent>Where your data goes</TooltipContent>
+      </Tooltip>
+      <PopoverContent align="end" className="w-80 p-0">
+        <div className="border-b px-4 py-3">
+          <div className="text-sm font-semibold">Where your data goes</div>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Nothing is sent until you choose to use a page, a selection, a search or a link.
+          </p>
+        </div>
+        <ul className="flex flex-col gap-2 px-4 py-3">
+          {DATA_FLOWS.map(([who, what]) => (
+            <li key={who} className="text-xs leading-snug">
+              <span className="font-medium">{who}</span>
+              <span className="text-muted-foreground"> · {what}</span>
+            </li>
+          ))}
+        </ul>
+        {props.onForget && (
+          <div className="border-t px-4 py-3">
+            {confirm ? (
+              <div className="flex items-center gap-2">
+                <span className="flex-1 text-xs">Delete this page and its conversation from the server?</span>
+                <Button size="xs" variant="destructive" onClick={props.onForget}>
+                  Delete
+                </Button>
+                <Button size="xs" variant="ghost" onClick={() => setConfirm(false)}>
+                  Cancel
+                </Button>
+              </div>
+            ) : (
+              <Button size="sm" variant="outline" className="w-full" onClick={() => setConfirm(true)}>
+                <Trash2 />
+                Forget this page
+              </Button>
+            )}
+          </div>
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }
 

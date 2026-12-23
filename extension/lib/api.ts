@@ -202,6 +202,17 @@ export const checkPage = (body: PageBody, reindex = false) =>
 export const ingestPage = (body: PageBody, embed = true, reindex = false) =>
   postJson<IngestResult>('/v1/pages/ingest', { ...body, embed, reindex });
 
+/** Forget a page on the server: its text, chunks and vectors, and (with threadId) that conversation. */
+export async function deletePage(pageId: string, threadId?: string): Promise<void> {
+  const q = threadId ? `?thread_id=${encodeURIComponent(threadId)}` : '';
+  const res = await fetch(`${BACKEND_URL}/v1/pages/${encodeURIComponent(pageId)}${q}`, {
+    method: 'DELETE',
+    headers: await authHeaders(),
+  });
+  if (res.status === 401) throw new UnauthorizedError('Invalid access token');
+  if (!res.ok) throw await toApiError(res);
+}
+
 /** 👍 = 1, 👎 = 0 — stored as a score on the answer's Langfuse trace. */
 export const sendFeedback = (trace_id: string, value: 0 | 1, comment?: string) =>
   postJson<{ recorded: boolean }>('/v1/feedback', { trace_id, value, comment });

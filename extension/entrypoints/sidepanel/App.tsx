@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ApiError,
   checkPage,
+  deletePage,
   extractPdf,
   getYoutubeTranscript,
   type Estimate,
@@ -482,6 +483,23 @@ export default function App() {
     }
   };
 
+  /** Delete the open page (or selection) and its conversation from the server, then show it as new. */
+  const forget = async () => {
+    if (!chatKey || busy) return;
+    const key = chatKey;
+    try {
+      await deletePage(key, threads[key]);
+    } catch (e) {
+      if (e instanceof UnauthorizedError) setHasToken(false);
+      console.warn('[AskThePage] forget failed', e);
+      return;
+    }
+    setChats(({ [key]: _gone, ...rest }) => rest);
+    setThreads(({ [key]: _gone, ...rest }) => rest);
+    if (selectionId === key) clearSelection();
+    else void loadPage(tab, true); // the page now needs your OK again before anything is sent
+  };
+
   /** The user's answer to a web-search offer. Approve streams the web answer into a new message. */
   const decide = async (msg: Msg, action: 'approve' | 'reject', query: string) => {
     const appr = msg.approval;
@@ -644,6 +662,7 @@ export default function App() {
     <main className="flex h-screen flex-col bg-background">
       <Header
         backendOk={backendOk}
+        onForget={chatKey && !busy ? () => void forget() : undefined}
         canReset={messages.length > 0 && !busy}
         onNewChat={() => {
           if (!chatKey) return;
