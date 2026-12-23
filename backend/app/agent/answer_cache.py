@@ -1,0 +1,65 @@
+"""Answer cache (week 7): first questions on an unchanged page are answered without a model call.
+
+Only answers that are safe to replay are stored: first question of a conversation (follow-ups depend on
+history), page Q&A or summary, verified as supported (or a whole-page answer, which isn't verified), no
+abstention, no web answer. The key covers everything that changes the answer: page content, normalised
+question, answer model, prompt version, retrieval and defense settings. Entries expire after
+`answer_cache_days`; "Forget this page" removes them; the panel can ask for a fresh answer.
+"""
+
+import hashlib
+import re
+
+from app.agent.prompts import PROMPT_VERSION
+from app.config import get_settings
+from app.ingestion.chunk import CHUNKER_VERSION
+from app.repository import PageRecord
+
+_ABSTAIN = re.compile(r"this page doesn['’]t say", re.I)
+
+
+def normalize_question(q: str) -> str:
+    q = re.sub(r"\s+", " ", q.strip().lower())
+    return re.sub(r"[\s?.!]+$", "", q)
+
+
+def cache_key(page: PageRecord, question: str) -> str:
+    s = get_settings()
+    parts = [
+        page.content_hash,
+        normalize_question(question),
+        s.answer_model,
+        PROMPT_VERSION,
+        f"chunker{CHUNKER_VERSION}",
+        f"budget{s.context_budget_tokens}",
+        f"rerank{s.rerank_enabled}",
+        f"defenses:{s.defense_prompt}{s.defense_spotlight}{s.defense_guard}{s.defense_output}",
+    ]
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()
+
+
+def cacheable(state: dict) -> bool:
+    answer = state.get("answer") or ""
+    return (
+        state.get("route") in ("page_qa", "summarize")
+        and bool(answer.strip())
+        and not _ABSTAIN.search(answer)
+        and not state.get("web_results")
+        and state.get("verdict") in ("supported", "skipped")
+        and state.get("model") == get_settings().answer_model  # don't pin a fallback-model answer for a week
+    )
+
+
+def entry(state: dict) -> dict:
+    """What gets stored: enough to replay the answer and its 'done' details."""
+    return {
+        "answer": state["answer"],
+        "citations": state.get("citations", []),
+        "warnings": state.get("warnings", []),
+        "route": state.get("route"),
+        "verdict": state.get("verdict"),
+        "strategy": state.get("strategy"),
+        "chunks": [c["chunk_no"] for c in state.get("chunks", [])],
+        "ctx_tokens": state.get("ctx_tokens", 0),
+        "model": state.get("model"),
+    }

@@ -16,10 +16,13 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends
 from fastapi.sse import EventSourceResponse, ServerSentEvent
+from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
 from app import observability
+from app.agent import answer_cache
+from app.agent.citations import strip_all_citations
 from app.agent.graph import STREAM_TAG, RateLimitedError, get_graph
 from app.agent.llm import chunk_text
 from app.agent.prompts import PROMPT_VERSION
@@ -39,6 +42,7 @@ class ChatRequest(BaseModel):
     page_id: str = Field(max_length=64)
     question: str = Field(min_length=1, max_length=2000)
     thread_id: str | None = Field(default=None, max_length=128)  # conversation memory; new one if omitted
+    fresh: bool = False  # skip the answer cache (the user asked for a fresh answer)
 
 
 class ResumeRequest(BaseModel):
@@ -67,7 +71,9 @@ def _config(thread_id: str, page_id: str, trace_name: str) -> tuple[dict, str | 
     }, trace_id
 
 
-async def _run(graph_input: Any, config: dict, thread_id: str, trace_id: str | None) -> AsyncIterable[ServerSentEvent]:
+async def _run(
+    graph_input: Any, config: dict, thread_id: str, trace_id: str | None, cache: tuple[str, str] | None = None
+) -> AsyncIterable[ServerSentEvent]:
     """Stream one graph run (a new question, or a resume after an approval) as SSE events."""
     s = get_settings()
     t0 = time.perf_counter()
@@ -116,6 +122,12 @@ async def _run(graph_input: Any, config: dict, thread_id: str, trace_id: str | N
 
     snap = await graph.aget_state(config)
     state = {**snap.values, **this_run}
+    if cache and not snap.interrupts and answer_cache.cacheable(state):
+        key, page_id = cache
+        try:
+            await get_repository().put_cached_answer(key, page_id, answer_cache.entry(state))
+        except Exception as e:  # caching is an optimisation: never fail the answer for it
+            log.warning("answer cache write failed (%s)", type(e).__name__)
     if "citations" in this_run:
         yield ServerSentEvent(event="citations", data=this_run["citations"])
     for w in this_run.get("warnings", []):
@@ -141,6 +153,7 @@ async def _run(graph_input: Any, config: dict, thread_id: str, trace_id: str | N
             "model": this_run.get("model") or s.answer_model,
             "prompt_version": PROMPT_VERSION,
             "awaiting_approval": bool(snap.interrupts),
+            "cached": False,
             "web_decision": this_run.get("web_decision"),
         },
     )
@@ -166,9 +179,67 @@ async def chat(req: ChatRequest) -> AsyncIterable[ServerSentEvent]:
         return
     thread_id = req.thread_id or str(uuid.uuid4())
     config, trace_id = _config(thread_id, req.page_id, "chat")
+    s = get_settings()
+    cache = None
+    if s.answer_cache_enabled:
+        first = req.thread_id is None or not (await get_graph().aget_state(config)).values.get("messages")
+        if first:  # follow-ups depend on the conversation: never cached
+            key = answer_cache.cache_key(page, req.question)
+            cache = (key, page.id)
+            hit = None if req.fresh else await get_repository().get_cached_answer(key, s.answer_cache_days)
+            if hit:
+                async for ev in _locked(thread_id, _replay(hit, page, req.question, config, thread_id)):
+                    yield ev
+                return
     graph_input = {"page_id": req.page_id, "page": dataclasses.asdict(page), "question": req.question}
-    async for ev in _locked(thread_id, _run(graph_input, config, thread_id, trace_id)):
+    async for ev in _locked(thread_id, _run(graph_input, config, thread_id, trace_id, cache)):
         yield ev
+
+
+async def _replay(hit: dict, page, question: str, config: dict, thread_id: str) -> AsyncIterable[ServerSentEvent]:
+    """Serve a cached answer: no model call. The Q&A still goes into conversation memory for follow-ups."""
+    t0 = time.perf_counter()
+    await get_graph().aupdate_state(
+        config,
+        {
+            "page_id": page.id,
+            "page": dataclasses.asdict(page),
+            "question": question,
+            "route": hit["route"],
+            "answer": hit["answer"],
+            "messages": [HumanMessage(question), AIMessage(strip_all_citations(hit["answer"]))],
+        },
+        as_node="finalize",
+    )
+    text = hit["answer"]
+    for i in range(0, len(text), 400):  # a few chunks, so the panel renders it like a streamed answer
+        yield ServerSentEvent(event="token", data={"text": text[i : i + 400]})
+    yield ServerSentEvent(event="citations", data=hit.get("citations", []))
+    for w in hit.get("warnings", []):
+        yield ServerSentEvent(event="warning", data=w)
+    ms = round((time.perf_counter() - t0) * 1000)
+    yield ServerSentEvent(
+        event="done",
+        data={
+            "thread_id": thread_id,
+            "trace_id": None,
+            "route": hit.get("route"),
+            "verdict": hit.get("verdict"),
+            "attempts": 0,
+            "latency_ms": ms,
+            "ttft_ms": ms,
+            "tokens": {"in": None, "out": None},
+            "context": {
+                "strategy": hit.get("strategy"),
+                "chunks": hit.get("chunks", []),
+                "tokens": hit.get("ctx_tokens", 0),
+            },
+            "model": hit.get("model"),
+            "prompt_version": PROMPT_VERSION,
+            "awaiting_approval": False,
+            "cached": True,
+        },
+    )
 
 
 @router.post("/chat/resume", response_class=EventSourceResponse)

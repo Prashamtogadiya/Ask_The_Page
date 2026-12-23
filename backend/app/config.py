@@ -52,6 +52,9 @@ class Settings(BaseSettings):
     rerank_enabled: bool = True
     # When Groq's free limit is hit, answer with Gemini (fallback_model) instead of making the user wait.
     fallback_enabled: bool = True
+    # Week 7: first questions on an unchanged page are answered from the database (no model call)
+    answer_cache_enabled: bool = True
+    answer_cache_days: int = 7
     # Week 5: offer a web search (Tavily) when the page doesn't answer; runs only after the user approves.
     web_search_enabled: bool = True
     web_max_results: int = 5
