@@ -131,6 +131,17 @@ async def _embed_with_fallback(texts: list[str], url: str) -> tuple[list[list[fl
     raise QuotaExhaustedError("All embedding models' free quotas are used up for today. Try again tomorrow.")
 
 
+async def _scan_chunks(chunks) -> dict:
+    """Injection scan of every chunk (week 6). Stored as {"flagged": {chunk_no: [sentences]}} in page metadata;
+    {"error": True} when the scanner was unavailable (questions then fall back to the regex heuristics)."""
+    from app.security.scanner import scan_texts
+
+    found = await scan_texts([c.content for c in chunks])
+    if found is None:
+        return {"error": True}
+    return {"flagged": {str(chunks[i].chunk_no): q for i, q in found.items()}}
+
+
 async def _ingest(
     content_hash: str, url: str, title: str, markdown: str, source_type: str, metadata: dict, embed_on: bool = True
 ) -> IngestResult:
@@ -142,15 +153,23 @@ async def _ingest(
         raise ValueError("No readable text found on the page")
 
     vectors, embed_ms, embed = None, None, None
+    scan_task = asyncio.create_task(_scan_chunks(chunks)) if get_settings().defense_guard else None
     if strategy == "rag" and n_embed:
         t0 = time.perf_counter()
-        part, model = await _embed_with_fallback([embedding_text(c, title) for c in chunks[:n_embed]], url)
+        try:
+            part, model = await _embed_with_fallback([embedding_text(c, title) for c in chunks[:n_embed]], url)
+        except BaseException:
+            if scan_task:
+                scan_task.cancel()
+            raise
         vectors = part + [None] * (len(chunks) - n_embed)
         embed_ms = round((time.perf_counter() - t0) * 1000)
         embed = (model, get_embedder(model).dim)
         if n_embed < len(chunks):
             metadata = {**metadata, "embedded_chunks": n_embed}
 
+    if scan_task:
+        metadata = {**metadata, "injection_scan": await scan_task}
     page = PageRecord(
         id="",
         url=url,

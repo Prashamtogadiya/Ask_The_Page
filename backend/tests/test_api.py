@@ -300,7 +300,10 @@ def test_stale_flag_for_old_chunker_and_delete(client, auth, isolated_backend):
     assert r["stale"] is False
     repo.pages[r["page_id"]].metadata["chunker"] = 1  # pretend it was indexed before cleaning existed
     assert client.post("/v1/pages/check", json=SMALL, headers=auth).json()["indexed"]["stale"] is True
-    assert client.delete(f"/v1/pages/{r['page_id']}", headers=auth).json() == {"deleted": True, "conversation_deleted": False}
+    assert client.delete(f"/v1/pages/{r['page_id']}", headers=auth).json() == {
+        "deleted": True,
+        "conversation_deleted": False,
+    }
     assert client.post("/v1/pages/check", json=SMALL, headers=auth).json()["indexed"] is None
 
 

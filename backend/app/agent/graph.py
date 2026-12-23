@@ -42,7 +42,7 @@ from app.ingestion.chunk import chunk_markdown
 from app.repository import ChunkRecord, PageRecord
 from app.retrieval.context import bm25_rank, budget_fill, build_context
 from app.retrieval.rerank import rerank
-from app.security.guards import output_guard, prompt_guard_score, scrub
+from app.security.guards import output_guard, scrub
 from app.tools import fetch_link as fetch_module
 from app.tools.fetch_link import FetchError, check_public, first_url
 from app.tools.web_search import WebSearchError, clean_query, web_search, web_search_available
@@ -218,26 +218,33 @@ INJECTION_WARNING = {
 }
 
 
-async def _guard_chunks(items: list[dict], field: str = "content") -> tuple[list[dict], dict]:
-    """Input guard (setting defense_guard): remove sentences that instruct an AI assistant from untrusted
-    text. Prompt Guard 2 only adds a warning (it over-flags text ABOUT injection; see app/security/guards.py)."""
-    if not get_settings().defense_guard:
+async def _guard_chunks(
+    items: list[dict], field: str = "content", known: dict | None = None
+) -> tuple[list[dict], dict]:
+    """Input guard (setting defense_guard): remove sentences that instruct an AI assistant from untrusted text.
+    known: a page's stored scan ({"flagged": {chunk_no: [sentences]}}) → no model call at question time.
+    Without it (web results, linked pages) the texts are scanned now. If the scanner is unavailable, the regex
+    heuristics are the fallback (they generalise poorly: 0/12 on held-out attacks, see app/security/scanner.py)."""
+    if not get_settings().defense_guard or not items:
         return items, {}
+    from app.security.scanner import remove_quotes, scan_texts
+
+    if known and "flagged" in known:
+        quotes = {i: known["flagged"].get(str(item.get("chunk_no")), []) for i, item in enumerate(items)}
+    else:
+        found = await scan_texts([item[field] for item in items])
+        quotes = None if found is None else {i: found.get(i, []) for i in range(len(items))}
     out, removed = [], []
-    for item in items:
-        g = scrub(item[field])
-        removed += g.removed
-        out.append({**item, field: g.text} if g.removed else item)
-    flagged_by_model = False
-    if not removed:
-        for item in out[:5]:  # Prompt Guard has its own small quota: top excerpts only, cached by hash
-            score = await prompt_guard_score(item[field])
-            if score is not None and score > 0.9:
-                flagged_by_model = True
-                break
-    if removed or flagged_by_model:
-        log.info("injection guard: %d sentence(s) removed, model flag=%s", len(removed), flagged_by_model)
-        return out, {"flagged": removed or ["(flagged by Prompt Guard)"], "warnings": [INJECTION_WARNING]}
+    for i, item in enumerate(items):
+        g = scrub(item[field]) if quotes is None else remove_quotes(item[field], quotes[i]) if quotes[i] else None
+        if g and g.removed:
+            removed += g.removed
+            out.append({**item, field: g.text})
+        else:
+            out.append(item)
+    if removed:
+        log.info("injection guard removed %d sentence(s)", len(removed))
+        return out, {"flagged": removed, "warnings": [INJECTION_WARNING]}
     return out, {}
 
 
@@ -308,7 +315,7 @@ async def retrieve(state: AgentState) -> dict:
         _status("Finding the relevant parts of the page…", "retrieve")
     mode = "summary" if state["route"] == "summarize" else "qa"
     ctx = await build_context(page, query, mode=mode, top_k=30 if retry else 20)
-    chunks, guard = await _guard_chunks([asdict(c) for c in ctx.chunks])
+    chunks, guard = await _guard_chunks([asdict(c) for c in ctx.chunks], known=page.metadata.get("injection_scan"))
     return {
         **guard,
         "search_query": query,

@@ -81,6 +81,14 @@ def isolated_backend(monkeypatch):
     monkeypatch.setattr(get_settings(), "rerank_enabled", False)  # never call Jina from tests
     monkeypatch.setattr(get_settings(), "fallback_enabled", False)  # never call Gemini from tests
     monkeypatch.setattr(get_settings(), "web_search_enabled", False)  # opt in per test (tests/test_web.py)
+    monkeypatch.setattr(get_settings(), "defense_guard", False)  # opt in per test (tests/test_security.py)
+    monkeypatch.setattr(get_settings(), "defense_output", False)
+    import app.security.scanner as scanner_module
+
+    async def scanner_unavailable(texts):
+        return None  # never call Gemini from tests; tests that need the scanner fake it
+
+    monkeypatch.setattr(scanner_module, "scan_impl", scanner_unavailable)
     import app.agent.graph as graph_module
 
     monkeypatch.setattr(graph_module, "_groq_skip_until", 0.0)  # no Groq rate-limit memory between tests
