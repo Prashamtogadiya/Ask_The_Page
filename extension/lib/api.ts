@@ -58,10 +58,21 @@ export interface PageBody {
 }
 
 export interface Citation {
-  id: string; // "c3"
-  chunk_no: number;
+  id: string; // "c3" (page excerpt) or "w2" (web result)
+  chunk_no: number; // for web citations: the result number
   heading_path: string;
   quote: string;
+  kind?: 'web';
+  url?: string; // web citations only
+  title?: string;
+}
+
+/** The agent paused: it proposes a web search and waits for the user's decision. */
+export interface Approval {
+  kind: 'web_search';
+  query: string;
+  reason: 'asked' | 'page_doesnt_say';
+  thread_id: string;
 }
 
 export interface DoneInfo {
@@ -76,6 +87,8 @@ export interface DoneInfo {
   tokens: { in: number | null; out: number | null };
   context: { strategy: string; chunks: number[]; tokens: number; search_query?: string }; // e.g. 'hybrid+rerank'
   model: string;
+  awaiting_approval?: boolean;
+  web_decision?: 'approved' | 'rejected' | null;
 }
 
 export interface ChatError {
@@ -204,17 +217,27 @@ export interface ChatHandlers {
   onCitations?: (cites: Citation[]) => void;
   onWarning?: (warning: { type: string; message: string }) => void;
   onAnswerReset?: () => void;
+  onApproval?: (approval: Approval) => void;
   onDone: (info: DoneInfo) => void;
   onError: (err: ChatError) => void;
 }
 
 /** POST /v1/chat and parse the Server-Sent Events stream (EventSource can't do POST). */
-export async function streamChat(
+export const streamChat = (
   body: { page_id: string; question: string; thread_id?: string },
   handlers: ChatHandlers,
   signal: AbortSignal,
-): Promise<void> {
-  const res = await fetch(`${BACKEND_URL}/v1/chat`, {
+) => streamSse('/v1/chat', body, handlers, signal);
+
+/** Answer a paused conversation's approval request: approve (optionally with an edited query) or reject. */
+export const resumeChat = (
+  body: { page_id: string; thread_id: string; action: 'approve' | 'reject'; query?: string },
+  handlers: ChatHandlers,
+  signal: AbortSignal,
+) => streamSse('/v1/chat/resume', body, handlers, signal);
+
+async function streamSse(path: string, body: unknown, handlers: ChatHandlers, signal: AbortSignal): Promise<void> {
+  const res = await fetch(`${BACKEND_URL}${path}`, {
     method: 'POST',
     headers: await authHeaders(),
     body: JSON.stringify(body),
@@ -253,6 +276,7 @@ function dispatch(block: string, h: ChatHandlers): void {
   else if (event === 'citations') h.onCitations?.(data as Citation[]);
   else if (event === 'warning') h.onWarning?.(data as { type: string; message: string });
   else if (event === 'answer_reset') h.onAnswerReset?.();
+  else if (event === 'approval_required') h.onApproval?.(data as Approval);
   else if (event === 'done') h.onDone(data as DoneInfo);
   else if (event === 'error') h.onError(data as ChatError);
 }
