@@ -29,6 +29,15 @@ export function classifyUrl(url: string): PageKind {
 }
 
 export async function getActiveTab(): Promise<ActiveTab | null> {
+  if (import.meta.env.MODE === 'e2e') {
+    // The end-to-end test opens the panel as a tab (a test can't open the real side panel) and names the page's
+    // tab in the URL: ?tabId=N. Only in the e2e build; the production build doesn't contain this branch.
+    const pinned = Number(new URLSearchParams(location.search).get('tabId'));
+    if (pinned) {
+      const t = await browser.tabs.get(pinned);
+      return { id: pinned, url: t.url ?? '', title: t.title ?? '', favIconUrl: t.favIconUrl };
+    }
+  }
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id) return null;
   return { id: tab.id, url: tab.url ?? '', title: tab.title ?? '', favIconUrl: tab.favIconUrl };

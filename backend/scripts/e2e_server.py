@@ -1,0 +1,99 @@
+"""The real backend app with fake models, for the extension's end-to-end test (extension/e2e).
+
+    uv run python scripts/e2e_server.py          # http://127.0.0.1:8787, token "e2e-test-token-0123456789"
+
+Everything above the model calls is real: the API, SSE streaming, the LangGraph agent, chunking, retrieval,
+citations and guards. What's fake: the models (a fixed, cited answer; bag-of-words embeddings) and the database
+(in memory). No network, no API keys, no quota. Never use it as a real backend: it answers every question the same.
+"""
+
+import hashlib
+import math
+import re
+import sys
+from pathlib import Path
+
+import uvicorn
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+from pydantic import SecretStr
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import app.agent.llm as llm  # noqa: E402
+import app.security.scanner as scanner  # noqa: E402
+from app.agent.graph import init_graph  # noqa: E402
+from app.config import get_settings  # noqa: E402
+from app.ingestion.embed import set_embedder  # noqa: E402
+from app.main import create_app  # noqa: E402
+from app.repository import InMemoryRepository, set_repository  # noqa: E402
+
+HOST, PORT = "127.0.0.1", 8787
+TOKEN = "e2e-test-token-0123456789"
+ANSWER = "The Pro plan costs $12 per month [c0]."
+
+
+class BagOfWordsEmbedder:
+    """Deterministic vectors: texts sharing words get similar vectors (enough for retrieval to work)."""
+
+    model_name, dim = "fake-bow", 256
+
+    def _vec(self, text: str) -> list[float]:
+        v = [0.0] * self.dim
+        for w in re.findall(r"[a-z0-9]+", text.lower()):
+            v[int(hashlib.md5(w.encode()).hexdigest(), 16) % self.dim] += 1.0
+        n = math.sqrt(sum(x * x for x in v)) or 1.0
+        return [x / n for x in v]
+
+    async def embed_documents(self, texts, progress=None):
+        return [self._vec(t) for t in texts]
+
+    async def embed_query(self, text):
+        return self._vec(text)
+
+
+def fake_chat(model=None):
+    return GenericFakeChatModel(messages=iter([AIMessage(content=ANSWER)]))
+
+
+async def page_qa(question, history):
+    return "page_qa"
+
+
+async def same_question(question, history):
+    return question
+
+
+async def supported(question, answer, context_text):
+    return llm.Verdict(verdict="supported", unsupported_claims=[])
+
+
+async def no_scanner(texts):
+    return None
+
+
+def configure() -> None:
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    s = get_settings()
+    s.api_token = SecretStr(TOKEN)
+    s.extension_origin = None  # any chrome-extension:// origin (the test build's ID)
+    for off in ("tracing_enabled", "rerank_enabled", "fallback_enabled", "web_search_enabled", "defense_guard"):
+        setattr(s, off, False)
+    set_repository(InMemoryRepository())
+    set_embedder(BagOfWordsEmbedder())
+    init_graph(InMemorySaver())
+    llm.chat_model_factory = fake_chat
+    llm.classify_route = page_qa
+    llm.rewrite_query = same_question
+    llm.verify_answer = supported
+    scanner.scan_impl = no_scanner
+
+
+def main() -> None:
+    configure()
+    uvicorn.run(create_app(with_db=False), host=HOST, port=PORT, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()

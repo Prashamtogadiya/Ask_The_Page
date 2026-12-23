@@ -1,7 +1,8 @@
 // Backend client. All backend calls happen from the side panel page (never from content
 // scripts, which run with the web page's origin and are blocked by CORS).
 
-export const BACKEND_URL = 'http://127.0.0.1:8000';
+// The local backend. The end-to-end test build points at its own fake backend instead (.env.e2e).
+export const BACKEND_URL: string = import.meta.env.WXT_BACKEND_URL || 'http://127.0.0.1:8000';
 const TOKEN_KEY = 'apiToken';
 
 export interface Health {

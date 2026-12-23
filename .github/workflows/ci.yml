@@ -63,3 +63,41 @@ jobs:
         run: pnpm test
       - name: Build
         run: pnpm build
+
+  # The real extension in Chromium against the backend app with fake models (backend/scripts/e2e_server.py).
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Install the backend
+        working-directory: backend
+        run: uv sync --frozen
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: extension/pnpm-lock.yaml
+      - name: Install the extension
+        working-directory: extension
+        run: pnpm install --frozen-lockfile
+      - name: Install Chromium
+        working-directory: extension
+        run: pnpm exec playwright install --with-deps chromium
+      - name: End-to-end test
+        working-directory: extension
+        run: pnpm e2e
+      - name: Keep the trace of a failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-trace
+          path: extension/test-results/
+          retention-days: 7

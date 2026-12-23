@@ -17,6 +17,8 @@ __pycache__/
 node_modules/
 extension/.output/
 extension/.wxt/
+extension/test-results/
+extension/playwright-report/
 *.zip
 
 # data / eval outputs

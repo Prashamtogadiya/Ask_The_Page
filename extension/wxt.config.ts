@@ -36,12 +36,18 @@ export default defineConfig({
   // Chrome refuses to inject script files containing Unicode "noncharacters" (e.g. a raw U+FFFF
   // inside a library regex): "Could not load file … It isn't UTF-8 encoded".
   vite: () => ({ plugins: [tailwindcss(), escapeNoncharacters()] }),
-  manifest: {
+  manifest: ({ mode }) => ({
     name: 'AskThePage',
     description: 'Ask questions about any web page and get answers with citations.',
     key: MANIFEST_KEY,
     permissions: ['sidePanel', 'storage', 'tabs', 'scripting', 'activeTab', 'contextMenus', 'favicon'],
-    host_permissions: ['http://127.0.0.1:8000/*', 'http://localhost:8000/*'],
+    host_permissions: [
+      'http://127.0.0.1:8000/*',
+      'http://localhost:8000/*',
+      // the end-to-end test build (`wxt build --mode e2e`): its fake backend (.env.e2e), and page access granted up
+      // front, because a test can't click Chrome's permission prompt
+      ...(mode === 'e2e' ? ['http://127.0.0.1:8787/*', '<all_urls>'] : []),
+    ],
     optional_host_permissions: ['<all_urls>'],
     action: { default_title: 'Ask this page' },
     // a keyboard shortcut for the toolbar button, which opens the panel (background.ts: openPanelOnActionClick).
@@ -49,5 +55,5 @@ export default defineConfig({
     commands: {
       _execute_action: { suggested_key: { default: 'Alt+Shift+A' }, description: 'Open AskThePage' },
     },
-  },
+  }),
 });
