@@ -25,11 +25,5 @@ export function SceneCanvas({ theme, calm = false }: { theme: ThemeId; calm?: bo
   }, [make, still]);
   useEffect(() => runner.current?.setCalm(calm), [calm]);
   if (!make) return null;
-  return (
-    <>
-      <canvas ref={ref} aria-hidden className="pointer-events-none fixed inset-0 -z-20 size-full" />
-      {/* a soft grey cloud with a light blur around the composer: the animals swim into it */}
-      <div aria-hidden className="scene-cloud" />
-    </>
-  );
+  return <canvas ref={ref} aria-hidden className="pointer-events-none fixed inset-0 -z-20 size-full" />;
 }

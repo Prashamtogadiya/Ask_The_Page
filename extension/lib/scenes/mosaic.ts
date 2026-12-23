@@ -147,28 +147,53 @@ function drawCells(ctx: CanvasRenderingContext2D, w: World, grid: CellGrid, look
   ctx.restore();
 }
 
-/** Flat colour + a crisp 1-device-pixel grid on the same pitch as the tiles. */
-function gridBackdrop(ctx: CanvasRenderingContext2D, w: World, paper: string, line: string) {
+/** Flat paper + a faint, fine grid. Like the reference: about 8 CSS px apart (finer than the tiles, so it reads
+ *  as texture rather than boxes) and only ~4% darker than the paper at 2× (thinner lines on lower-density
+ *  screens are drawn lighter, so they look the same). The art is what draws the eye, not the grid. */
+function gridBackdrop(ctx: CanvasRenderingContext2D, w: World, paper: string, line: RGB, strength = 0.045) {
   ctx.fillStyle = paper;
   ctx.fillRect(0, 0, w.w, w.h);
-  const dc = devCell(w);
+  const pitch = Math.max(4, Math.round(8 * w.dpr));
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.strokeStyle = line;
+  ctx.strokeStyle = rgba(line, strength * Math.min(1, w.dpr / 2));
   ctx.lineWidth = 1;
   ctx.beginPath();
   const W = Math.ceil(w.w * w.dpr);
   const H = Math.ceil(w.h * w.dpr);
-  for (let x = 0; x <= W; x += dc) {
+  for (let x = 0; x <= W; x += pitch) {
     ctx.moveTo(x + 0.5, 0);
     ctx.lineTo(x + 0.5, H);
   }
-  for (let y = 0; y <= H; y += dc) {
+  for (let y = 0; y <= H; y += pitch) {
     ctx.moveTo(0, y + 0.5);
     ctx.lineTo(W, y + 0.5);
   }
   ctx.stroke();
   ctx.restore();
+}
+
+/** Turning back at the edges: look ahead; if that point is beyond the panel, turn away from that edge (the
+ *  heading reflected off it, like a fish turning along a glass wall), harder the further out. So an animal may poke
+ *  past an edge, but never leaves the page entirely. (Turning toward the centre instead would send every animal at
+ *  the edges toward the same spot, into each other.) */
+function wallPull(w: World, x: number, y: number, cos: number, sin: number, ahead: number): { level: number; angle: number } {
+  const px = x + cos * ahead;
+  const py = y + sin * ahead;
+  const out = Math.max(-px, px - w.w, -py, py - w.h, 0);
+  const already = Math.max(-x, x - w.w, -y, y - w.h, 0);
+  if (out === 0 && already === 0) return { level: 0, angle: 0 };
+  // already out (rare: it was dodging): straight back in, toward the middle
+  if (already > 0) return { level: 1, angle: Math.atan2(w.h / 2 - y, w.w / 2 - x) };
+  // reflect the heading off whichever edges it's heading through
+  let dx = cos;
+  let dy = sin;
+  if (px < 0 && dx < 0) dx = -dx;
+  if (px > w.w && dx > 0) dx = -dx;
+  if (py < 0 && dy < 0) dy = -dy;
+  if (py > w.h && dy > 0) dy = -dy;
+  const level = Math.min(1, out / ahead);
+  return { level, angle: Math.atan2(dy, dx) };
 }
 
 function inTriangle(px: number, py: number, a: number[], b: number[], c: number[]): boolean {
@@ -220,17 +245,25 @@ interface SwimmerSpec {
 const WAKE_LIFE = 1.2; // seconds a wake dot stays
 
 /** Avoidance tuning (measured in a simulation: overlap vs time in view; see tests/themes.test.ts). */
-// Swept in a simulation (400×760 panel, 8 seeds × 4 min): visible overlap fell from ~78% (no avoidance) to
-// 2.5%, with 1.75 of the 3 sharks in view on average (2.58 without avoidance: they dodge past the edges).
-export const AVOID = {
-  clearance: 1.5, // × the two half-widths, + one tile
-  ahead: [0.1, 0.4, 0.75], // look-ahead points, in own body lengths
-  gain: 3.5, // how much harder it turns when something is in the way
-  outsideIgnore: 0, // outside the panel, ignore threats below this level (0: never; more lets them re-enter into each other)
+/** Steering tuning: each step a swimmer tries headings within ±120° of its own, projects its path a short way
+ *  ahead (others moved along their own velocity), and takes the best: clear of the others, inside the panel
+ *  (a head may poke out by `margin`), close to its goal, and a gentle turn. Tuned by simulation (see tests). */
+export const STEER = {
+  candidates: 8, // per side, 15° apart (17 in all)
+  ahead: [0.2, 0.45, 0.75], // path points, in own body lengths
+  clearance: 2.0, // × the two half-widths, + one tile
+  margin: 0.22, // how far a head may poke past an edge, × body length
+  wPath: 16, // weight: too close to another
+  wWall: 6, // weight: beyond the edge (+ margin)
+  wGoal: 22, // weight: per radian away from the goal
+  wTurn: 3, // weight: per radian of turn
+  gain: 4.5, // how much harder it turns when the way straight ahead is blocked
 };
+// Simulated (400×760 panel, 8 seeds × 4 min, 3 sharks): overlap on screen 66% with no steering → ~1%; all three
+// in view ~97% of the time; partly past an edge now and then; never wholly off the page.
 
 /** The three sharks' sizes (× the panel-based length). */
-export const SHARK_SIZES = [0.8, 0.66, 0.54];
+export const SHARK_SIZES = [0.72, 0.6, 0.5];
 
 interface Bubble {
   x: number;
@@ -257,6 +290,8 @@ class Swimmer implements Actor {
   private wake = new Map<number, { gx: number; gy: number; t: number; c: RGB }>();
   /** The animals this one keeps clear of (set by the scene; they share one array). */
   pod: Swimmer[] | null = null;
+  vx = 0;
+  vy = 0;
   /** Points along the body, head to tail (updated every step): what others steer around. */
   spine: { x: number; y: number }[] = [];
   get halfWidth() {
@@ -304,14 +339,11 @@ class Swimmer implements Actor {
     const dx = this.target.x - this.x;
     const dy = this.target.y - this.y;
     if (this.retarget <= 0 || dx * dx + dy * dy < 70 * 70) this.pickTarget(w);
-    let desired = Math.atan2(dy, dx);
-    // Keep clear of the others: look ahead along the path; if another body is in the way, turn away from it,
-    // harder the closer it is, and pick a new goal on that side (so it doesn't swing straight back).
-    const urgency = this.avoid(w);
-    if (urgency.level > 0) desired = this.angle + urgency.turn * (Math.PI / 2);
-    let diff = desired - this.angle;
+    // pick the best heading: clear of the others and the edges, near the goal (see STEER)
+    const steer = this.steer(w, Math.atan2(dy, dx));
+    let diff = steer.angle - this.angle;
     diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-    const rate = (speed / this.spec.turnRadius) * (1 + AVOID.gain * urgency.level); // the turn radius stays the same at any speed
+    const rate = (speed / this.spec.turnRadius) * (1 + STEER.gain * steer.danger); // the turn radius stays the same at any speed
     this.angle += Math.max(-rate * dt, Math.min(rate * dt, diff));
     if (this.spec.sideView) {
       // roll over only on a clear change of direction (hysteresis): swimming nearly straight up or down,
@@ -321,8 +353,10 @@ class Swimmer implements Actor {
       else if (c < -0.35) this.facing = -1;
       this.side += (this.facing - this.side) * Math.min(1, dt * 1.6);
     }
-    this.x += Math.cos(this.angle) * speed * dt;
-    this.y += Math.sin(this.angle) * speed * dt;
+    this.vx = Math.cos(this.angle) * speed;
+    this.vy = Math.sin(this.angle) * speed;
+    this.x += this.vx * dt;
+    this.y += this.vy * dt;
     const last = this.trail[this.trail.length - 1]!;
     if (Math.hypot(this.x - last.x, this.y - last.y) > 1.5) this.trail.push({ x: this.x, y: this.y });
     let length = 0;
@@ -372,59 +406,70 @@ class Swimmer implements Actor {
     this.spine = out;
   }
 
-  /** How urgently to turn, and which way (+1 clockwise / -1 counter-clockwise on screen). */
-  private avoid(w: World): { level: number; turn: number } {
-    if (!this.pod) return { level: 0, turn: 0 };
-    const cos = Math.cos(this.angle);
-    const sin = Math.sin(this.angle);
-    let level = 0;
-    let push = 0;
-    for (const o of this.pod) {
-      if (o === this) continue;
-      const clear = (this.spec.halfWidth + o.halfWidth) * AVOID.clearance + CELL;
-      for (const q of o.spine) {
-        for (const k of AVOID.ahead) {
-          const ax = this.x + cos * this.spec.length * k;
-          const ay = this.y + sin * this.spec.length * k;
-          const d = Math.hypot(ax - q.x, ay - q.y);
-          if (d >= clear) continue;
-          const u = (1 - d / clear) * (1 - k); // nearer the head matters more
-          // which side is it on? (screen y points down, so a positive cross product is clockwise)
-          const cross = cos * (q.y - this.y) - sin * (q.x - this.x);
-          push += (cross > 0 ? -1 : 1) * u;
-          level = Math.max(level, u);
+  /** The best heading now, and how blocked the way straight ahead is (0..1). */
+  private steer(w: World, goal: number): { angle: number; danger: number } {
+    const L = this.spec.length;
+    const margin = L * STEER.margin;
+    const others = this.pod?.filter((o) => o !== this) ?? [];
+    const cost = (a: number) => {
+      const c = Math.cos(a);
+      const s = Math.sin(a);
+      let blocked = 0;
+      let outside = 0;
+      for (const k of STEER.ahead) {
+        const d = Math.max(30, L * k);
+        const px = this.x + c * d;
+        const py = this.y + s * d;
+        outside += Math.max(-margin - px, px - w.w - margin, -margin - py, py - w.h - margin, 0) / L;
+        const t = d / (this.speed || 1); // when we'd get there: the others will have moved on by then
+        for (const o of others) {
+          const clear = (this.spec.halfWidth + o.halfWidth) * STEER.clearance + CELL;
+          for (const q of o.spine) {
+            const gap = Math.hypot(px - (q.x + o.vx * t), py - (q.y + o.vy * t));
+            if (gap < clear) blocked += ((clear - gap) / clear) * (1.2 - k); // nearer trouble matters more
+          }
         }
       }
-    }
-    if (level === 0) return { level: 0, turn: 0 };
-    // outside the panel, coming back in comes first (the goal is always inside); dodge only if it's close
-    const outside = this.x < 0 || this.x > w.w || this.y < 0 || this.y > w.h;
-    if (outside && level < AVOID.outsideIgnore) return { level: 0, turn: 0 };
-    // near an edge, prefer dodging back toward the middle rather than out of the panel
-    const edge = Math.min(this.x, w.w - this.x, this.y, w.h - this.y);
-    const edgeness = Math.max(0, 1 - edge / 120);
-    const towardMiddle = cos * (w.h / 2 - this.y) - sin * (w.w / 2 - this.x) > 0 ? 1 : -1;
-    // (only as a tie-break: when the other is nearly dead ahead, either way works, so pick the inward one)
-    const turn = Math.abs(push) < 0.25 * level && edgeness > 0 ? towardMiddle : push >= 0 ? 1 : -1;
-    if (level > 0.25) {
-      // a new goal on the side we're turning toward: of a few points well inside the panel, the one that lies
-      // most in that direction (a goal clamped to the edge would lead it out of view)
-      const a = this.angle + turn * (Math.PI / 2);
-      let best = this.target;
-      let bestScore = -Infinity;
-      for (let i = 0; i < 6; i++) {
-        const c = { x: between(w.rand, w.w * 0.18, w.w * 0.82), y: between(w.rand, w.h * 0.12, w.h * 0.88) };
-        const d = Math.hypot(c.x - this.x, c.y - this.y) || 1;
-        const score = (Math.cos(a) * (c.x - this.x) + Math.sin(a) * (c.y - this.y)) / d;
-        if (score > bestScore) {
-          bestScore = score;
-          best = c;
-        }
+      return { blocked, outside };
+    };
+    const straight = cost(this.angle);
+    // the head already past the allowed poke-out: turn back at full strength (never let it leave the page)
+    const headOut = Math.max(-this.x, this.x - w.w, -this.y, this.y - w.h, 0);
+    const danger = Math.min(1, straight.blocked * 0.8 + straight.outside * 4 + Math.max(0, headOut / margin - 0.5));
+    let best = goal;
+    let bestScore = Infinity;
+    for (let i = -STEER.candidates; i <= STEER.candidates; i++) {
+      const a = this.angle + i * (Math.PI / 12);
+      const { blocked, outside } = i === 0 ? straight : cost(a);
+      let off = Math.abs(a - goal) % (Math.PI * 2);
+      if (off > Math.PI) off = Math.PI * 2 - off;
+      const score = STEER.wPath * blocked + STEER.wWall * outside * 10 + STEER.wGoal * off * 0.1 + STEER.wTurn * Math.abs(i) * (Math.PI / 12) * 0.1;
+      if (score < bestScore) {
+        bestScore = score;
+        best = a;
       }
-      this.target = best;
-      this.retarget = between(w.rand, 2.5, 4);
     }
-    return { level: Math.min(1, level), turn };
+    // if we had to swerve hard, make the goal one on this side, so it doesn't swing straight back
+    if (danger > 0.3) {
+      let off = Math.abs(best - goal) % (Math.PI * 2);
+      if (off > Math.PI) off = Math.PI * 2 - off;
+      if (off > Math.PI / 3) {
+        let pickBest = this.target;
+        let pickScore = -Infinity;
+        for (let i = 0; i < 6; i++) {
+          const c = { x: between(w.rand, w.w * 0.18, w.w * 0.82), y: between(w.rand, w.h * 0.12, w.h * 0.88) };
+          const dd = Math.hypot(c.x - this.x, c.y - this.y) || 1;
+          const sc = (Math.cos(best) * (c.x - this.x) + Math.sin(best) * (c.y - this.y)) / dd;
+          if (sc > pickScore) {
+            pickScore = sc;
+            pickBest = c;
+          }
+        }
+        this.target = pickBest;
+        this.retarget = between(w.rand, 2.5, 4);
+      }
+    }
+    return { angle: best, danger };
   }
 
   private frames() {
@@ -987,6 +1032,12 @@ class Boids implements Actor {
           dy += (ey / d) * s * 3 * (1 - d / 85);
         }
       }
+      // the edges: a fish may cross a little, then heads back in
+      const m = 6;
+      if (f.x < m) dx += (m - f.x) * 6;
+      if (f.x > w.w - m) dx -= (f.x - (w.w - m)) * 6;
+      if (f.y < m) dy += (m - f.y) * 6;
+      if (f.y > w.h - m) dy -= (f.y - (w.h - m)) * 6;
       const k = Math.min(1, dt * 2.5);
       f.vx += (dx - f.vx) * k;
       f.vy += (dy - f.vy) * k;
@@ -1049,60 +1100,108 @@ const JELLY_LOOK: Look = {
 };
 
 class Jellyfish implements Actor {
-  private x = 0;
-  private y = 0;
-  private phase = 0;
-  private size = 0;
-  private sway = 0;
+  private x: number;
+  private y: number;
+  private vx = 0;
+  private vy = 0;
+  private heading: number; // the way the bell points, and swims
+  private target = { x: 0, y: 0 };
+  private retarget = 0;
+  private phase: number;
+  private readonly size: number;
   private seed = seedCounter++;
-  constructor(w: World, onScreen: boolean) {
-    this.reset(w, onScreen);
+  /** The other jellies, to keep a little apart (set by the scene). */
+  others: Jellyfish[] = [];
+
+  get head() {
+    return { x: this.x, y: this.y };
   }
-  private reset(w: World, onScreen: boolean) {
-    this.size = between(w.rand, 30, 50);
-    this.x = between(w.rand, this.size, w.w - this.size);
-    this.y = onScreen ? between(w.rand, 0, w.h) : w.h + this.size * 4;
+  get halfWidth() {
+    return this.size;
+  }
+
+  constructor(w: World) {
+    this.size = between(w.rand, 30, 48);
+    this.x = between(w.rand, w.w * 0.2, w.w * 0.8);
+    this.y = between(w.rand, w.h * 0.15, w.h * 0.85);
+    this.heading = w.rand() * Math.PI * 2;
     this.phase = w.rand() * 6.28;
-    this.sway = w.rand() * 6.28;
+    this.pickTarget(w);
   }
+
+  private pickTarget(w: World) {
+    this.target = { x: between(w.rand, w.w * 0.15, w.w * 0.85), y: between(w.rand, w.h * 0.12, w.h * 0.88) };
+    this.retarget = between(w.rand, 5, 10);
+  }
+
   update(dt: number, w: World) {
     const slow = 1 - 0.65 * w.calm;
     this.phase += dt * 3 * slow;
-    const thrust = Math.max(0, Math.sin(this.phase)); // the bell contracts → a push upward
-    this.y -= (10 + 60 * thrust) * dt * slow;
-    this.x += Math.sin(w.t * 0.3 + this.sway) * 6 * dt * slow;
-    if (this.y < -this.size * 4.5) this.reset(w, false);
+    this.retarget -= dt;
+    if (this.retarget <= 0 || Math.hypot(this.target.x - this.x, this.target.y - this.y) < 50) this.pickTarget(w);
+    let desired = Math.atan2(this.target.y - this.y, this.target.x - this.x);
+    // keep a little apart from the other jellies
+    for (const o of this.others) {
+      if (o === this) continue;
+      const d = Math.hypot(o.x - this.x, o.y - this.y);
+      if (d < (this.size + o.size) * 1.8) desired = Math.atan2(this.y - o.y, this.x - o.x);
+    }
+    const wall = wallPull(w, this.x, this.y, Math.cos(this.heading), Math.sin(this.heading), this.size * 3);
+    if (wall.level > 0) desired = wall.angle;
+    let diff = desired - this.heading;
+    diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+    const rate = 0.7 * (1 + 2.5 * wall.level) * slow; // a slow, drifting turn
+    this.heading += Math.max(-rate * dt, Math.min(rate * dt, diff));
+    // the bell contracts → a push along the way it points; water drag slows it between pulses
+    const thrust = (18 + 130 * Math.max(0, Math.sin(this.phase))) * slow;
+    this.vx += Math.cos(this.heading) * thrust * dt;
+    this.vy += Math.sin(this.heading) * thrust * dt;
+    const drag = Math.exp(-1.7 * dt);
+    this.vx *= drag;
+    this.vy *= drag;
+    // a soft wall: it drifts on after a pulse, so near an edge the water pushes it back (the bell stays in view)
+    const m = this.size * 0.5;
+    if (this.x < m) this.vx += (m - this.x) * 4 * dt;
+    if (this.x > w.w - m) this.vx -= (this.x - (w.w - m)) * 4 * dt;
+    if (this.y < m) this.vy += (m - this.y) * 4 * dt;
+    if (this.y > w.h - m) this.vy -= (this.y - (w.h - m)) * 4 * dt;
+    this.x += this.vx * dt;
+    this.y += this.vy * dt;
   }
+
   draw(ctx: CanvasRenderingContext2D, w: World) {
     const grid = new CellGrid(w, 3);
     const pulse = Math.sin(this.phase);
     const R = this.size * (1 - 0.13 * Math.max(0, pulse)); // contracts
     const H = this.size * 1.05 * (1 + 0.12 * Math.max(0, pulse)); // a tall dome
     const step = CELL / 2.2;
-    const noise = (x: number, y: number) => hash2(Math.floor(x / CELL) + this.seed * 131, Math.floor(y / CELL));
+    // local frame: x across the bell, y backwards (negative = the dome, pointing the way it swims)
+    const hx = Math.cos(this.heading);
+    const hy = Math.sin(this.heading);
+    const add = (lx: number, ly: number, shade: number, tone: number) =>
+      grid.add(this.x - hy * lx - hx * ly, this.y + hx * lx - hy * ly, shade, tone, hash2(Math.floor(lx / CELL) + this.seed * 131, Math.floor(ly / CELL)));
     // bell: a dome with a frilled rim
     for (let y = -H; y <= 0; y += step) {
       const half = R * Math.sqrt(Math.max(0, 1 - (y / H) ** 2));
       for (let x = -half; x <= half; x += step) {
         const rim = y > -H * 0.14;
-        grid.add(this.x + x, this.y + y, rim ? 0.6 : 0.15 + 0.5 * (Math.abs(x) / (half + 1e-6)), rim ? 1 : 0, noise(x, y));
+        add(x, y, rim ? 0.6 : 0.15 + 0.5 * (Math.abs(x) / (half + 1e-6)), rim ? 1 : 0);
       }
     }
-    // tentacles: long, thin and sparse; they lag behind the bell's pulse and sway
+    // tentacles: long, thin and sparse; they trail behind, lag the bell's pulse and sway
     const n = 4;
     for (let k = 0; k < n; k++) {
       const x0 = -R * 0.95 + (1.9 * R * k) / (n - 1);
       const len = this.size * (2.6 + (1.2 * ((k * 37) % 5)) / 5);
       for (let s = CELL; s <= len; s += CELL * 1.1) {
         const lag = Math.sin(this.phase - s / 16 + k * 1.7) * (2 + s * 0.12);
-        grid.add(this.x + x0 * (1 + s / (len * 6)) + lag, this.y + s, 0.3, 2, noise(x0, s));
+        add(x0 * (1 + s / (len * 6)) + lag, s, 0.3, 2);
       }
     }
     // oral arms: two wavy ribbons in the middle, shorter than the tentacles
     for (const side of [-1, 1]) {
       for (let s = CELL * 0.5; s <= this.size * 1.6; s += step) {
-        const lag = Math.sin(this.phase * 0.8 - s / 12 + side) * 5;
-        grid.add(this.x + side * R * 0.22 + lag, this.y + s, 0.5, 1, noise(side * 10, s));
+        add(side * R * 0.22 + Math.sin(this.phase * 0.8 - s / 12 + side) * 5, s, 0.5, 1);
       }
     }
     drawCells(ctx, w, grid, JELLY_LOOK);
@@ -1174,13 +1273,13 @@ function distinct<T>(rand: () => number, xs: readonly T[], n: number): T[] {
 export function sharks(): Scene {
   return {
     alpha: 1,
-    backdrop: (ctx, w) => gridBackdrop(ctx, w, '#fefefe', 'rgba(0,0,0,0.05)'),
+    backdrop: (ctx, w) => gridBackdrop(ctx, w, '#fefefe', [0, 0, 0]),
     populate(w) {
       const actors: Actor[] = [];
       for (let i = 0; i < Math.round((w.w * w.h) / 16000); i++) actors.push(new Drift(w, 'rgba(30,30,30,0.5)', false));
       // three different sharks: different kinds, colourings and sizes
-      const kinds = distinct(w.rand, SHARK_KINDS, 3);
-      const palettes = distinct(w.rand, [0, 1, 2, 3], 3);
+      const kinds = distinct(w.rand, SHARK_KINDS, SHARK_SIZES.length);
+      const palettes = distinct(w.rand, [0, 1, 2, 3], SHARK_SIZES.length);
       const p = pod(kinds.map((k, i) => shark(w, SHARK_SIZES[i]!, undefined, k, palettes[i]!)));
       const school = (count: number) =>
         new Boids(w, {
@@ -1199,7 +1298,7 @@ export function sharks(): Scene {
 export function koiPond(): Scene {
   return {
     alpha: 1,
-    backdrop: (ctx, w) => gridBackdrop(ctx, w, '#e8f1ec', 'rgba(30,70,50,0.06)'),
+    backdrop: (ctx, w) => gridBackdrop(ctx, w, '#e8f1ec', [30, 70, 50], 0.05),
     populate(w) {
       const actors: Actor[] = [new LilyPads(w)];
       for (let i = 0; i < Math.round((w.w * w.h) / 14000); i++) actors.push(new Drift(w, 'rgba(40,80,60,0.45)', false));
@@ -1222,11 +1321,13 @@ export function koiPond(): Scene {
 export function jellyfish(): Scene {
   return {
     alpha: 1,
-    backdrop: (ctx, w) => gridBackdrop(ctx, w, '#0d0c10', 'rgba(255,255,255,0.04)'),
+    backdrop: (ctx, w) => gridBackdrop(ctx, w, '#0d0c10', [255, 255, 255], 0.035),
     populate(w) {
       const actors: Actor[] = [];
       for (let i = 0; i < Math.round((w.w * w.h) / 10000); i++) actors.push(new Drift(w, 'rgba(255,190,140,0.35)', true));
-      for (let i = 0; i < 3; i++) actors.push(new Jellyfish(w, true));
+      const jellies = [0, 1, 2].map(() => new Jellyfish(w));
+      for (const j of jellies) j.others = jellies;
+      actors.push(...jellies);
       return actors;
     },
   };
@@ -1235,7 +1336,7 @@ export function jellyfish(): Scene {
 export function whales(): Scene {
   return {
     alpha: 1,
-    backdrop: (ctx, w) => gridBackdrop(ctx, w, '#0b1a2e', 'rgba(255,255,255,0.04)'),
+    backdrop: (ctx, w) => gridBackdrop(ctx, w, '#0b1a2e', [255, 255, 255], 0.035),
     populate(w) {
       const actors: Actor[] = [];
       for (let i = 0; i < Math.round((w.w * w.h) / 7000); i++) actors.push(new Drift(w, 'rgba(210,228,245,0.45)', true));

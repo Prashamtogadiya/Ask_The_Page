@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { seeded } from '@/lib/scenes/engine';
-import { shark, sharks } from '@/lib/scenes/mosaic';
+import { jellyfish, koiPond, shark, sharks, whales } from '@/lib/scenes/mosaic';
 import { storedTheme, THEMES } from '@/lib/theme';
 
 describe('scenes', () => {
@@ -92,5 +92,27 @@ describe('themes', () => {
       }
     }
     expect(overlapping / frames).toBeLessThan(0.06); // ~78% without avoidance
+  });
+
+  it('animals may poke past an edge but never leave the page', () => {
+    type A = { head: { x: number; y: number }; halfWidth?: number; spine?: { x: number; y: number }[] };
+    for (const make of [sharks, koiPond, whales, jellyfish]) {
+      for (const seed of [1, 2]) {
+        const w = { w: 400, h: 760, t: 0, rand: seeded(seed), dpr: 1, calm: 0 };
+        const actors = make().populate(w);
+        const animals = actors.filter((a) => 'head' in a) as unknown as A[];
+        expect(animals.length).toBeGreaterThan(0);
+        const out = (p: { x: number; y: number }) => Math.max(-p.x, p.x - w.w, -p.y, p.y - w.h, 0);
+        for (let f = 0; f < 20 * 90; f++) {
+          w.t += 0.05;
+          for (const a of actors) a.update(0.05, w);
+          for (const a of animals) {
+            const pts = a.spine?.length ? a.spine : [a.head];
+            expect(pts.some((p) => out(p) <= (a.halfWidth ?? 0))).toBe(true); // some of it is always on the page
+            expect(out(a.head)).toBeLessThan(90); // a head may poke out, not wander off
+          }
+        }
+      }
+    }
   });
 });

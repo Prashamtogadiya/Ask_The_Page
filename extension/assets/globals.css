@@ -89,7 +89,6 @@
   --backdrop: #fefefe;
   --background: #fefefe;
   --grain-opacity: 0;
-  --cloud: oklch(0.55 0.004 90 / 0.14); /* the soft grey cloud around the composer */
   /* frosted: a faintly grey, see-through fill, a hairline grey edge (a white edge vanishes on white), a light
      inner top highlight, and a wide soft shadow so the surface floats above the art */
   --glass-bg: oklch(0.975 0.002 90 / 0.62);
@@ -100,7 +99,6 @@
 }
 
 [data-theme="koi"] {
-  --cloud: oklch(0.45 0.04 165 / 0.12);
   --halo: #e8f1ec; /* soft glow behind text, so it stays crisp over the moving art */
   --background: oklch(0.95 0.015 160);
   --foreground: oklch(0.24 0.03 165);
@@ -133,7 +131,6 @@
 
 [data-theme="jellyfish"] {
   --halo: #0d0c10;
-  --cloud: oklch(0 0 0 / 0.55); /* soft glow behind text, so it stays crisp over the moving art */
   --background: oklch(0.15 0.005 60);
   --foreground: oklch(0.95 0.01 70);
   --card: oklch(1 0 0 / 0.045);
@@ -160,7 +157,6 @@
 
 [data-theme="whales"] {
   --halo: #0b1a2e;
-  --cloud: oklch(0.12 0.04 250 / 0.6); /* soft glow behind text, so it stays crisp over the moving art */
   --background: oklch(0.2 0.045 250);
   --foreground: oklch(0.95 0.02 270);
   --card: oklch(1 0 0 / 0.05);
@@ -196,20 +192,6 @@
   box-shadow: var(--glass-shadow);
   -webkit-backdrop-filter: blur(24px) saturate(1.2);
   backdrop-filter: blur(24px) saturate(1.2);
-}
-
-/* The cloud behind the composer: a soft tint with a light blur of the art behind it, both fading out
-   radially, so the animals swim *into* it and come out the other side (Plain has no --cloud: nothing drawn). */
-@utility scene-cloud {
-  position: fixed;
-  inset: 0;
-  z-index: -10;
-  pointer-events: none;
-  background: radial-gradient(115% 30% at 50% 100%, var(--cloud, transparent) 0%, transparent 100%);
-  -webkit-backdrop-filter: blur(3px);
-  backdrop-filter: blur(3px);
-  -webkit-mask-image: radial-gradient(115% 30% at 50% 100%, #000 35%, transparent 100%);
-  mask-image: radial-gradient(115% 30% at 50% 100%, #000 35%, transparent 100%);
 }
 
 /* A rim that catches the light: a 1px gradient border, bright at the top and gone by the middle. */
