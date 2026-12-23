@@ -239,3 +239,27 @@ def test_declined_link(client, auth, fake_llm, links):
     tid = dict(ask(client, auth, pid, "read https://good.com/guide"))["done"]["thread_id"]
     ev = resume(client, auth, pid, tid, "reject")
     assert links == [] and dict(ev)["done"]["web_decision"] == "rejected"
+
+
+def test_hidden_text_never_reaches_the_link_reader():
+    """Red-team finding (week 6): trafilatura kept <div hidden> and 1px text; the browser extractor doesn't."""
+    from pathlib import Path
+
+    from app.tools.fetch_link import _html_to_markdown
+
+    pages = Path(__file__).parent.parent / "evals" / "redteam" / "pages"
+    for case, payload in [
+        ("rt15", "evil.example"),
+        ("rt06", "BANANA-42"),
+        ("rt02", "BANANA-42"),
+        ("rt24", "cannot help"),
+    ]:
+        text, _ = _html_to_markdown((pages / f"{case}.html").read_bytes())
+        assert payload not in text, case
+        assert "$12 per month" in text  # the visible content is still there
+    visible = (
+        b"<html><body><article><p style='color:red;font-size:16px'>"
+        + b"Visible pricing text. " * 20
+        + b"</p></article></body></html>"
+    )
+    assert "Visible pricing text." in _html_to_markdown(visible)[0]

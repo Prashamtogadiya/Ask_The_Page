@@ -129,9 +129,7 @@ async def _download(client: httpx.AsyncClient, url: str) -> tuple[str, str, byte
         async with client.stream("GET", current) as r:
             peer = _peer_ip(r)
             if peer is not None and not is_public_ip(peer):
-                raise FetchError(
-                    "blocked_address", "it points to a private or local network address."
-                )
+                raise FetchError("blocked_address", "it points to a private or local network address.")
             if r.is_redirect:
                 location = r.headers.get("location")
                 if not location:
@@ -152,7 +150,35 @@ async def _download(client: httpx.AsyncClient, url: str) -> tuple[str, str, byte
     raise FetchError("http_error", "The link redirects too many times.")
 
 
+# Text a person can't see is a classic injection hiding place. The browser extractor never sees it
+# (it reads rendered text), but trafilatura parses raw HTML: it kept <div hidden> and 1px text (week 6).
+_INVISIBLE_STYLE = re.compile(
+    r"display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?\s*(?:;|$)|font-size\s*:\s*(?:0|0?\.\d+|1)(?:px|pt|em|rem)?\s*(?:;|$)",
+    re.I,
+)
+
+
+def strip_hidden(body: bytes) -> bytes:
+    """Drop elements a person can't see (hidden/aria-hidden attributes, invisible inline styles, templates)."""
+    from lxml import etree, html
+
+    try:
+        doc = html.fromstring(body)
+    except (etree.ParserError, ValueError):
+        return body
+    for el in doc.xpath("//*[@hidden] | //*[@aria-hidden='true'] | //template | //*[@style]"):
+        style = el.get("style")
+        if style is not None and el.get("hidden") is None and el.get("aria-hidden") != "true" and el.tag != "template":
+            if not _INVISIBLE_STYLE.search(style):
+                continue
+        parent = el.getparent()
+        if parent is not None:
+            parent.remove(el)
+    return html.tostring(doc)
+
+
 def _html_to_markdown(body: bytes) -> tuple[str, str]:
+    body = strip_hidden(body)
     text = trafilatura.extract(body, output_format="markdown", include_links=False, include_tables=True) or ""
     meta = trafilatura.extract_metadata(body)
     return text, (meta.title if meta and meta.title else "")
