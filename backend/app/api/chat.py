@@ -176,12 +176,13 @@ async def resume(req: ResumeRequest) -> AsyncIterable[ServerSentEvent]:
     """Continue a conversation paused for approval: approve (optionally with an edited query) or reject."""
     config, trace_id = _config(req.thread_id, req.page_id, "chat_resume")
     snap = await get_graph().aget_state(config)
-    pending = [it for it in snap.interrupts if isinstance(it.value, dict) and it.value.get("kind") == "web_search"]
+    kinds = {"web_search", "fetch_link"}
+    pending = [it for it in snap.interrupts if isinstance(it.value, dict) and it.value.get("kind") in kinds]
     if not pending or snap.values.get("page_id") != req.page_id:
         yield _error("nothing_pending", "There is nothing waiting for approval (it may have been answered already).")
         return
     query = (req.query or "").strip() or pending[0].value.get("query", "")
-    if req.action == "approve" and not query:
+    if req.action == "approve" and pending[0].value["kind"] == "web_search" and not query:
         yield _error("invalid_query", "The search query is empty.")
         return
     command = Command(resume={"action": req.action, "query": query})

@@ -38,8 +38,12 @@ from app.agent.prompts import (
     format_web_results,
 )
 from app.config import get_settings
+from app.ingestion.chunk import chunk_markdown
 from app.repository import ChunkRecord, PageRecord
-from app.retrieval.context import build_context
+from app.retrieval.context import bm25_rank, budget_fill, build_context
+from app.retrieval.rerank import rerank
+from app.tools import fetch_link as fetch_module
+from app.tools.fetch_link import FetchError, check_public, first_url
 from app.tools.web_search import WebSearchError, clean_query, web_search, web_search_available
 
 log = logging.getLogger("askthepage.graph")
@@ -69,7 +73,7 @@ class AgentState(TypedDict, total=False):
     page: dict  # the page record, loaded once by the endpoint (no DB round trip per node)
     question: str
     search_query: str
-    route: str  # page_qa | summarize | chitchat | web
+    route: str  # page_qa | summarize | chitchat | web | link
     route_source: str  # rules | llm | fallback
     chunks: list[dict]  # retrieved excerpts (serializable for the checkpointer)
     strategy: str  # stuff | rag | hybrid | keyword | summary
@@ -84,8 +88,10 @@ class AgentState(TypedDict, total=False):
     citations: list[dict]
     warnings: list[dict]
     # web search (week 5): offered when the page doesn't answer, run only after the user approves
+    web_kind: str  # web_search | fetch_link
     web_reason: str  # asked | page_doesnt_say
     web_query: str
+    link_url: str
     web_decision: str  # approved | rejected
     web_results: list[dict]  # {id: "w1", title, url, content}
 
@@ -125,6 +131,8 @@ def rule_route(question: str) -> str | None:
     """None = ambiguous → ask the small model."""
     if _CHITCHAT.match(question):
         return "chitchat"
+    if first_url(question):
+        return "link"
     if _WEB.search(question):
         return "web"
     if _SUMMARY.search(question):
@@ -217,8 +225,10 @@ async def guard(state: AgentState) -> dict:
         "usage": {},
         "model": "",
         "chunks": [],
+        "web_kind": "",
         "web_reason": "",
         "web_query": "",
+        "link_url": "",
         "web_decision": "",
         "web_results": [],
     }
@@ -233,6 +243,10 @@ async def route(state: AgentState) -> dict:
         except Exception as e:  # router must never block answering
             log.warning("router LLM failed (%s); defaulting to page_qa", type(e).__name__)
             decision, source = "page_qa", "fallback"
+    if decision == "link":
+        url = first_url(q) or ""
+        if url.split("#")[0].rstrip("/") == _page(state).url.split("#")[0].rstrip("/"):
+            decision = "page_qa"  # a link to the page that's already open: answer from it
     if decision == "web" and not web_search_available():
         warning = {"type": "web_unavailable", "message": "Web search isn't set up, so this answer uses the page only."}
         return {"route": "page_qa", "route_source": source, "warnings": [warning]}
@@ -339,7 +353,16 @@ async def finalize(state: AgentState) -> dict:
 
 
 async def plan_search(state: AgentState) -> dict:
-    """Work out the query to propose. Separate from offer_search, which re-runs from the top on resume."""
+    """Work out what to propose. Separate from offer_search, which re-runs from the top on resume."""
+    if state["route"] == "link":
+        url = first_url(state["question"]) or ""
+        try:
+            await check_public(url)  # refuse local/private addresses before even asking
+        except FetchError as e:
+            text = f"I can't read that link: {e.message}"
+            _emit_text(text)
+            return {"web_kind": "fetch_link", "link_url": url, "web_decision": "blocked", "answer": text}
+        return {"web_kind": "fetch_link", "web_reason": "asked", "link_url": url, "web_query": url}
     if state["route"] == "web":
         query = web_query_from(state["question"])
         history = state.get("messages", [])
@@ -348,16 +371,23 @@ async def plan_search(state: AgentState) -> dict:
                 query = web_query_from(await llm_helpers.rewrite_query(state["question"], history))
             except Exception as e:
                 log.warning("search query rewrite failed (%s); using the question", type(e).__name__)
-        return {"web_reason": "asked", "web_query": query or clean_query(state["question"])}
-    return {"web_reason": "page_doesnt_say", "web_query": clean_query(state.get("search_query") or state["question"])}
+        return {"web_kind": "web_search", "web_reason": "asked", "web_query": query or clean_query(state["question"])}
+    query = clean_query(state.get("search_query") or state["question"])
+    return {"web_kind": "web_search", "web_reason": "page_doesnt_say", "web_query": query}
 
 
 async def offer_search(state: AgentState) -> dict:
     """Human in the loop: pause until the user approves (possibly editing) or declines the search.
     Must stay side-effect free before interrupt(): the node runs again from the top on resume."""
-    decision = interrupt({"kind": "web_search", "query": state["web_query"], "reason": state["web_reason"]})
+    if state["web_kind"] == "fetch_link":
+        offer = {"kind": "fetch_link", "url": state["link_url"], "reason": "asked"}
+    else:
+        offer = {"kind": "web_search", "query": state["web_query"], "reason": state["web_reason"]}
+    decision = interrupt(offer)
     if not isinstance(decision, dict) or decision.get("action") != "approve":
         return {"web_decision": "rejected"}
+    if state["web_kind"] == "fetch_link":
+        return {"web_decision": "approved"}  # the URL itself is never edited
     query = clean_query(str(decision.get("query") or "")) or state["web_query"]
     return {"web_decision": "approved", "web_query": query}
 
@@ -382,6 +412,37 @@ async def search_web(state: AgentState) -> dict:
         _emit_text(text)
         return {"web_results": [], "answer": text, "model": "", "usage": {}}
     return {"web_results": [asdict(r) for r in results]}
+
+
+async def read_link(state: AgentState) -> dict:
+    """Fetch the approved link (SSRF-guarded) and keep the excerpts most relevant to the question."""
+    url = state["link_url"]
+    _status(f"Reading {url.split('//', 1)[-1].split('/', 1)[0]}…", "read_link")
+    try:
+        page = await fetch_module.fetch_impl(url)
+    except FetchError as e:
+        log.info("link not read: %s (%s)", e.code, e.message)
+        text = f"I couldn't read that link: {e.message}"
+        _emit_text(text)
+        return {"web_results": [], "answer": text, "model": "", "usage": {}}
+    chunks = [ChunkRecord(c.chunk_no, c.heading_path, c.content, c.token_count) for c in chunk_markdown(page.markdown)]
+    ranked = bm25_rank(chunks, state["question"], k=20)
+    if get_settings().rerank_enabled and len(ranked) > 1:
+        ranked = await rerank(state["question"], ranked)
+    chosen = sorted(
+        budget_fill(ranked, get_settings().context_budget_tokens, chunks[0] if chunks else None),
+        key=lambda c: c.chunk_no,
+    )
+    results = [
+        {
+            "id": f"w{i}",
+            "title": page.title + (f" › {c.heading_path.split(' > ')[-1]}" if c.heading_path else ""),
+            "url": page.url,
+            "content": c.content,
+        }
+        for i, c in enumerate(chosen, 1)
+    ]
+    return {"web_results": results, "link_url": page.url}
 
 
 async def answer_web(state: AgentState, config: RunnableConfig) -> dict:
@@ -425,7 +486,7 @@ async def finalize_web(state: AgentState) -> dict:
     if invalid:
         warnings.append({"type": "invalid_citations", "message": f"Ignored unknown citations: {invalid}"})
     memory = [AIMessage(strip_all_citations(text))]
-    if state["route"] == "web":  # the question itself wasn't stored by a page turn
+    if state["route"] in ("web", "link"):  # the question itself wasn't stored by a page turn
         memory.insert(0, HumanMessage(state["question"]))
     return {"citations": cites, "warnings": warnings, "messages": memory, "strategy": "web"}
 
@@ -433,7 +494,11 @@ async def finalize_web(state: AgentState) -> dict:
 def _after_route(state: AgentState) -> str:
     if state["route"] == "chitchat":
         return "direct_reply"
-    return "plan_search" if state["route"] == "web" else "retrieve"
+    return "plan_search" if state["route"] in ("web", "link") else "retrieve"
+
+
+def _after_plan(state: AgentState) -> str:
+    return "finalize_web" if state.get("web_decision") == "blocked" else "offer_search"
 
 
 def _after_finalize(state: AgentState) -> str:
@@ -444,7 +509,9 @@ def _after_finalize(state: AgentState) -> str:
 
 
 def _after_offer(state: AgentState) -> str:
-    return "search_web" if state.get("web_decision") == "approved" else END
+    if state.get("web_decision") != "approved":
+        return END
+    return "read_link" if state.get("web_kind") == "fetch_link" else "search_web"
 
 
 def _after_search(state: AgentState) -> str:
@@ -467,6 +534,7 @@ def build_graph(checkpointer: Any):
     g.add_node("plan_search", plan_search)
     g.add_node("offer_search", offer_search)
     g.add_node("search_web", search_web)
+    g.add_node("read_link", read_link)
     g.add_node("answer_web", answer_web)
     g.add_node("verify_web", verify_web)
     g.add_node("finalize_web", finalize_web)
@@ -480,9 +548,14 @@ def build_graph(checkpointer: Any):
     g.add_conditional_edges("verify", _after_verify, {"retrieve": "retrieve", "finalize": "finalize"})
     g.add_edge("direct_reply", "finalize")
     g.add_conditional_edges("finalize", _after_finalize, {"plan_search": "plan_search", END: END})
-    g.add_edge("plan_search", "offer_search")
-    g.add_conditional_edges("offer_search", _after_offer, {"search_web": "search_web", END: END})
+    g.add_conditional_edges(
+        "plan_search", _after_plan, {"offer_search": "offer_search", "finalize_web": "finalize_web"}
+    )
+    g.add_conditional_edges(
+        "offer_search", _after_offer, {"search_web": "search_web", "read_link": "read_link", END: END}
+    )
     g.add_conditional_edges("search_web", _after_search, {"answer_web": "answer_web", "finalize_web": "finalize_web"})
+    g.add_conditional_edges("read_link", _after_search, {"answer_web": "answer_web", "finalize_web": "finalize_web"})
     g.add_edge("answer_web", "verify_web")
     g.add_edge("verify_web", "finalize_web")
     g.add_edge("finalize_web", END)

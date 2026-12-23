@@ -35,8 +35,9 @@ comparing several items across the same attributes.
 6. Read tables carefully: a row's values belong to that row's label.
 7. For follow-ups like "explain again" or "simpler", re-explain using the excerpts, in plainer words."""
 
-WEB_SYSTEM_PROMPT = """You are AskThePage. The web page the user is reading doesn't answer their question, \
-so, with their approval, you searched the web. Answer from the numbered web results inside <web_results>.
+WEB_SYSTEM_PROMPT = """You are AskThePage. With the user's approval you searched the web or read a page they \
+linked, to answer something the page they're reading doesn't cover. Answer from the numbered web excerpts \
+inside <web_results>.
 
 Rules:
 1. Answer ONLY from the web results. Do not add facts from outside knowledge.
