@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     context_budget_tokens: int = 3000  # page text sent to the LLM
     # Screenshot questions (week 7): an image costs 2,048 input tokens on Groq, so less page text goes with it
     vision_context_tokens: int = 1200
+    # Long conversations: older turns are folded into a running summary by the small model (one call every few
+    # turns), so the prompt keeps them without growing
+    memory_summary_enabled: bool = True
     max_screenshot_bytes: int = 3_000_000  # a visible-area JPEG is ~0.1–0.6 MB; Groq's limit is 20 MB per request
     max_output_tokens: int = 1000  # answer + reasoning
     stuff_limit_tokens: int = 2500  # pages up to this size are sent whole (week 2: larger → RAG)

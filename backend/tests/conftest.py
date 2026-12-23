@@ -50,6 +50,7 @@ class SmallModelFakes:
         self.route = "page_qa"
         self.verdicts = ["supported"]  # consumed one per verify call; last one repeats
         self.calls: list[tuple[str, str]] = []
+        self.summary_error: Exception | None = None
 
     async def classify_route(self, question, history):
         self.calls.append(("route", question))
@@ -58,6 +59,12 @@ class SmallModelFakes:
     async def rewrite_query(self, question, history):
         self.calls.append(("rewrite", question))
         return f"standalone: {question}"
+
+    async def summarize_history(self, previous, turns):
+        self.calls.append(("summarize", str(len(turns))))
+        if self.summary_error:
+            raise self.summary_error
+        return f"summary of {len(turns)} turns" + (f" after: {previous}" if previous else "")
 
     async def verify_answer(self, question, answer, context_text):
         from app.agent.llm import Verdict
@@ -103,6 +110,7 @@ def small_model(monkeypatch):
     monkeypatch.setattr(llm_module, "classify_route", fakes.classify_route)
     monkeypatch.setattr(llm_module, "rewrite_query", fakes.rewrite_query)
     monkeypatch.setattr(llm_module, "verify_answer", fakes.verify_answer)
+    monkeypatch.setattr(llm_module, "summarize_history", fakes.summarize_history)
     return fakes
 
 

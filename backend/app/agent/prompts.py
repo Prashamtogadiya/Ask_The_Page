@@ -38,6 +38,11 @@ def _reminder(boundary: str) -> str:
 
 
 HISTORY_TOKENS = 600  # conversation memory budget inside the 8K tokens/minute Groq limit
+SUMMARY_TOKENS = 250  # the summary of older turns, on top of that
+# Older turns reach the model as a summary, framed as an earlier exchange: the user asked for a recap and the
+# assistant gave it. Not in the system prompt: the summary comes from answers about untrusted pages, so it must not
+# carry the system prompt's authority.
+RECAP_QUESTION = "Before we go on: what have we covered so far in this conversation?"
 
 # Static, so Groq's prompt caching can reuse it across requests (PROJECT_PLAN.md §4).
 SYSTEM_PROMPT = """You are AskThePage, an assistant that answers questions about ONE web page.
@@ -112,7 +117,13 @@ def format_context(chunks: list[ChunkRecord]) -> str:
 
 
 def trim_history(history: list[BaseMessage], budget: int = HISTORY_TOKENS) -> list[BaseMessage]:
-    """Most recent turns first until the budget is used; long answers are cut."""
+    """Most recent turns first until the budget is used; long answers are cut. A leading recap (the summary of
+    older turns, see RECAP_QUESTION) is kept in front, with its own budget."""
+    recap: list[BaseMessage] = []
+    if len(history) >= 2 and history[0].type == "human" and history[0].content == RECAP_QUESTION:
+        summary, _ = truncate_to_tokens(str(history[1].content), SUMMARY_TOKENS)
+        recap = [HumanMessage(RECAP_QUESTION), AIMessage(summary)]
+        history = history[2:]
     out: list[BaseMessage] = []
     used = 0
     for m in reversed(history[-6:]):
@@ -122,7 +133,7 @@ def trim_history(history: list[BaseMessage], budget: int = HISTORY_TOKENS) -> li
             break
         used += n
         out.append(HumanMessage(text) if m.type == "human" else AIMessage(text))
-    return list(reversed(out))
+    return recap + list(reversed(out))
 
 
 def build_messages(

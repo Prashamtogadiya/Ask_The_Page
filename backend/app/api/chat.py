@@ -299,7 +299,7 @@ async def _replay(hit: dict, page, question: str, config: dict, thread_id: str) 
             "answer": hit["answer"],
             "messages": [HumanMessage(question), AIMessage(strip_all_citations(hit["answer"]))],
         },
-        as_node="finalize",
+        as_node="remember",  # the last node of a turn: the conversation ends complete (nothing pending)
     )
     text = hit["answer"]
     for i in range(0, len(text), 400):  # a few chunks, so the panel renders it like a streamed answer

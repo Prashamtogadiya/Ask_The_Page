@@ -7,7 +7,9 @@
                            └─ visual (a screenshot came with the question) → retrieve → vision_answer → finalize
 
 Conversation memory: `messages` (question/answer pairs) is persisted per thread_id by the checkpointer
-(Postgres in production), so follow-ups like "explain it again" work.
+(Postgres in production), so follow-ups like "explain it again" work. In long conversations the older turns are
+folded into `memory_summary` (node `remember`, every few turns); prompts get that summary plus the recent turns.
+Nothing is deleted from `messages`.
 
 Quota care (Groq free tier: 100 requests/day per model): the router uses rules first and calls the
 small model only for short ambiguous messages; follow-up rewriting only runs when there is history;
@@ -32,6 +34,7 @@ from langgraph.types import interrupt
 from app.agent import llm as llm_helpers
 from app.agent.citations import CITE_RE, clean_invisible, extract_citations, extract_web_citations, strip_all_citations
 from app.agent.prompts import (
+    RECAP_QUESTION,
     build_chitchat_messages,
     build_messages,
     build_vision_messages,
@@ -117,6 +120,9 @@ class AgentState(TypedDict, total=False):
     web_decision: str  # approved | rejected
     web_results: list[dict]  # {id: "w1", title, url, content}
     flagged: list[str]  # sentences removed by the injection guard (week 6)
+    # long conversations (week 7): a summary of messages[:summarized], kept across turns
+    memory_summary: str
+    summarized: int
 
 
 # ---------------------------------------------------------------- routing rules
@@ -280,6 +286,20 @@ def _page(state: AgentState) -> PageRecord:
     return PageRecord(**state["page"])
 
 
+# Memory: once more than SUMMARIZE_AFTER messages aren't in the summary yet, all but the last KEEP_RECENT go into it.
+SUMMARIZE_AFTER = 10
+KEEP_RECENT = 6  # the turns prompts quote word for word (trim_history keeps at most the last 6)
+
+
+def _memory(state: AgentState) -> list[AnyMessage]:
+    """The conversation as prompts see it: the summary of older turns (if any), then the turns after it."""
+    messages = state.get("messages", [])
+    summary = state.get("memory_summary", "")
+    if not summary:
+        return messages
+    return [HumanMessage(RECAP_QUESTION), AIMessage(summary), *messages[state.get("summarized", 0) :]]
+
+
 # ---------------------------------------------------------------- nodes
 async def guard(state: AgentState) -> dict:
     """Validate and reset the per-question fields (the checkpointer keeps state between turns)."""
@@ -376,7 +396,7 @@ async def answer(state: AgentState, config: RunnableConfig) -> dict:
         chunks=chunks,
         strategy=state["strategy"],
         question=state["question"],
-        history=state.get("messages", []),
+        history=_memory(state),
     )
     text, usage, model = await _stream_llm(
         llm_helpers.get_chat_model(get_settings().answer_model), msgs, config, "answer"
@@ -399,7 +419,7 @@ async def vision_answer(state: AgentState, config: RunnableConfig) -> dict:
         chunks=[ChunkRecord(**c) for c in state["chunks"]],
         question=state["question"],
         image_url=image,
-        history=state.get("messages", []),
+        history=_memory(state),
     )
     text, usage, model = await _stream_llm(
         llm_helpers.get_chat_model(s.vision_model), msgs, config, "vision_answer", model_name=s.vision_model
@@ -436,7 +456,7 @@ async def verify(state: AgentState) -> dict:
 
 async def direct_reply(state: AgentState, config: RunnableConfig) -> dict:
     page = _page(state)
-    msgs = build_chitchat_messages(title=page.title, question=state["question"], history=state.get("messages", []))
+    msgs = build_chitchat_messages(title=page.title, question=state["question"], history=_memory(state))
     text, usage, model = await _stream_llm(
         llm_helpers.get_chat_model(get_settings().answer_model), msgs, config, "direct_reply"
     )
@@ -566,7 +586,7 @@ async def answer_web(state: AgentState, config: RunnableConfig) -> dict:
     results = state["web_results"]
     _status(f"Answering from {len(results)} web result(s)…", "answer_web")
     msgs = build_web_messages(
-        question=state["question"], query=state["web_query"], results=results, history=state.get("messages", [])
+        question=state["question"], query=state["web_query"], results=results, history=_memory(state)
     )
     text, usage, model = await _stream_llm(
         llm_helpers.get_chat_model(get_settings().answer_model), msgs, config, "answer_web"
@@ -614,6 +634,22 @@ async def finalize_web(state: AgentState) -> dict:
     return {**answer_update, "citations": cites, "warnings": warnings, "messages": memory, "strategy": "web"}
 
 
+async def remember(state: AgentState) -> dict:
+    """Fold older turns into the summary once enough have piled up. Runs after the answer is complete; if the
+    small model fails (e.g. its daily quota), nothing changes and it tries again after a later turn."""
+    messages = state.get("messages", [])
+    done = state.get("summarized", 0)
+    if not get_settings().memory_summary_enabled or len(messages) - done <= SUMMARIZE_AFTER:
+        return {}
+    upto = len(messages) - KEEP_RECENT
+    try:
+        summary = await llm_helpers.summarize_history(state.get("memory_summary", ""), messages[done:upto])
+    except Exception as e:
+        log.warning("conversation summary failed (%s); keeping the turns as they are", type(e).__name__)
+        return {}
+    return {"memory_summary": summary, "summarized": upto}
+
+
 def _after_route(state: AgentState) -> str:
     if state["route"] == "chitchat":
         return "direct_reply"
@@ -628,7 +664,7 @@ def _after_finalize(state: AgentState) -> str:
     """The page didn't answer → offer a web search (only for questions about facts, when set up)."""
     if state["route"] == "page_qa" and web_search_available() and _ABSTAIN.search(state.get("answer", "")):
         return "plan_search"
-    return END
+    return "remember"
 
 
 def _after_offer(state: AgentState) -> str:
@@ -666,6 +702,7 @@ def build_graph(checkpointer: Any):
     g.add_node("answer_web", answer_web)
     g.add_node("verify_web", verify_web)
     g.add_node("finalize_web", finalize_web)
+    g.add_node("remember", remember)
     g.add_edge(START, "guard")
     g.add_edge("guard", "route")
     g.add_conditional_edges(
@@ -676,7 +713,7 @@ def build_graph(checkpointer: Any):
     g.add_edge("answer", "verify")
     g.add_conditional_edges("verify", _after_verify, {"retrieve": "retrieve", "finalize": "finalize"})
     g.add_edge("direct_reply", "finalize")
-    g.add_conditional_edges("finalize", _after_finalize, {"plan_search": "plan_search", END: END})
+    g.add_conditional_edges("finalize", _after_finalize, {"plan_search": "plan_search", "remember": "remember"})
     g.add_conditional_edges(
         "plan_search", _after_plan, {"offer_search": "offer_search", "finalize_web": "finalize_web"}
     )
@@ -687,7 +724,8 @@ def build_graph(checkpointer: Any):
     g.add_conditional_edges("read_link", _after_search, {"answer_web": "answer_web", "finalize_web": "finalize_web"})
     g.add_edge("answer_web", "verify_web")
     g.add_edge("verify_web", "finalize_web")
-    g.add_edge("finalize_web", END)
+    g.add_edge("finalize_web", "remember")
+    g.add_edge("remember", END)
     return g.compile(checkpointer=checkpointer)
 
 
