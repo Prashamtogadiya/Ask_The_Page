@@ -17,11 +17,12 @@ private happens.
 |---|---|
 | **Cited answers** | Every factual sentence cites an excerpt `[c3]`; click it to highlight the passage on the page, jump to the PDF page, or play the video from that moment |
 | **Any page** | Articles (Defuddle extraction), PDFs (also behind a login), YouTube transcripts, a selection via right-click, local files |
+| **What's on screen** | Switch on the camera to send a screenshot with one question: charts, images and canvas pages (Docs, Figma, maps) are read by a vision model alongside the page's excerpts. The screenshot is never stored, cached or traced |
 | **Long pages** | Hybrid retrieval (BM25 + vectors, RRF), then Jina reranking, then a token-budgeted context; short pages are read whole |
 | **Honest abstention** | "This page doesn't say." when the page doesn't answer, then an offer to search the web |
 | **Web search and link reading, with approval** | The agent pauses (LangGraph `interrupt`) and shows the exact query or URL; nothing is sent until you approve |
 | **Self-checking** | A second model verifies each answer against the excerpts; an unsupported first answer triggers one wider retrieval and a retry |
-| **Conversation memory** | Follow-ups are rewritten into standalone queries; memory is checkpointed in Postgres |
+| **Conversation memory** | Follow-ups are rewritten into standalone queries; older turns are folded into a running summary, so long conversations keep their context; memory is checkpointed in Postgres |
 | **Prompt-injection defenses** | Measured with a red-team suite; an injection scanner, an output guard, SSRF-safe link reading (see [Security](#security)) |
 | **Privacy controls** | Nothing is sent before you choose to use a page; a "Where your data goes" panel; "Forget this page"; traces masked before they leave the machine |
 | **Built for free tiers** | Answer cache, Gemini fallback when Groq is rate-limited, an embedding fallback chain, quota tracking with live countdowns |
@@ -40,14 +41,14 @@ flowchart LR
       G --> S[Security<br/>scanner, guards, SSRF]
     end
     subgraph APIs["Hosted APIs (free tiers)"]
-      Groq[Groq<br/>gpt-oss-120b / 20b]
+      Groq[Groq<br/>gpt-oss-120b / 20b, Qwen vision]
       Gem[Gemini<br/>embeddings, fallback, scanner]
       Jina[Jina<br/>rerank, embeddings]
       Tav[Tavily<br/>approved searches]
       LF[Langfuse<br/>masked traces]
     end
     DB[(Postgres + pgvector<br/>Neon)]
-    P -- "page text / PDF bytes" --> API
+    P -- "page text / PDF bytes,<br/>a screenshot if you include one" --> API
     R --> DB
     G --> Groq
     G --> Gem
@@ -63,14 +64,17 @@ flowchart TD
     guard --> route
     route -->|chit-chat| direct_reply --> finalize
     route -->|page question / summary| retrieve --> answer --> verify
+    route -->|question with a screenshot| retrieve
+    retrieve -->|with a screenshot| vision_answer --> finalize
     verify -->|unsupported, first try| retrieve
     verify --> finalize
+    finalize --> remember["remember<br/>(summarize older turns)"]
     route -->|web search request or a link| plan_search
     finalize -->|page has no answer| plan_search
     plan_search --> offer["offer_search ⏸ interrupt()"]
     offer -->|approved search| search_web --> answer_web
     offer -->|approved link| read_link --> answer_web
-    answer_web --> verify_web --> finalize_web
+    answer_web --> verify_web --> finalize_web --> remember
 ```
 
 A design summary is in [`PROJECT_PLAN.md`](PROJECT_PLAN.md), with what was learned each week in §22.2;
@@ -148,9 +152,9 @@ What runs in production:
 
 | Layer | Choice |
 |---|---|
-| Extension | Chrome MV3 via WXT, React 19, TypeScript, Tailwind v4, shadcn/ui (Radix), Defuddle, Vitest |
+| Extension | Chrome MV3 via WXT, React 19, TypeScript, Tailwind v4, shadcn/ui (Radix), Defuddle, Vitest, Playwright |
 | Backend | Python 3.12, FastAPI (native SSE), LangGraph 1.3 + Postgres checkpointer, LangChain, uv |
-| Models (API only) | Groq `gpt-oss-120b` (answers), `gpt-oss-20b` (router, rewrite, verifier); Gemini Flash-Lite (fallback, judge, injection scanner); Gemini / Jina embeddings; Jina reranker |
+| Models (API only) | Groq `gpt-oss-120b` (answers), `gpt-oss-20b` (router, rewrite, verifier, memory summary), `qwen3.8-27b` (screenshots); Gemini Flash-Lite (fallback, judge, injection scanner); Gemini / Jina embeddings; Jina reranker |
 | Data | PostgreSQL 18 + pgvector 0.8 (Neon free tier), HNSW + GIN full-text indexes |
 | Tools | Tavily search, trafilatura, pypdf, youtube-transcript-api |
 | Observability | Langfuse (traces, feedback scores), with PII and secret masking |
@@ -184,7 +188,7 @@ pnpm build
 
 Then load the extension:
 1. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and choose `extension/.output/chrome-mv3`.
-2. Click the toolbar icon to open the side panel.
+2. Click the toolbar icon, or press **Alt+Shift+A**, to open the side panel (change the shortcut at `chrome://extensions/shortcuts`).
 3. Paste your `API_TOKEN`.
 4. Press **Allow reading pages**.
 
@@ -193,13 +197,18 @@ On Windows, start the backend with `run.py`. psycopg's async mode needs a select
 ### Tests and evals
 
 ```bash
-cd backend && uv run pytest -q            # 182 tests: fake models, no API calls, no quota
-cd extension && pnpm test && pnpm compile # 45 tests + type check
+cd backend && uv run pytest -q            # 205 tests: fake models, no API calls, no quota
+cd extension && pnpm test && pnpm compile # 76 tests + type check
+cd extension && pnpm e2e                  # Playwright: the built extension in Chromium against the real
+                                          # backend with fake models (needs `npx playwright install chromium`)
 uv run python evals/run_retrieval_eval.py --rerank   # retrieval metrics (cached)
 uv run python evals/run_answer_eval.py               # answer quality (uses Groq + Gemini quota)
 uv run python evals/run_redteam_eval.py --defenses prompt,spotlight,guard,output
 uv run python evals/redteam/eval_detectors.py        # injection detectors on held-out text
 ```
+
+GitHub Actions runs the backend tests and lint, the extension's tests, type check and build, and the
+end-to-end tests on every push to main and on pull requests. None of them need API keys or spend quota.
 
 ## Limitations
 
@@ -222,11 +231,14 @@ backend/
   app/security/     injection scanner, input/output guards, trace redaction
   app/api/          FastAPI routes (pages, chat + resume, PDF, YouTube)
   evals/            golden set, retrieval / answer / red-team evals, results/
-  tests/            182 pytest tests (fake models)
+  tests/            205 pytest tests (fake models)
+  scripts/          setup, migrations, smoke test, the fake-model server for end-to-end tests
 extension/
   entrypoints/      side panel (App, components), background, extract, highlight
   lib/              API client, page/PDF/YouTube/selection helpers, safe links
   tests/            Vitest unit tests
+  e2e/              Playwright end-to-end tests and their test page
 docs/security.md    threat model and defenses
+.github/workflows/  CI: backend, extension, end-to-end
 PROJECT_PLAN.md     plan and week-by-week findings
 ```

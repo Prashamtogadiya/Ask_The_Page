@@ -1,10 +1,11 @@
 """The AskThePage agent as a LangGraph state machine (PROJECT_PLAN.md §7).
 
     START → guard → route ─┬─ chitchat ─────────────→ direct_reply ──────────────┐
-                           ├─ page_qa / summarize → retrieve → answer → verify ─┬→ finalize → END
+                           ├─ page_qa / summarize → retrieve → answer → verify ─┬→ finalize → remember → END
                            │                 ▲                                  │
                            │                 └── unsupported & first attempt ───┘  (wider, hybrid search)
-                           └─ visual (a screenshot came with the question) → retrieve → vision_answer → finalize
+                           ├─ visual (a screenshot came with the question) → retrieve → vision_answer → finalize
+                           └─ web / link (asked, or the page didn't say) → approval ⏸ → … → finalize_web → remember
 
 Conversation memory: `messages` (question/answer pairs) is persisted per thread_id by the checkpointer
 (Postgres in production), so follow-ups like "explain it again" work. In long conversations the older turns are
