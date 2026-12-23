@@ -262,3 +262,25 @@ def test_tavily_result_parsing():
         ("w1", "A", "https://a.com/x", "first result"),
         ("w2", "b.org", "https://www.b.org/y", "untitled"),
     ]
+
+
+def test_helper_model_output_never_reaches_the_user(client, auth, fake_llm, web, small_model, monkeypatch):
+    """Regression (week 5): the verifier's JSON was streamed at the end of web answers."""
+    from langchain_core.language_models import GenericFakeChatModel
+    from langchain_core.messages import AIMessage
+
+    import app.agent.llm as llm_module
+    from app.agent.llm import Verdict
+
+    async def chatty_verifier(question, answer, context_text):
+        helper = GenericFakeChatModel(messages=iter([AIMessage('{"verdict":"supported","unsupported_claims":[]}')]))
+        await helper.ainvoke("check")  # a real model call inside a graph node, like the real verifier
+        return Verdict(verdict="supported", unsupported_claims=[])
+
+    monkeypatch.setattr(llm_module, "verify_answer", chatty_verifier)
+    fake_llm.answers = ["This page doesn't say.", "Released in 2025 [w1]."]
+    pid = page(client, auth)
+    tid = dict(ask(client, auth, pid, "When was pgvector 0.8 released?"))["done"]["thread_id"]
+    ev = resume(client, auth, pid, tid, "approve")
+    assert "".join(d["text"] for n, d in ev if n == "token") == "Released in 2025 [w1]."
+    assert dict(ev)["done"]["verdict"] == "supported"

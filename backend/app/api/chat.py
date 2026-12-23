@@ -20,7 +20,7 @@ from langgraph.types import Command
 from pydantic import BaseModel, Field
 
 from app import observability
-from app.agent.graph import RateLimitedError, get_graph
+from app.agent.graph import STREAM_TAG, RateLimitedError, get_graph
 from app.agent.llm import chunk_text
 from app.agent.prompts import PROMPT_VERSION
 from app.api.deps import verify_token
@@ -31,7 +31,6 @@ from app.tools.web_search import MAX_QUERY_CHARS
 
 log = logging.getLogger("askthepage.chat")
 router = APIRouter(prefix="/v1", tags=["chat"], dependencies=[Depends(verify_token)])
-STREAMED_NODES = {"answer", "direct_reply", "answer_web"}
 # one run per conversation at a time (a double-clicked "Search" must not search twice)
 _thread_locks: dict[str, asyncio.Lock] = {}
 
@@ -83,7 +82,7 @@ async def _run(graph_input: Any, config: dict, thread_id: str, trace_id: str | N
             if kind == "messages":
                 msg, meta = data
                 text = chunk_text(msg.content)  # Groq: str; Gemini fallback: list of content blocks
-                if text and meta.get("langgraph_node") in STREAMED_NODES:
+                if text and STREAM_TAG in (meta.get("tags") or []):  # answers only, never helper models
                     if ttft is None:
                         ttft = time.perf_counter() - t0
                     yield ServerSentEvent(event="token", data={"text": text})

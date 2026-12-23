@@ -143,9 +143,16 @@ def _status(message: str, node: str, wait_s: float | None = None) -> None:
     get_stream_writer()({"type": "status", "node": node, "message": message, "wait_s": wait_s})
 
 
+# Only model calls carrying this tag are streamed to the user. Helper models (verifier, router, rewrite)
+# run inside nodes too, and LangGraph streams every model call of a node: without the tag the
+# verifier's JSON leaked into web answers (week 5).
+STREAM_TAG = "askthepage:answer"
+
+
 async def _consume(model, messages, config: RunnableConfig) -> tuple[str, dict]:
     text, usage = "", {}
-    async for chunk in model.astream(messages, config):
+    tagged = {**config, "tags": [*(config.get("tags") or []), STREAM_TAG]}
+    async for chunk in model.astream(messages, tagged):
         text += llm_helpers.chunk_text(chunk.content)
         llm_helpers.add_usage(usage, getattr(chunk, "usage_metadata", None))
     return text, usage
@@ -386,9 +393,15 @@ async def answer_web(state: AgentState, config: RunnableConfig) -> dict:
     text, usage, model = await _stream_llm(
         llm_helpers.get_chat_model(get_settings().answer_model), msgs, config, "answer_web"
     )
+    return {"answer": text, "usage": usage, "model": model}
+
+
+async def verify_web(state: AgentState) -> dict:
+    """Check the web answer against the results it was given (no retry: one search per approval)."""
+    text, results = state.get("answer", ""), state.get("web_results", [])
     verdict, warnings = "skipped", []
     if get_settings().verify_answers and text.strip() and "web results don't say" not in text.lower():
-        _status("Checking the answer against the sources…", "answer_web")
+        _status("Checking the answer against the sources…", "verify_web")
         try:
             v = await llm_helpers.verify_answer(state["question"], text, format_web_results(results))
             verdict = v.verdict
@@ -402,7 +415,7 @@ async def answer_web(state: AgentState, config: RunnableConfig) -> dict:
         except Exception as e:
             log.warning("web answer verifier failed (%s); left unchecked", type(e).__name__)
             verdict = "unchecked"
-    return {"answer": text, "usage": usage, "model": model, "verdict": verdict, "warnings": warnings}
+    return {"verdict": verdict, "warnings": warnings}
 
 
 async def finalize_web(state: AgentState) -> dict:
@@ -455,6 +468,7 @@ def build_graph(checkpointer: Any):
     g.add_node("offer_search", offer_search)
     g.add_node("search_web", search_web)
     g.add_node("answer_web", answer_web)
+    g.add_node("verify_web", verify_web)
     g.add_node("finalize_web", finalize_web)
     g.add_edge(START, "guard")
     g.add_edge("guard", "route")
@@ -469,7 +483,8 @@ def build_graph(checkpointer: Any):
     g.add_edge("plan_search", "offer_search")
     g.add_conditional_edges("offer_search", _after_offer, {"search_web": "search_web", END: END})
     g.add_conditional_edges("search_web", _after_search, {"answer_web": "answer_web", "finalize_web": "finalize_web"})
-    g.add_edge("answer_web", "finalize_web")
+    g.add_edge("answer_web", "verify_web")
+    g.add_edge("verify_web", "finalize_web")
     g.add_edge("finalize_web", END)
     return g.compile(checkpointer=checkpointer)
 
