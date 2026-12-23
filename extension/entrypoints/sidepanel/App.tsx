@@ -31,6 +31,7 @@ import {
 } from '@/lib/page';
 import { fetchPdf, looksLikePdf, PdfDownloadError, pdfFilename, pdfPageOf } from '@/lib/pdf';
 import { cleanVideoTitle, fmtTime, seekVideo, timeOfSection, youtubeVideoId } from '@/lib/youtube';
+import { captureScreenshot } from '@/lib/screenshot';
 import { headingsOf, starters } from '@/lib/starters';
 import { useTheme } from '@/lib/theme';
 import { cn, glass } from '@/lib/utils';
@@ -136,6 +137,9 @@ export default function App() {
   const selectionId = selection?.status === 'ready' ? selection.pageId : null;
   const chatKey = selectionId ?? (page.kind === 'ready' ? page.pageId : null);
   const messages = chatKey ? (chats[chatKey] ?? []) : [];
+  // "Include a screenshot" for the next question: one question only, and never carried to another page
+  const [withScreenshot, setWithScreenshot] = useState(false);
+  useEffect(() => setWithScreenshot(false), [chatKey]);
 
   // ---------- backend + token
   const checkBackend = useCallback(async () => {
@@ -395,7 +399,15 @@ export default function App() {
     if (prev?.role !== 'user') return;
     setChats((c) => ({ ...c, [chatKey]: (c[chatKey] ?? []).filter((m) => m.id !== failed.id && m.id !== prev.id) }));
     const question = prev.text;
-    void ask(question, regenerate ? { fresh: true, regenerate: true } : {});
+    // a question asked with a screenshot is asked again with a new one (the page may have changed since)
+    const shot = prev.screenshot ? { screenshot: true } : {};
+    void ask(question, regenerate ? { fresh: true, regenerate: true, ...shot } : shot);
+  };
+  /** Send a new question (typed, a quick action or a suggestion), with a screenshot if it's switched on. */
+  const send = (question: string) => {
+    if (!chatKey || !tab || busy) return;
+    void ask(question, withScreenshot ? { screenshot: true } : {});
+    setWithScreenshot(false);
   };
   const updateLast = (key: string, patch: (m: Msg) => Msg) =>
     setChats((c) => {
@@ -407,8 +419,9 @@ export default function App() {
     });
 
   // fresh: skip the answer cache. regenerate: replace the conversation's last turn (the backend branches from
-  // the checkpoint before it, so memory never holds the question twice).
-  const ask = async (question: string, opts: { fresh?: boolean; regenerate?: boolean } = {}) => {
+  // the checkpoint before it, so memory never holds the question twice). screenshot: capture what's on screen in
+  // the page's tab now and send it with this question only (lib/screenshot.ts).
+  const ask = async (question: string, opts: { fresh?: boolean; regenerate?: boolean; screenshot?: boolean } = {}) => {
     if (!chatKey || !tab || busy) return;
     const key = chatKey;
     const forSelection = selectionId !== null;
@@ -419,20 +432,21 @@ export default function App() {
         ...(c[key] ?? []).map((m) =>
           m.approval?.status === 'pending' ? { ...m, approval: { ...m.approval, status: 'expired' as const } } : m,
         ),
-        { id: nextId++, role: 'user', text: question },
-        { id: nextId++, role: 'assistant', text: '', streaming: true, status: 'Thinking…' },
+        { id: nextId++, role: 'user', text: question, ...(opts.screenshot ? { screenshot: true } : {}) },
+        { id: nextId++, role: 'assistant', text: '', streaming: true, status: opts.screenshot ? 'Taking a screenshot…' : 'Thinking…' },
       ],
     }));
     setBusy(true);
     const ac = new AbortController();
     abortRef.current = ac;
 
-    const run = async (pageId: string, retried: boolean): Promise<void> => {
+    const run = async (pageId: string, retried: boolean, screenshot?: string): Promise<void> => {
       let needsRetry = false;
       await streamChat(
         {
           page_id: pageId,
           question,
+          ...(screenshot ? { screenshot } : {}),
           ...(threads[key] ? { thread_id: threads[key] } : {}),
           ...(opts.fresh ? { fresh: true } : {}),
           ...(opts.regenerate ? { regenerate: true } : {}),
@@ -487,13 +501,19 @@ export default function App() {
         updateLast(key, (m) => ({ ...m, status: forSelection ? 'Re-sending the selection…' : 'Re-reading the page…' }));
         const sel = selectionRef.current;
         const newId = forSelection && sel ? await sendSelection(sel) : await loadPage(tab, true);
-        if (newId) await run(newId, true);
+        if (newId) await run(newId, true, screenshot);
         else updateLast(key, (m) => ({ ...m, status: undefined, error: 'The page needs to be indexed again (see above).' }));
       }
     };
 
     try {
-      await run(key, false);
+      let screenshot: string | undefined;
+      if (opts.screenshot) {
+        screenshot = await captureScreenshot(tab.id);
+        if (ac.signal.aborted) throw new DOMException('Stopped', 'AbortError');
+        updateLast(key, (m) => ({ ...m, status: 'Thinking…' }));
+      }
+      await run(key, false, screenshot);
     } catch (e) {
       const aborted = e instanceof DOMException && e.name === 'AbortError';
       if (e instanceof UnauthorizedError) setHasToken(false);
@@ -864,14 +884,14 @@ export default function App() {
             suggestions={suggestions}
             title={selectionId ? 'Ask about the selected text' : undefined}
             disabled={busy}
-            onPick={(s) => void ask(s)}
+            onPick={send}
           />
         )}
 
         {messages.map((m) => (
           <MessageScrollerItem key={m.id} messageId={String(m.id)}>
             {m.role === 'user' ? (
-              <UserMessage text={m.text} />
+              <UserMessage text={m.text} screenshot={m.screenshot} />
             ) : (
               <AssistantMessage
                 msg={m}
@@ -897,7 +917,8 @@ export default function App() {
       <Composer
         value={input}
         onChange={setInput}
-        onSubmit={(q) => void ask(q)}
+        onSubmit={send}
+        screenshot={{ on: withScreenshot, onToggle: () => setWithScreenshot((v) => !v) }}
         onStop={() => abortRef.current?.abort()}
         busy={busy}
         disabled={!chatKey}
@@ -913,6 +934,8 @@ export default function App() {
         placeholder={
           selection?.status === 'loading'
             ? 'Preparing the text…'
+            : withScreenshot && chatKey
+              ? 'Ask about what’s on screen…'
             : selectionId
               ? selection?.pasted
                 ? 'Ask about the pasted text…'

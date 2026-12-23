@@ -73,5 +73,10 @@ export async function captureScreenshot(tabId: number): Promise<string> {
     if (e instanceof ScreenshotError) throw e;
     throw new ScreenshotError(captureErrorMessage(e));
   }
-  return shrink(raw);
+  try {
+    return await shrink(raw);
+  } catch (e) {
+    if (e instanceof ScreenshotError) throw e;
+    throw new ScreenshotError("Couldn't take a screenshot of this page."); // e.g. an image the browser can't decode
+  }
 }

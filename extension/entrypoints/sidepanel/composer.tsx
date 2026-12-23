@@ -4,6 +4,7 @@
 // at small sizes; shadcn's original "new-york" set).
 import {
   ArrowUpIcon,
+  CameraIcon,
   ClipboardIcon,
   Cross2Icon,
   FileTextIcon,
@@ -131,6 +132,8 @@ export function Composer(props: {
   onPasteLong?: (text: string) => void;
   /** Suggested questions: they rotate in the empty input's placeholder, and Tab fills the one shown in. */
   hints?: string[];
+  /** "Include a screenshot": on = the next question goes with a screenshot of what's on screen (one question only). */
+  screenshot?: { on: boolean; onToggle: () => void };
 }) {
   const ref = props.inputRef;
   const [menuIndex, setMenuIndex] = useState(0);
@@ -319,6 +322,30 @@ export function Composer(props: {
           <span className={cn('self-center text-[11px] tabular-nums', tooLong ? 'text-destructive' : 'text-muted-foreground')}>
             {props.value.length.toLocaleString()}/{MAX_QUESTION_CHARS.toLocaleString()}
           </span>
+        )}
+        {props.screenshot && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                onClick={props.screenshot.onToggle}
+                disabled={props.disabled || props.busy}
+                aria-pressed={props.screenshot.on}
+                aria-label="Include a screenshot"
+                className={cn(
+                  'grid size-8 shrink-0 place-items-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-40',
+                  props.screenshot.on
+                    ? 'bg-brand-soft text-brand ring-1 ring-brand/30'
+                    : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                )}
+              >
+                <CameraIcon className="size-4" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>
+              {props.screenshot.on ? 'Sending a screenshot with this question · click to cancel' : 'Include a screenshot (charts, images)'}
+            </TooltipContent>
+          </Tooltip>
         )}
         <Tooltip>
           <TooltipTrigger asChild>
