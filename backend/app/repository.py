@@ -58,6 +58,8 @@ class Repository(Protocol):
     async def add_usage(self, day: dt.date, model: str, texts: int, tokens: int) -> None: ...
     async def mark_exhausted(self, day: dt.date, model: str) -> None: ...
     async def delete_page(self, page_id: str) -> bool: ...
+    async def get_cached_answer(self, key: str, max_age_days: int) -> dict | None: ...
+    async def put_cached_answer(self, key: str, page_id: str, answer: dict) -> None: ...
 
 
 # Everything except `markdown` (up to ~1 MB): pages are read several times per question.
@@ -201,7 +203,26 @@ class PgRepository:
             return False
         async with get_pool().connection() as conn:
             row = await (await conn.execute("DELETE FROM pages WHERE id = %s RETURNING id", (page_id,))).fetchone()
-        return row is not None  # chunks go with it (ON DELETE CASCADE)
+        return row is not None  # chunks and cached answers go with it (ON DELETE CASCADE)
+
+    async def get_cached_answer(self, key: str, max_age_days: int) -> dict | None:
+        async with get_pool().connection() as conn:
+            row = await (
+                await conn.execute(
+                    "UPDATE answer_cache SET hits = hits + 1, last_hit_at = now() "
+                    "WHERE key = %s AND created_at > now() - make_interval(days => %s) RETURNING answer",
+                    (key, max_age_days),
+                )
+            ).fetchone()
+        return row["answer"] if row else None
+
+    async def put_cached_answer(self, key: str, page_id: str, answer: dict) -> None:
+        async with get_pool().connection() as conn:
+            await conn.execute(
+                "INSERT INTO answer_cache (key, page_id, answer) VALUES (%s, %s, %s) "
+                "ON CONFLICT (key) DO UPDATE SET answer = EXCLUDED.answer, created_at = now(), hits = 0",
+                (key, page_id, Jsonb(answer)),
+            )
 
     async def get_usage(self, day: dt.date) -> dict[str, UsageRow]:
         async with get_pool().connection() as conn:
@@ -273,7 +294,18 @@ class InMemoryRepository:
 
     async def delete_page(self, page_id):
         self.chunks.pop(page_id, None)
+        self.cache = {k: v for k, v in getattr(self, "cache", {}).items() if v[0] != page_id}
         return self.pages.pop(page_id, None) is not None
+
+    async def get_cached_answer(self, key, max_age_days):
+        hit = getattr(self, "cache", {}).get(key)
+        if not hit or (dt.datetime.now(dt.UTC) - hit[2]).days >= max_age_days:
+            return None
+        return hit[1]
+
+    async def put_cached_answer(self, key, page_id, answer):
+        self.cache = getattr(self, "cache", {})
+        self.cache[key] = (page_id, answer, dt.datetime.now(dt.UTC))
 
     async def get_usage(self, day):
         return {m: u for (d, m), u in self.usage.items() if d == day}
