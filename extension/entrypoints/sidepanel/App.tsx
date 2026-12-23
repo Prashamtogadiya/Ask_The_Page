@@ -793,7 +793,7 @@ export default function App() {
       <MessageScrollerProvider autoScroll key={chatKey ?? 'none'}>
         <MessageScroller className="flex-1">
           <MessageScrollerViewport aria-label="Conversation">
-            <MessageScrollerContent className="gap-5 px-4 py-4">
+            <MessageScrollerContent className="scene-text gap-5 px-4 py-4">
         {!selection && page.kind === 'needs_permission' && (
           <Notice
             title="Allow AskThePage to read pages"

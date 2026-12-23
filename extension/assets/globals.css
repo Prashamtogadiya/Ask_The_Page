@@ -83,35 +83,17 @@
 
 /* ---- Themes (data-theme on <html>, set by lib/theme.ts). Plain = :root above. Ember and Night also get
    .dark, so they start from the dark tokens and override. The animated scenes are drawn on a canvas. ---- */
-[data-theme="lagoon"] {
-  --background: oklch(0.95 0.035 195);
-  --foreground: oklch(0.24 0.04 220);
-  --card: oklch(1 0 0 / 0.6);
-  --card-foreground: oklch(0.24 0.04 220);
-  --popover: oklch(0.99 0.01 195 / 0.9);
-  --popover-foreground: oklch(0.24 0.04 220);
-  --primary: oklch(0.45 0.09 200);
-  --primary-foreground: oklch(0.99 0 0);
-  --secondary: oklch(0.45 0.06 200 / 0.08);
-  --secondary-foreground: oklch(0.24 0.04 220);
-  --muted: oklch(0.45 0.06 200 / 0.09);
-  --muted-foreground: oklch(0.44 0.04 215);
-  --accent: oklch(0.45 0.06 200 / 0.1);
-  --accent-foreground: oklch(0.24 0.04 220);
-  --border: oklch(0.4 0.06 200 / 0.15);
-  --input: oklch(0.4 0.06 200 / 0.18);
-  --ring: oklch(0.55 0.12 205 / 0.45);
-  --brand: oklch(0.55 0.12 205);
-  --brand-soft: oklch(0.55 0.12 205 / 0.13);
-  --glass-bg: oklch(1 0 0 / 0.55);
-  --glass-edge: oklch(1 0 0 / 0.85);
-  --glass-shadow: 0 1px 1px oklch(0.3 0.06 200 / 0.05), 0 10px 28px -14px oklch(0.35 0.08 200 / 0.32);
-  --shine: oklch(1 0 0 / 1);
-  --backdrop: #c9f1ee;
+[data-theme="sharks"] {
+  --halo: #f7f7f6; /* soft glow behind text, so it stays crisp over the moving art */
+  /* near-monochrome like the mosaic: Plain's neutral tokens, a paper-white backdrop, the grid is the texture */
+  --backdrop: #f7f7f6;
   --grain-opacity: 0;
+  --glass-bg: oklch(1 0 0 / 0.62);
+  --glass-edge: oklch(1 0 0 / 0.9);
 }
 
 [data-theme="meadow"] {
+  --halo: #fff3e6; /* soft glow behind text, so it stays crisp over the moving art */
   --background: oklch(0.97 0.02 75);
   --foreground: oklch(0.27 0.03 40);
   --card: oklch(1 0 0 / 0.62);
@@ -140,6 +122,7 @@
 }
 
 [data-theme="ember"] {
+  --halo: #0e0d0c; /* soft glow behind text, so it stays crisp over the moving art */
   --background: oklch(0.15 0.005 60);
   --foreground: oklch(0.95 0.01 70);
   --card: oklch(1 0 0 / 0.045);
@@ -165,6 +148,7 @@
 }
 
 [data-theme="night"] {
+  --halo: #11163a; /* soft glow behind text, so it stays crisp over the moving art */
   --background: oklch(0.22 0.06 275);
   --foreground: oklch(0.95 0.02 270);
   --card: oklch(1 0 0 / 0.05);
@@ -187,6 +171,11 @@
   --shine: oklch(0.88 0.07 260 / 0.75);
   --backdrop: #121638;
   --grain-opacity: 0;
+}
+
+/* text over an animated scene keeps a soft glow in the backdrop colour (Plain has no --halo: no effect) */
+@utility scene-text {
+  text-shadow: 0 0 3px var(--halo, transparent), 0 0 8px var(--halo, transparent), 0 0 14px var(--halo, transparent);
 }
 
 @utility glass {

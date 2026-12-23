@@ -20,7 +20,7 @@ describe('scenes', () => {
 
 describe('themes', () => {
   it('has a calm theme and four animated ones', () => {
-    expect(THEMES.map((t) => t.id)).toEqual(['plain', 'lagoon', 'meadow', 'ember', 'night']);
+    expect(THEMES.map((t) => t.id)).toEqual(['plain', 'sharks', 'meadow', 'ember', 'night']);
     expect(THEMES.filter((t) => t.scene).length).toBe(4);
     expect(THEMES.find((t) => t.id === 'plain')?.scene).toBeUndefined();
   });
@@ -29,6 +29,6 @@ describe('themes', () => {
     localStorage.setItem('askthepage-theme', 'night');
     expect(storedTheme()).toBe('night');
     localStorage.setItem('askthepage-theme', 'disco');
-    expect(['lagoon', 'plain']).toContain(storedTheme()); // default (plain if the OS asks for less motion)
+    expect(['sharks', 'plain']).toContain(storedTheme()); // default (plain if the OS asks for less motion)
   });
 });
