@@ -35,9 +35,9 @@ const html = renderToStaticMarkup(
                 context: { strategy: 'rag', chunks: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], tokens: 2900 } } }} />
       <UserMessage text="What is the current price of an Nvidia H100?" />
       <AssistantMessage onCite={() => {}} onFeedback={() => {}} onDecide={() => {}} msg={{ id: 10, role: 'assistant', text: "This page doesn't say. The excerpts cover model architecture and training costs.",
-        approval: { query: 'What is the current price of an Nvidia H100?', reason: 'page_doesnt_say', threadId: 't', status: 'pending' } }} />
+        approval: { kind: 'web_search', query: 'What is the current price of an Nvidia H100?', reason: 'page_doesnt_say', threadId: 't', status: 'pending' } }} />
       <AssistantMessage onCite={() => {}} onFeedback={() => {}} msg={{ id: 11, role: 'assistant', text: "This page doesn't say.",
-        approval: { query: 'x', reason: 'page_doesnt_say', threadId: 't', status: 'approved', searchedFor: 'Nvidia H100 GPU price' } }} />
+        approval: { kind: 'web_search', query: 'x', reason: 'page_doesnt_say', threadId: 't', status: 'approved', searchedFor: 'Nvidia H100 GPU price' } }} />
       <AssistantMessage onCite={() => {}} onFeedback={() => {}} msg={{ id: 12, role: 'assistant', web: true,
         text: 'A new H100 typically costs **$25,000–$40,000** [w2, w5].\n\n* **Used units:** $15,000–$28,000 [w5].\n* **Cloud rental:** about $2–$3 per GPU-hour [w3].',
         citations: [
@@ -47,6 +47,9 @@ const html = renderToStaticMarkup(
         ],
         done: { thread_id: 't', trace_id: 'abc', route: 'page_qa', verdict: 'supported', attempts: 0, latency_ms: 7300, retrieve_ms: 0, ttft_ms: 2100, tokens: { in: 2400, out: 160 }, model: 'gemini-3.5-flash-lite',
                 context: { strategy: 'web', chunks: [], tokens: 0 } } }} />
+      <UserMessage text="What does https://fastapi.tiangolo.com/tutorial/server-sent-events/ say about keep-alive?" />
+      <AssistantMessage onCite={() => {}} onFeedback={() => {}} onDecide={() => {}} msg={{ id: 13, role: 'assistant', text: '',
+        approval: { kind: 'fetch_link', query: '', url: 'https://fastapi.tiangolo.com/tutorial/server-sent-events/', reason: 'asked', threadId: 't', status: 'pending' } }} />
       <UserMessage text="give me time line of this war" />
       <AssistantMessage onCite={() => {}} onFeedback={() => {}} msg={{ id: 2, role: 'assistant', text: '', status: "Groq's free per-minute limit reached. Retrying automatically", statusUntil: Date.now() + 37000 }} />
       <AssistantMessage onCite={() => {}} onFeedback={() => {}} onRetry={() => {}} msg={{ id: 3, role: 'assistant', text: '', error: "Groq's free usage limit is reached.", errorCode: 'rate_limited', retryAfterS: 1565, retryAt: Date.now() + 1565000 }} />

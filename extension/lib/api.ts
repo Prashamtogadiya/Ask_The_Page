@@ -69,8 +69,9 @@ export interface Citation {
 
 /** The agent paused: it proposes a web search and waits for the user's decision. */
 export interface Approval {
-  kind: 'web_search';
-  query: string;
+  kind: 'web_search' | 'fetch_link';
+  query?: string; // web_search: the proposed query (editable)
+  url?: string; // fetch_link: the link to read (not editable)
   reason: 'asked' | 'page_doesnt_say';
   thread_id: string;
 }
@@ -78,7 +79,7 @@ export interface Approval {
 export interface DoneInfo {
   thread_id: string;
   trace_id: string | null;
-  route: 'page_qa' | 'summarize' | 'chitchat' | null;
+  route: 'page_qa' | 'summarize' | 'chitchat' | 'web' | 'link' | null;
   verdict: 'supported' | 'partial' | 'unsupported' | 'skipped' | 'unchecked' | null;
   attempts: number;
   latency_ms: number;

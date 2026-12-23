@@ -419,7 +419,14 @@ export default function App() {
             updateLast(key, (m) => ({
               ...m,
               status: undefined,
-              approval: { query: a.query, reason: a.reason, threadId: a.thread_id, status: 'pending' },
+              approval: {
+                kind: a.kind,
+                query: a.query ?? '',
+                url: a.url,
+                reason: a.reason,
+                threadId: a.thread_id,
+                status: 'pending',
+              },
             })),
           onWarning: (w) => updateLast(key, (m) => ({ ...m, warnings: [...(m.warnings ?? []), w] })),
           onDone: (d) => {
@@ -489,7 +496,17 @@ export default function App() {
     if (action === 'approve') {
       setChats((c) => ({
         ...c,
-        [key]: [...(c[key] ?? []), { id: nextId++, role: 'assistant', text: '', streaming: true, web: true, status: 'Searching the web…' }],
+        [key]: [
+          ...(c[key] ?? []),
+          {
+            id: nextId++,
+            role: 'assistant',
+            text: '',
+            streaming: true,
+            web: true,
+            status: appr.kind === 'fetch_link' ? 'Reading the link…' : 'Searching the web…',
+          },
+        ],
       }));
     }
     setBusy(true);
@@ -499,7 +516,7 @@ export default function App() {
     const onWeb = (patch: (m: Msg) => Msg) => action === 'approve' && updateLast(key, patch);
     try {
       await resumeChat(
-        { page_id: key, thread_id: appr.threadId, action, query },
+        { page_id: key, thread_id: appr.threadId, action, ...(appr.kind === 'web_search' ? { query } : {}) },
         {
           onStatus: (s, waitS) =>
             onWeb((m) => ({ ...m, status: s, statusUntil: waitS ? Date.now() + waitS * 1000 : undefined })),

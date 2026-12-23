@@ -208,7 +208,9 @@ export interface Msg {
   feedback?: 0 | 1;
   /** The agent proposed a web search and is waiting (or was waiting) for the user's decision. */
   approval?: {
+    kind: 'web_search' | 'fetch_link';
     query: string;
+    url?: string;
     reason: 'asked' | 'page_doesnt_say';
     threadId: string;
     status: 'pending' | 'sending' | 'approved' | 'rejected' | 'expired';
@@ -239,7 +241,7 @@ function plainAnswer(text: string): string {
 function strategyLabel(d: DoneInfo): string {
   const n = d.context.chunks.length;
   const kind: Record<string, string> = { rag: 'semantic search', hybrid: 'hybrid search', keyword: 'keyword search', summary: 'whole-page overview' };
-  if (d.context.strategy === 'web') return 'web search';
+  if (d.context.strategy === 'web') return d.route === 'link' ? 'linked page' : 'web search';
   if (d.context.strategy === 'stuff') return 'whole page';
   if (d.context.strategy === 'none') return 'no page lookup';
   const [base, reranked] = d.context.strategy.split('+');
@@ -340,13 +342,18 @@ function ApprovalCard(props: {
   const a = props.approval;
   const [query, setQuery] = useState(a.query);
   const q = query.trim();
+  const isLink = a.kind === 'fetch_link';
   if (a.status !== 'pending' && a.status !== 'sending') {
     const text =
       a.status === 'approved'
-        ? `Searched the web for “${a.searchedFor ?? a.query}”.`
+        ? isLink
+          ? `Read ${hostOf(a.url)}.`
+          : `Searched the web for “${a.searchedFor ?? a.query}”.`
         : a.status === 'rejected'
-          ? 'Web search skipped.'
-          : 'This search offer expired (a newer question was asked).';
+          ? isLink
+            ? 'Link not read.'
+            : 'Web search skipped.'
+          : 'This offer expired (a newer question was asked).';
     return (
       <div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
         <Globe className="size-3.5" />
@@ -355,6 +362,29 @@ function ApprovalCard(props: {
     );
   }
   const busy = a.status === 'sending' || !props.onDecide;
+  if (isLink) {
+    return (
+      <div className="mt-3 rounded-lg border bg-card p-3 shadow-xs">
+        <div className="flex items-center gap-2 text-sm font-medium">
+          <Globe className="size-4 text-brand" />
+          Read this link?
+        </div>
+        <p className="mt-1 text-xs text-muted-foreground">
+          The page is downloaded by your local backend and answered from. Links to private or local addresses are never read.
+        </p>
+        <div className="mt-2 rounded-md border bg-muted/50 px-2.5 py-1.5 font-mono text-xs break-all">{a.url}</div>
+        <div className="mt-2.5 flex gap-2">
+          <Button size="sm" disabled={busy} className="flex-1" onClick={() => props.onDecide?.('approve', '')}>
+            <ExternalLink />
+            {a.status === 'sending' ? 'Reading…' : 'Read link'}
+          </Button>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => props.onDecide?.('reject', '')}>
+            Not now
+          </Button>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="mt-3 rounded-lg border bg-card p-3 shadow-xs">
       <div className="flex items-center gap-2 text-sm font-medium">
@@ -633,8 +663,9 @@ export function AssistantMessage(props: {
       )}
       {msg.done && msg.text && (
         <div className="mt-1.5 text-[11.5px] text-muted-foreground/80">
-          {((msg.done.ttft_ms ?? 0) / 1000).toFixed(1)}s to first word · {(msg.done.latency_ms / 1000).toFixed(1)}s total ·{' '}
-          {strategyLabel(msg.done)} · {msg.done.tokens.in?.toLocaleString() ?? '?'}→{msg.done.tokens.out ?? '?'} tokens
+          {msg.done.tokens.in == null
+            ? `${(msg.done.latency_ms / 1000).toFixed(1)}s` // no model ran (e.g. a refused link)
+            : `${((msg.done.ttft_ms ?? 0) / 1000).toFixed(1)}s to first word · ${(msg.done.latency_ms / 1000).toFixed(1)}s total · ${strategyLabel(msg.done)} · ${msg.done.tokens.in.toLocaleString()}→${msg.done.tokens.out ?? '?'} tokens`}
           {verdictLabel(msg.done) ? ` · ${verdictLabel(msg.done)}` : ''}
           {msg.done.model?.startsWith('gemini') ? ' · answered by Gemini (Groq limit reached)' : ''}
         </div>
