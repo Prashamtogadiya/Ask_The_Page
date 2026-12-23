@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { seeded } from '@/lib/scenes/engine';
-import { jellyfish, koiPond, shark, sharks, whales } from '@/lib/scenes/mosaic';
+import { jelly, jellyfish, koiPond, shark, sharks, whales } from '@/lib/scenes/mosaic';
 import { storedTheme, THEMES } from '@/lib/theme';
 
 describe('scenes', () => {
@@ -91,8 +91,8 @@ describe('themes', () => {
         if (hit) overlapping++;
       }
     }
-    expect(overlapping / frames).toBeLessThan(0.06); // ~78% without avoidance
-  });
+    expect(overlapping / frames).toBeLessThan(0.04); // ~78% without avoidance; ~1–2% measured
+  }, 120_000); // a few simulated minutes
 
   it('animals may poke past an edge but never leave the page', () => {
     type A = { head: { x: number; y: number }; halfWidth?: number; spine?: { x: number; y: number }[] };
@@ -114,5 +114,55 @@ describe('themes', () => {
         }
       }
     }
+  }, 120_000); // a few simulated minutes
+
+  it('a body never folds onto itself, even turning hard', () => {
+    type P = { x: number; y: number };
+    type S = { spine: P[]; halfWidth: number; head: P; length: number; pod: unknown };
+    for (const make of [sharks, koiPond, whales]) {
+      for (const seed of [1, 2]) {
+        const w = { w: 400, h: 760, t: 0, rand: seeded(seed), dpr: 1, calm: 0 };
+        const actors = make().populate(w);
+        const animals = actors.filter((a) => 'pod' in a && (a as unknown as S).pod) as unknown as S[];
+        expect(animals.length).toBeGreaterThan(1);
+        const inside = (p: P) => p.x > 0 && p.x < w.w && p.y > 0 && p.y < w.h;
+        for (let f = 0; f < 20 * 90; f++) {
+          w.t += 0.05;
+          for (const a of actors) a.update(0.05, w);
+          for (const a of animals) {
+            // parts of the body that aren't neighbours stay more than a body's width apart (where you can see them)
+            for (let i = 0; i < a.spine.length; i++)
+              for (let j = i + 3; j < a.spine.length; j++) {
+                const p = a.spine[i]!;
+                const q = a.spine[j]!;
+                if (inside(p) && inside(q)) expect(Math.hypot(p.x - q.x, p.y - q.y)).toBeGreaterThan(a.halfWidth * 2);
+              }
+            // and on the page, the tightest turn still leaves head and tail well apart
+            const tail = a.spine[a.spine.length - 1]!;
+            if (inside(a.head) && f > 20) expect(Math.hypot(a.head.x - tail.x, a.head.y - tail.y)).toBeGreaterThan(a.length * 0.6);
+          }
+        }
+      }
+    }
+  }, 120_000); // a few simulated minutes
+
+  it("a jelly's bell keeps its shape as it turns and moves", () => {
+    let tiles = 0;
+    const ctx = new Proxy({} as Record<string, unknown>, {
+      get: (_t, k) => (k === 'fillRect' ? () => void tiles++ : k === 'measureText' ? () => ({ width: 5 }) : () => {}),
+      set: () => true,
+    }) as unknown as CanvasRenderingContext2D;
+    const counts: number[] = [];
+    for (const dpr of [1, 1.25, 2])
+      for (let deg = 0; deg < 360; deg += 15)
+        for (const dx of [0, 2.9, 6.1]) {
+          const w = { w: 400, h: 760, t: 0, rand: seeded(5), dpr, calm: 0 };
+          tiles = 0;
+          jelly(w, { x: 200 + dx, y: 300 + dx * 0.7, heading: (deg * Math.PI) / 180, size: 46 }).draw(ctx, w);
+          counts.push(tiles);
+        }
+    const mean = counts.reduce((a, b) => a + b, 0) / counts.length;
+    expect(mean).toBeGreaterThan(20); // a dome is a few dozen tiles
+    for (const c of counts) expect(Math.abs(c - mean) / mean).toBeLessThan(0.2); // the same size at every angle and offset
   });
 });
