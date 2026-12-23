@@ -31,6 +31,7 @@ from app.repository import InMemoryRepository, set_repository  # noqa: E402
 HOST, PORT = "127.0.0.1", 8787
 TOKEN = "e2e-test-token-0123456789"
 ANSWER = "The Pro plan costs $12 per month [c0]."
+VISION_ANSWER = "In the screenshot, the Pro plan costs $12 per month [c0]."
 
 
 class BagOfWordsEmbedder:
@@ -52,7 +53,27 @@ class BagOfWordsEmbedder:
         return self._vec(text)
 
 
+class FakeVisionModel(GenericFakeChatModel):
+    """Answers only when a real screenshot reached it: a JPEG data URL of some size in the question's message."""
+
+    def _check(self, messages) -> None:
+        parts = messages[-1].content if isinstance(messages[-1].content, list) else []
+        images = [p["image_url"]["url"] for p in parts if isinstance(p, dict) and p.get("type") == "image_url"]
+        if len(images) != 1 or not images[0].startswith("data:image/jpeg;base64,") or len(images[0]) < 2000:
+            raise ValueError("no screenshot reached the vision model")
+
+    def _stream(self, messages, stop=None, run_manager=None, **kwargs):
+        self._check(messages)
+        yield from super()._stream(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        self._check(messages)
+        return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+
 def fake_chat(model=None):
+    if model == get_settings().vision_model:
+        return FakeVisionModel(messages=iter([AIMessage(content=VISION_ANSWER)]))
     return GenericFakeChatModel(messages=iter([AIMessage(content=ANSWER)]))
 
 
