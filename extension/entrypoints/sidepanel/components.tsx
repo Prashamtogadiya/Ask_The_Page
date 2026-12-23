@@ -581,6 +581,7 @@ export function AssistantMessage(props: {
   onCite: (chunkNo: number) => void;
   onFeedback: (value: 0 | 1) => void;
   onRetry?: () => void;
+  onFresh?: () => void; // ask again without the answer cache
   onDecide?: (action: 'approve' | 'reject', query: string) => void;
   pageUrl?: string; // links to this site (and to cited sources) stay clickable
 }) {
@@ -680,6 +681,16 @@ export function AssistantMessage(props: {
               </CollapsibleTrigger>
             )}
             <span className="flex-1" />
+            {msg.done?.cached && props.onFresh && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="Fresh answer" onClick={props.onFresh}>
+                    <RotateCw />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Answered from cache · get a fresh answer</TooltipContent>
+              </Tooltip>
+            )}
             {msg.done?.trace_id && (
               <>
                 <Tooltip>
@@ -760,7 +771,9 @@ export function AssistantMessage(props: {
       )}
       {msg.done && msg.text && (
         <div className="mt-1.5 text-[11.5px] text-muted-foreground/80">
-          {msg.done.tokens.in == null
+          {msg.done.cached
+            ? `from cache · ${(msg.done.latency_ms / 1000).toFixed(1)}s · ${strategyLabel(msg.done)} · no model call`
+            : msg.done.tokens.in == null
             ? `${(msg.done.latency_ms / 1000).toFixed(1)}s` // no model ran (e.g. a refused link)
             : `${((msg.done.ttft_ms ?? 0) / 1000).toFixed(1)}s to first word · ${(msg.done.latency_ms / 1000).toFixed(1)}s total · ${strategyLabel(msg.done)} · ${msg.done.tokens.in.toLocaleString()}→${msg.done.tokens.out ?? '?'} tokens`}
           {verdictLabel(msg.done) ? ` · ${verdictLabel(msg.done)}` : ''}

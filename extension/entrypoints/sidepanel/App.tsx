@@ -365,8 +365,8 @@ export default function App() {
   // ---------- chat
   const lastQuestionId = [...messages].reverse().find((m) => m.role === 'user')?.id;
 
-  /** Retry a failed answer: drop the failed question/answer pair and ask the same question again. */
-  const retry = (failed: Msg) => {
+  /** Retry a failed answer (or refresh a cached one): drop the question/answer pair and ask again. */
+  const retry = (failed: Msg, fresh = false) => {
     if (!chatKey) return;
     const list = chats[chatKey] ?? [];
     const i = list.findIndex((m) => m.id === failed.id);
@@ -374,7 +374,8 @@ export default function App() {
     if (prev?.role !== 'user') return;
     setChats((c) => ({ ...c, [chatKey]: (c[chatKey] ?? []).filter((m) => m.id !== failed.id && m.id !== prev.id) }));
     const question = prev.text;
-    void ask(question);
+    // a cached answer is always the first question of its conversation: refresh it in a new one
+    void ask(question, fresh ? { fresh: true, newThread: true } : {});
   };
   const updateLast = (key: string, patch: (m: Msg) => Msg) =>
     setChats((c) => {
@@ -385,7 +386,9 @@ export default function App() {
       return { ...c, [key]: list };
     });
 
-  const ask = async (question: string) => {
+  // fresh: skip the answer cache. newThread: start a new conversation (React state updates aren't immediate,
+  // so this can't rely on clearing `threads` just before calling ask).
+  const ask = async (question: string, opts: { fresh?: boolean; newThread?: boolean } = {}) => {
     if (!chatKey || !tab || busy) return;
     const key = chatKey;
     const forSelection = selectionId !== null;
@@ -408,7 +411,12 @@ export default function App() {
     const run = async (pageId: string, retried: boolean): Promise<void> => {
       let needsRetry = false;
       await streamChat(
-        { page_id: pageId, question, ...(threads[key] ? { thread_id: threads[key] } : {}) },
+        {
+          page_id: pageId,
+          question,
+          ...(threads[key] && !opts.newThread ? { thread_id: threads[key] } : {}),
+          ...(opts.fresh ? { fresh: true } : {}),
+        },
         {
           onStatus: (s, waitS) =>
             updateLast(key, (m) => ({ ...m, status: s, statusUntil: waitS ? Date.now() + waitS * 1000 : undefined })),
@@ -813,6 +821,7 @@ export default function App() {
                 onCite={(n) => void showCitation(m, n)}
                 onFeedback={(v) => void giveFeedback(m, v)}
                 onRetry={m.error && !busy && !m.web ? () => retry(m) : undefined}
+                onFresh={m.done?.cached && !busy ? () => retry(m, true) : undefined}
                 onDecide={!busy && m.approval?.status === 'pending' ? (a, q) => void decide(m, a, q) : undefined}
                 pageUrl={page.kind === 'ready' ? page.url : tab?.url}
               />

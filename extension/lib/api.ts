@@ -89,6 +89,7 @@ export interface DoneInfo {
   context: { strategy: string; chunks: number[]; tokens: number; search_query?: string }; // e.g. 'hybrid+rerank'
   model: string;
   awaiting_approval?: boolean;
+  cached?: boolean; // served from the answer cache (no model call)
   web_decision?: 'approved' | 'rejected' | null;
 }
 
@@ -236,7 +237,7 @@ export interface ChatHandlers {
 
 /** POST /v1/chat and parse the Server-Sent Events stream (EventSource can't do POST). */
 export const streamChat = (
-  body: { page_id: string; question: string; thread_id?: string },
+  body: { page_id: string; question: string; thread_id?: string; fresh?: boolean },
   handlers: ChatHandlers,
   signal: AbortSignal,
 ) => streamSse('/v1/chat', body, handlers, signal);
