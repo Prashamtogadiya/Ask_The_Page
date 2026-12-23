@@ -49,23 +49,32 @@ Gemini 001 is the strongest first stage, which supports the fallback order 001 �
 With 001 alone, hybrid scored below pure vector (0.85 vs 0.91 MRR). BM25 adds noise to a strong embedding model.
 Reranking makes all three equal, so the embedding choice matters mainly when Jina rerank is unavailable.
 
-## Answer quality (first 23 of 34 questions; the rest hit Groq's free daily token cap)
+## Answer quality (all 34 questions, 2026-12-23)
+
+Config: prompt `w4-format-v1`, chunker v3, `gpt-oss-120b` answers, `gpt-oss-20b` verifier, hybrid + rerank,
+3,000-token budget. The fallback is off, so every answer is Groq's. The judge is Gemini 3.5 Flash-Lite (a different provider).
 
 | Metric | Result |
 |---|---|
-| Correct (Gemini judge, a different provider from the Groq answer model) | 20/20 (100%) |
-| Faithful to the excerpts (judge) | 19/20 (95%); 1 partial: a neighbouring chunk cited |
-| Abstains on unanswerable questions | 3/3 |
-| False abstentions | 0/20 |
-| Gold chunk reached the prompt | 20/20 |
-| Answer cites the gold chunk | 18/20 (90%) |
+| Correct (judge) | **28/28 (100%)** |
+| Faithful to the excerpts (judge) | **28/28 (100%)** |
+| Abstains on unanswerable questions | **6/6** |
+| False abstentions | 0/28 |
+| Gold chunk reached the prompt | 28/28 |
+| Answer cites the gold chunk | 27/28 (96%)* |
+| Verifier verdicts | 22 supported, 12 skipped (whole-page answers or abstentions) |
+| Input tokens per answer (median) | 3,576 |
+
+\* The one miss was a parser bug, not a model error. The model cited `[C5]` (capital C) and the parser only accepted `c`.
+Fixed on both sides with regression tests, so the same answer now counts.
+
+Earlier partial run (2026-12-22, prompt v3, 23 questions): 20/20 correct, 19/20 faithful, 3/3 abstentions.
 
 Caveats:
-- A small set (one question ≈ 4–5 points).
+- A small set (one question ≈ 3.5 points). A clean sweep here says "no known failures", not "perfect".
 - The questions are synthetic (drafted automatically) and still need a human review.
-- The judge isn't calibrated yet: compare it with your own grades in `*_judge_calibration.csv`.
-- Latency from this run is not meaningful, because it includes rate-limit waits.
+- The judge isn't calibrated yet: grade ~10 rows of `2026-12-23_judge_calibration.csv` to measure agreement.
+- Latency here (p50 20 s) includes waiting out Groq per-minute limits, because the fallback is off. It's not the panel's latency.
 
 Pending:
-- The 11 remaining questions (after Groq's daily reset).
-- Judge calibration.
+- Judge calibration (human grades).
