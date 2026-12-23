@@ -4,7 +4,7 @@
                            ├─ page_qa / summarize → retrieve → answer → verify ─┬→ finalize → remember → END
                            │                 ▲                                  │
                            │                 └── unsupported & first attempt ───┘  (wider, hybrid search)
-                           ├─ visual (a screenshot came with the question) → retrieve → vision_answer → finalize
+                           ├─ visual (images came with the question) → retrieve → vision_answer → finalize
                            └─ web / link (asked, or the page didn't say) → approval ⏸ → … → finalize_web → remember
 
 Conversation memory: `messages` (question/answer pairs) is persisted per thread_id by the checkpointer
@@ -68,29 +68,34 @@ def groq_skip_remaining() -> float:
     return max(0.0, _groq_skip_until - time.monotonic())
 
 
-# Screenshots sent with a question, by thread id, for the duration of that run only. Kept out of the graph state
-# on purpose: the checkpointer stores state in Postgres for conversation memory, and a screenshot of whatever was
-# on screen must not be kept (privacy), nor bloat every checkpoint (~0.5 MB each). One run per thread at a time
-# (the chat endpoint holds a lock), so the thread id is a safe key.
-_screenshots: dict[str, str] = {}
+# Images sent with a question, by thread id, for the duration of that run only. Kept out of the graph state on
+# purpose: the checkpointer stores state in Postgres for conversation memory, and the user's images must not be
+# kept (privacy), nor bloat every checkpoint (~0.5 MB each). One run per thread at a time (the chat endpoint holds
+# a lock), so the thread id is a safe key.
+_images: dict[str, list[str]] = {}
 
 
-def attach_screenshot(thread_id: str, data_url: str) -> None:
-    _screenshots[thread_id] = data_url
+def attach_images(thread_id: str, data_urls: list[str]) -> None:
+    _images[thread_id] = list(data_urls)
 
 
-def detach_screenshot(thread_id: str) -> None:
-    _screenshots.pop(thread_id, None)
+def detach_images(thread_id: str) -> None:
+    _images.pop(thread_id, None)
 
 
-def _screenshot(config: RunnableConfig) -> str | None:
-    return _screenshots.get((config.get("configurable") or {}).get("thread_id", ""))
+def _attached(config: RunnableConfig) -> list[str]:
+    return _images.get((config.get("configurable") or {}).get("thread_id", ""), [])
 
 
 class RateLimitedError(RuntimeError):
     def __init__(self, retry_after: float) -> None:
         super().__init__(f"Groq rate limit; retry after {retry_after:.0f}s")
         self.retry_after = retry_after
+
+
+class RequestTooLargeError(RuntimeError):
+    """Groq refused the request as too large for the model's per-minute token limit (HTTP 413), e.g. a question
+    with three images and a long conversation, and no fallback model could answer it instead."""
 
 
 class AgentState(TypedDict, total=False):
@@ -214,7 +219,13 @@ async def _stream_llm(
         try:
             text, usage = await _consume(model, messages, config)
             return text, usage, name
-        except groq.RateLimitError as e:
+        except groq.APIStatusError as e:
+            if e.status_code == 413:  # too large for the per-minute limit at any time: waiting can't help
+                if llm_helpers.fallback_available():
+                    return await _stream_fallback(messages, config, node, 0.0, e, too_large=True)
+                raise RequestTooLargeError(str(e)[:200]) from e
+            if not isinstance(e, groq.RateLimitError):
+                raise
             header = e.response.headers.get("retry-after") if e.response is not None else None
             wait = float(header) if header else 10.0
             last = attempt == MAX_RATE_LIMIT_WAITS
@@ -229,14 +240,22 @@ async def _stream_llm(
     raise RuntimeError("unreachable")
 
 
-async def _stream_fallback(messages, config: RunnableConfig, node: str, groq_wait: float, cause: Exception | None):
+async def _stream_fallback(
+    messages, config: RunnableConfig, node: str, groq_wait: float, cause: Exception | None, too_large: bool = False
+):
     s = get_settings()
-    log.warning("Groq rate-limited (retry after %.0fs) → answering with %s", groq_wait, s.fallback_model)
-    _status("Groq's free limit is reached, so Gemini is answering instead", node)
+    if too_large:
+        log.warning("request too large for Groq's per-minute limit → answering with %s", s.fallback_model)
+        _status("Too much for Groq's free limit at once, so Gemini is answering instead", node)
+    else:
+        log.warning("Groq rate-limited (retry after %.0fs) → answering with %s", groq_wait, s.fallback_model)
+        _status("Groq's free limit is reached, so Gemini is answering instead", node)
     try:
         text, usage = await _consume(llm_helpers.get_fallback_model(), messages, config)
-    except Exception as e:  # Gemini's own free limit, network…: report Groq's wait, as before
+    except Exception as e:  # Gemini's own free limit, network…: report Groq's refusal, as before
         log.warning("fallback model failed too (%s: %s)", type(e).__name__, str(e)[:200])
+        if too_large:
+            raise RequestTooLargeError(str(cause)[:200]) from cause
         raise RateLimitedError(groq_wait) from cause
     return text, usage, s.fallback_model
 
@@ -331,18 +350,18 @@ async def guard(state: AgentState) -> dict:
 async def route(state: AgentState, config: RunnableConfig) -> dict:
     q, history = state["question"], state.get("messages", [])
     decision, source = rule_route(q), "rules"
-    shot = _screenshot(config) is not None
+    shot = bool(_attached(config))
     if decision == "link" and _same_page(first_url(q) or "", _page(state).url):
         decision = "page_qa"  # a link to the page that's already open: answer from it
     if decision == "web" and shot and not web_search_available():
-        decision = "page_qa"  # no web search here: answer from the screenshot instead
+        decision = "page_qa"  # no web search here: answer from the images instead
     if shot and decision not in ("chitchat", "web", "link"):
-        # the user chose to send what's on screen: answer from it. A "thanks" needs no picture, and an explicit
+        # the user attached images: answer from them. A "thanks" needs no picture, and an explicit
         # "search the web for…" or another page's link is a different request: those go their own way.
-        return {"route": "visual", "route_source": "screenshot"}
+        return {"route": "visual", "route_source": "images"}
     warnings = []
     if shot and decision in ("web", "link"):
-        warnings.append(SCREENSHOT_UNUSED)
+        warnings.append(IMAGES_UNUSED)
     if decision is None:
         try:
             decision, source = await llm_helpers.classify_route(q, history), "llm"
@@ -357,7 +376,7 @@ async def route(state: AgentState, config: RunnableConfig) -> dict:
     return {"route": decision, "route_source": source, **({"warnings": warnings} if warnings else {})}
 
 
-SCREENSHOT_UNUSED = {"type": "screenshot_unused", "message": "The screenshot isn't used for web searches or links."}
+IMAGES_UNUSED = {"type": "images_unused", "message": "Attached images aren't used for web searches or links."}
 WEB_UNAVAILABLE = {"type": "web_unavailable", "message": "Web search isn't set up, so this answer uses the page only."}
 
 
@@ -365,7 +384,14 @@ def _same_page(a: str, b: str) -> bool:
     return bool(a) and a.split("#")[0].rstrip("/") == b.split("#")[0].rstrip("/")
 
 
-async def retrieve(state: AgentState) -> dict:
+def vision_text_budget(images: int) -> int:
+    """Page text that goes with `images` images: the full vision share with one, less for each further image
+    (three images are already 6,144 tokens), never below a few excerpts."""
+    full = get_settings().vision_context_tokens
+    return max(min(300, full), full - 450 * (max(images, 1) - 1))
+
+
+async def retrieve(state: AgentState, config: RunnableConfig) -> dict:
     page = _page(state)
     retry = state.get("attempts", 0) > 0
     query = state.get("search_query") or state["question"]
@@ -384,8 +410,8 @@ async def retrieve(state: AgentState) -> dict:
     ctx = await build_context(page, query, mode=mode, top_k=30 if retry else 20)
     picked, tokens = ctx.chunks, ctx.tokens
     if state["route"] == "visual":
-        # the screenshot takes 2,048 tokens of the 8K/minute budget: keep the best excerpts that fit the rest
-        budget, picked, tokens = get_settings().vision_context_tokens, [], 0
+        # each image takes 2,048 tokens of the 8K/minute budget: keep the best excerpts that fit the rest
+        budget, picked, tokens = vision_text_budget(len(_attached(config))), [], 0
         for c in ctx.chunks:
             if tokens + c.token_count <= budget:
                 picked.append(c)
@@ -421,20 +447,20 @@ async def answer(state: AgentState, config: RunnableConfig) -> dict:
 
 
 async def vision_answer(state: AgentState, config: RunnableConfig) -> dict:
-    """Answer from the screenshot plus a few page excerpts, with the vision model. Not verified afterwards: the
-    checker reads text only, so it would call every fact taken from the picture unsupported."""
+    """Answer from the attached images plus a few page excerpts, with the vision model. Not verified afterwards:
+    the checker reads text only, so it would call every fact taken from a picture unsupported."""
     s = get_settings()
     page = _page(state)
-    image = _screenshot(config)
-    if image is None:  # can't happen through the API (the route needs one); keep the node safe anyway
-        raise RuntimeError("visual route without a screenshot")
-    _status("Looking at the screenshot…", "vision_answer")
+    images = _attached(config)
+    if not images:  # can't happen through the API (the route needs them); keep the node safe anyway
+        raise RuntimeError("visual route without images")
+    _status("Looking at the image…" if len(images) == 1 else f"Looking at the {len(images)} images…", "vision_answer")
     msgs = build_vision_messages(
         url=page.url,
         title=page.title,
         chunks=[ChunkRecord(**c) for c in state["chunks"]],
         question=state["question"],
-        image_url=image,
+        image_urls=images,
         history=_memory(state),
     )
     text, usage, model = await _stream_llm(
