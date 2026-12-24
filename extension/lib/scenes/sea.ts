@@ -205,9 +205,9 @@ export class Snow implements Actor {
   draw(ctx: CanvasRenderingContext2D, w: World) {
     const d = SNOW[this.depth];
     ctx.save();
-    const dc = glyphMode(ctx, w, d.weight);
+    glyphMode(ctx, w, d.weight);
     ctx.fillStyle = rgba(this.color, d.alpha);
-    glyphAt(ctx, w, dc, this.x, this.y, this.ch);
+    ctx.fillText(this.ch, Math.round(this.x * w.dpr), Math.round(this.y * w.dpr)); // glides, a device pixel at a time
     ctx.restore();
   }
 }

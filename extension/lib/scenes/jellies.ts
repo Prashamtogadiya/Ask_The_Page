@@ -297,6 +297,7 @@ export class Jelly implements Actor {
   private cooldown = 0;
   private boost = 0; // a brief brightening (a question's ripple passing)
   private heard = -1; // the last ripple it reacted to (its event time)
+  private grid: CellGrid | null = null; // this frame's tiles (they travel with the jelly)
   /** The other jellies at its depth, to keep a little apart (set by the scene). */
   others: Jelly[] = [];
 
@@ -434,11 +435,14 @@ export class Jelly implements Actor {
     const g = (far ? 0.1 : 0.15) + 0.12 * c + 0.07 * mood + 0.22 * this.boost;
     glow(ctx, cx, cy, Math.max(R, H) * (this.kind === 'comb' ? 2.2 : 1.9), this.spec.glow, g);
     const look = this.spec.look;
-    const grid = new CellGrid(w, look.ramps.length);
+    // the tiles travel with the jelly (see CellGrid): the whole jelly moves as one piece, each tile keeping its look
+    const grid = new CellGrid(w, look.ramps.length, { x: this.x, y: this.y });
+    this.grid = grid;
     const dc = devCell(w);
-    // the dither belongs to the tile (as for the swimmers): a tile's look changes only when what's under it does
-    const noiseAt = (wx: number, wy: number) =>
-      hash2(Math.floor((wx * w.dpr) / dc) * 3 + this.seed * 131, Math.floor((wy * w.dpr) / dc) * 5);
+    const noiseAt = (wx: number, wy: number) => {
+      const { gx, gy } = grid.at(wx, wy);
+      return hash2(gx * 3 + this.seed * 131, gy * 5);
+    };
     // local frame: x across the bell, y backwards (negative = the dome, pointing the way it swims)
     const add = (lx: number, ly: number, shade: number, tone: number, weight: number) => {
       const wx = this.x - hy * lx - hx * ly;
@@ -449,17 +453,17 @@ export class Jelly implements Actor {
     // bell's own frame and tested against its outline, so a tile's coverage is exact at any angle and the bell keeps
     // its shape as it turns (splatting a turned lattice instead fills tiles unevenly)
     const reach = Math.hypot(R, H) + CELL;
-    const g0x = Math.floor(((this.x - reach) * w.dpr) / dc);
-    const g1x = Math.floor(((this.x + reach) * w.dpr) / dc);
-    const g0y = Math.floor(((this.y - reach) * w.dpr) / dc);
-    const g1y = Math.floor(((this.y + reach) * w.dpr) / dc);
+    const g0x = Math.floor(((this.x - reach) * w.dpr - grid.ox) / dc);
+    const g1x = Math.floor(((this.x + reach) * w.dpr - grid.ox) / dc);
+    const g0y = Math.floor(((this.y - reach) * w.dpr - grid.oy) / dc);
+    const g1y = Math.floor(((this.y + reach) * w.dpr - grid.oy) / dc);
     const weight = (look.fill ?? FULL) / FULL; // nine samples per tile; a fully covered tile counts as full
     for (let gx = g0x; gx <= g1x; gx++) {
       for (let gy = g0y; gy <= g1y; gy++) {
         for (let i = 0; i < 3; i++) {
           for (let j = 0; j < 3; j++) {
-            const wx = ((gx + (i + 0.5) / 3) * dc) / w.dpr;
-            const wy = ((gy + (j + 0.5) / 3) * dc) / w.dpr;
+            const wx = (grid.ox + (gx + (i + 0.5) / 3) * dc) / w.dpr;
+            const wy = (grid.oy + (gy + (j + 0.5) / 3) * dc) / w.dpr;
             const dx = wx - this.x;
             const dy = wy - this.y;
             const lx = -hy * dx + hx * dy; // the inverse of add()'s turn
@@ -490,7 +494,7 @@ export class Jelly implements Actor {
       const bell = density >= 0.45;
       const r = hash2(c.gx, c.gy);
       ctx.fillStyle = rgba(this.spec.glow, bell ? 0.85 : 0.5);
-      ctx.fillText(bell ? (r < 0.4 ? ':' : r < 0.75 ? '*' : '+') : r < 0.5 ? '.' : "'", c.gx * dc + Math.floor(dc / 2), c.gy * dc + Math.floor(dc / 2) + 1);
+      ctx.fillText(bell ? (r < 0.4 ? ':' : r < 0.75 ? '*' : '+') : r < 0.5 ? '.' : "'", grid.ox + c.gx * dc + Math.floor(dc / 2), grid.oy + c.gy * dc + Math.floor(dc / 2) + 1);
     }
     ctx.restore();
   }
@@ -618,17 +622,18 @@ export class Jelly implements Actor {
         const lx = half * Math.sin(theta);
         const wx = this.x - hy * lx - hx * ly;
         const wy = this.y + hx * lx - hy * ly;
-        const gx = Math.floor((wx * w.dpr) / dc);
-        const gy = Math.floor((wy * w.dpr) / dc);
+        const { gx, gy } = this.grid ? this.grid.at(wx, wy) : { gx: Math.floor((wx * w.dpr) / dc), gy: Math.floor((wy * w.dpr) / dc) };
+        const ox = this.grid?.ox ?? 0;
+        const oy = this.grid?.oy ?? 0;
         const key = (gy + 64) * 4096 + (gx + 64);
         if (seen.has(key)) continue;
         seen.add(key);
         const hue = (w.t * 140 + u * 260 + k * 45) % 360;
         const a = (0.35 + 0.65 * front) * (far ? 0.6 : 1);
         ctx.fillStyle = `hsla(${hue.toFixed(0)},90%,62%,${(0.3 * a).toFixed(2)})`;
-        ctx.fillRect(gx * dc, gy * dc, dc - gap, dc - gap);
+        ctx.fillRect(ox + gx * dc, oy + gy * dc, dc - gap, dc - gap);
         ctx.fillStyle = `hsla(${hue.toFixed(0)},95%,78%,${a.toFixed(2)})`;
-        ctx.fillText(':', gx * dc + Math.floor((dc - gap) / 2), gy * dc + Math.floor((dc - gap) / 2) + 1);
+        ctx.fillText(':', ox + gx * dc + Math.floor((dc - gap) / 2), oy + gy * dc + Math.floor((dc - gap) / 2) + 1);
       }
     }
     ctx.restore();

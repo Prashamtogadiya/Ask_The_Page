@@ -25,6 +25,7 @@ import {
   CELL,
   CellGrid,
   devCell,
+  tileKey,
   freeGoal,
   drawCells,
   FULL,
@@ -68,6 +69,12 @@ interface SwimmerSpec {
 }
 
 const STEER_EVERY = 0.05; // seconds between heading choices
+
+/** Whether the animal's own tiles cover a point (CSS px): its grid may be offset from the screen's. */
+function under(grid: CellGrid, x: number, y: number): boolean {
+  const { gx, gy } = grid.at(x, y);
+  return grid.cells.has(tileKey(gx, gy));
+}
 const RIGID_HEAD = 0.16; // the front of a body that doesn't bend (× its length): the snout, a hammerhead's hammer
 const KELVIN = Math.tan((19.47 * Math.PI) / 180); // how fast a wake's arm spreads sideways, × the swimming speed
 const KELVIN_LIFE = 1.8; // seconds a wake mark lasts
@@ -415,6 +422,11 @@ class Swimmer implements Actor {
     return false;
   }
 
+  /** Where this frame's tiles start (device px): they travel with the head. For tests. */
+  get tileOrigin(): { x: number; y: number } | null {
+    return this.cache ? { x: this.cache.grid.ox, y: this.cache.grid.oy } : null;
+  }
+
   /** How far beneath another it is (0..1, eased), for tests. */
   get depth() {
     return this.under;
@@ -682,21 +694,24 @@ class Swimmer implements Actor {
     const COARSE = 4;
     const slack = tile * 0.75 + COARSE * 1.5 + 1;
     const pad = this.spec.extent + slack;
-    const g0x = Math.floor((x0 - pad) / tile);
-    const g0y = Math.floor((y0 - pad) / tile);
-    const cols = Math.floor((x1 + pad) / tile) - g0x + 1;
-    const rows = Math.floor((y1 + pad) / tile) - g0y + 1;
+    // tiles are counted from the grid's origin (the head, when the grid moves with the animal)
+    const X0 = grid.ox / w.dpr;
+    const Y0 = grid.oy / w.dpr;
+    const g0x = Math.floor((x0 - pad - X0) / tile);
+    const g0y = Math.floor((y0 - pad - Y0) / tile);
+    const cols = Math.floor((x1 + pad - X0) / tile) - g0x + 1;
+    const rows = Math.floor((y1 + pad - Y0) / tile) - g0y + 1;
     const near = new Float64Array(cols * rows).fill(Infinity); // squared distance to the nearest spine point that reaches it
     const nearK = new Int32Array(cols * rows);
     for (let k = 0; k < n; k += COARSE) {
       const r = width[Math.min(width.length - 1, k)]! * Math.abs(side) + slack;
-      const ax = Math.max(0, Math.floor((sx[k]! - r) / tile) - g0x);
-      const bx = Math.min(cols - 1, Math.floor((sx[k]! + r) / tile) - g0x);
-      const ay = Math.max(0, Math.floor((sy[k]! - r) / tile) - g0y);
-      const by = Math.min(rows - 1, Math.floor((sy[k]! + r) / tile) - g0y);
+      const ax = Math.max(0, Math.floor((sx[k]! - r - X0) / tile) - g0x);
+      const bx = Math.min(cols - 1, Math.floor((sx[k]! + r - X0) / tile) - g0x);
+      const ay = Math.max(0, Math.floor((sy[k]! - r - Y0) / tile) - g0y);
+      const by = Math.min(rows - 1, Math.floor((sy[k]! + r - Y0) / tile) - g0y);
       for (let cx = ax; cx <= bx; cx++) {
         for (let cy = ay; cy <= by; cy++) {
-          const d2 = ((g0x + cx + 0.5) * tile - sx[k]!) ** 2 + ((g0y + cy + 0.5) * tile - sy[k]!) ** 2;
+          const d2 = (X0 + (g0x + cx + 0.5) * tile - sx[k]!) ** 2 + (Y0 + (g0y + cy + 0.5) * tile - sy[k]!) ** 2;
           const i = cy * cols + cx;
           if (d2 < r * r && d2 < near[i]!) {
             near[i] = d2;
@@ -770,7 +785,7 @@ class Swimmer implements Actor {
       const gx = g0x + (i % cols);
       const gy = g0y + Math.floor(i / cols);
       // the tile's middle first, from the spine point that reached it; then its samples, from there
-      place((gx + 0.5) * tile, (gy + 0.5) * tile, Math.min(n - 2, nearK[i]!));
+      place(X0 + (gx + 0.5) * tile, Y0 + (gy + 0.5) * tile, Math.min(n - 2, nearK[i]!));
       // a tile wholly to the side of the shape there: nothing to test (the reach is the most within ±12 px along)
       if (Math.abs(res[1]!) - tile * 0.75 > width[Math.max(0, Math.min(width.length - 1, Math.round(res[0]! / 3)))]! * Math.abs(side)) continue;
       // the dither belongs to the tile, not the body: a tile's look then changes only when the shading or outline
@@ -782,7 +797,7 @@ class Swimmer implements Actor {
       let sum = 0;
       const tones = new Array<number>(nTones).fill(0);
       for (let s = 0; s < 9; s++) {
-        if (s > 0) place((gx + SUB_X[s]!) * tile, (gy + SUB_Y[s]!) * tile, Math.max(k0, 0));
+        if (s > 0) place(X0 + (gx + SUB_X[s]!) * tile, Y0 + (gy + SUB_Y[s]!) * tile, Math.max(k0, 0));
         const c = baked.at(res[0]!, res[1]! / side);
         if (c < 0) continue;
         count++;
@@ -820,7 +835,7 @@ class Swimmer implements Actor {
         this.wake.delete(key);
         continue;
       }
-      if (age < 0.15 || grid.cells.has(key)) continue; // still under the body
+      if (age < 0.15 || under(grid, ((d.gx + 0.5) * dc) / w.dpr, ((d.gy + 0.5) * dc) / w.dpr)) continue; // still under the body
       ctx.fillStyle = rgba(d.c, 0.9 * (1 - age / WAKE_LIFE));
       ctx.fillRect(d.gx * dc + Math.floor((dc - size) / 2), d.gy * dc + Math.floor((dc - size) / 2), size, size);
     }
@@ -837,7 +852,7 @@ class Swimmer implements Actor {
     if (this.cache && this.cache.t === w.t && this.cache.dpr === w.dpr) return this.cache;
     const frames = this.bodyNow();
     if (frames.length < 2) return null;
-    const grid = new CellGrid(w, this.spec.look.ramps.length);
+    const grid = new CellGrid(w, this.spec.look.ramps.length, { x: this.x, y: this.y });
     this.fillGrid(grid, frames, w);
     this.cache = { t: w.t, dpr: w.dpr, grid, frames };
     return this.cache;
@@ -860,7 +875,7 @@ class Swimmer implements Actor {
       const density = Math.min(1, c.n / full);
       if (density < 0.3) continue;
       ctx.fillStyle = `rgba(70,62,48,${(sh.alpha * density).toFixed(3)})`;
-      ctx.fillRect(c.gx * dc + ox, c.gy * dc + oy, dc, dc);
+      ctx.fillRect(t.grid.ox + c.gx * dc + ox, t.grid.oy + c.gy * dc + oy, dc, dc);
     }
     ctx.restore();
   }
@@ -917,7 +932,7 @@ class Swimmer implements Actor {
       const gx = Math.floor((x * w.dpr) / dc);
       const gy = Math.floor((y * w.dpr) / dc);
       const key = (gy + 64) * 4096 + (gx + 64);
-      if (seen.has(key) || grid.cells.has(key)) continue;
+      if (seen.has(key) || under(grid, x, y)) continue;
       seen.add(key);
       if (hash2(gx * 7, gy * 3) > 0.6) continue; // a broken line, like wavelets
       ctx.fillStyle = rgba(c, 0.55 * fast * (1 - age / KELVIN_LIFE));
@@ -948,10 +963,8 @@ class Swimmer implements Actor {
       for (const b of this.bubbles) {
         if (b.age < 0) continue;
         const fade = Math.min(1, b.age * 4) * (1 - b.age / b.life);
-        const gx = Math.floor((b.x * w.dpr) / dc);
-        const gy = Math.floor((b.y * w.dpr) / dc);
         ctx.fillStyle = rgba(this.spec.bubbles, 0.85 * fade);
-        ctx.fillText(b.ch, gx * dc + Math.floor(dc / 2), gy * dc + Math.floor(dc / 2) + 1);
+        ctx.fillText(b.ch, Math.round(b.x * w.dpr), Math.round(b.y * w.dpr)); // gliding, a device pixel at a time
       }
       ctx.restore();
     }
@@ -1332,11 +1345,9 @@ class Rider implements Actor {
   }
   draw(ctx: CanvasRenderingContext2D, w: World) {
     ctx.save();
-    const dc = glyphMode(ctx, w, 700);
+    glyphMode(ctx, w, 700);
     ctx.fillStyle = rgba(this.color, 0.9);
-    const gx = Math.floor((this.x * w.dpr) / dc);
-    const gy = Math.floor((this.y * w.dpr) / dc);
-    ctx.fillText(this.glyph, gx * dc + Math.floor(dc / 2), gy * dc + Math.floor(dc / 2) + 1);
+    ctx.fillText(this.glyph, Math.round(this.x * w.dpr), Math.round(this.y * w.dpr)); // glides with its host
     ctx.restore();
   }
 }
@@ -1722,10 +1733,11 @@ class Boids implements Actor {
       const gx = Math.floor((f.x * w.dpr) / dc);
       const gy = Math.floor((f.y * w.dpr) / dc);
       const key = (gy + 64) * 4096 + (gx + 64);
-      if (taken.has(key)) continue; // one fish per cell: the school reads as a clean pattern
+      if (taken.has(key)) continue; // one fish per tile's worth of space: the school reads as a clean pattern
       taken.add(key);
       ctx.fillStyle = f.c;
-      ctx.fillText(f.ch, gx * dc + Math.floor(dc / 2), gy * dc + Math.floor(dc / 2) + 1);
+      // each fish glides, a device pixel at a time (hopping from tile to tile, a school looked jerky)
+      ctx.fillText(f.ch, Math.round(f.x * w.dpr), Math.round(f.y * w.dpr));
     }
     ctx.restore();
   }
@@ -1767,9 +1779,7 @@ class Drift implements Actor {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = this.color;
-    const gx = Math.floor((this.x * w.dpr) / dc); // snapped to the grid, like everything else
-    const gy = Math.floor((this.y * w.dpr) / dc);
-    ctx.fillText(this.ch, gx * dc + Math.floor(dc / 2), gy * dc + Math.floor(dc / 2) + 1);
+    ctx.fillText(this.ch, Math.round(this.x * w.dpr), Math.round(this.y * w.dpr)); // glides
     ctx.restore();
   }
 }

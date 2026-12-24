@@ -30,19 +30,48 @@ export const HOLD = 0.12; // hysteresis: a tile keeps its look until its coverag
 export const devCell = (w: World) => Math.max(5, Math.round(CELL * w.dpr));
 
 /** Accumulate world-space points (CSS px) into device-pixel grid cells. */
+/** A tile's key in a grid (tile indices from about −8000 to 8000 either way: indices relative to a moving animal
+ *  can be negative), and back. */
+export const tileKey = (gx: number, gy: number) => (gy + 8192) * 16384 + (gx + 8192);
+export const keyTile = (key: number) => ({ gx: (key % 16384) - 8192, gy: Math.floor(key / 16384) - 8192 });
+
+/** Tiles in device pixels. A grid's origin (ox, oy, device px) is where its tile (0, 0) starts: 0 for things that
+ *  stay put (rocks, lily pads), and the animal's own head for a moving animal. Its tiles then travel with it, a
+ *  whole device pixel at a time: each tile stays on the same part of the body, with the same character and shade,
+ *  so the animal moves as one piece. (Tiles fixed to the screen instead each flip as the body's edge crosses them,
+ *  one by one: a moving head looked as if its parts lagged each other.) */
 export class CellGrid {
   cells = new Map<number, Cell>();
+  ox = 0;
+  oy = 0;
   constructor(
     private w: World,
     private nTones: number,
-  ) {}
+    origin?: { x: number; y: number }, // CSS px: the grid moves with this point (rounded to whole device pixels)
+  ) {
+    if (origin) {
+      this.ox = Math.round(origin.x * w.dpr);
+      this.oy = Math.round(origin.y * w.dpr);
+    }
+  }
+  /** The tile under a point (CSS px). */
+  at(px: number, py: number): { gx: number; gy: number } {
+    const dc = devCell(this.w);
+    return { gx: Math.floor((px * this.w.dpr - this.ox) / dc), gy: Math.floor((py * this.w.dpr - this.oy) / dc) };
+  }
+  /** Whether a tile is (roughly) on the canvas. */
+  private visible(gx: number, gy: number, dc: number) {
+    const x = this.ox + gx * dc;
+    const y = this.oy + gy * dc;
+    return x > -2 * dc && y > -2 * dc && x < this.w.w * this.w.dpr + dc && y < this.w.h * this.w.dpr + dc;
+  }
   /** weight: how much this sample counts toward the tile's coverage (1 = one sample of a lattice 3 to a tile). */
   add(px: number, py: number, shade: number, tone: number, noise: number, weight = 1) {
     const dc = devCell(this.w);
-    const gx = Math.floor((px * this.w.dpr) / dc);
-    const gy = Math.floor((py * this.w.dpr) / dc);
-    if (gx < -1 || gy < -1 || gx * dc > this.w.w * this.w.dpr + dc || gy * dc > this.w.h * this.w.dpr + dc) return;
-    const key = (gy + 64) * 4096 + (gx + 64);
+    const gx = Math.floor((px * this.w.dpr - this.ox) / dc);
+    const gy = Math.floor((py * this.w.dpr - this.oy) / dc);
+    if (!this.visible(gx, gy, dc)) return;
+    const key = tileKey(gx, gy);
     let c = this.cells.get(key);
     if (!c) {
       c = { gx, gy, n: 0, shade: 0, noise, tones: new Array(this.nTones).fill(0) };
@@ -55,8 +84,8 @@ export class CellGrid {
   /** A whole tile at once (gx, gy in tiles): its coverage, summed shade and coverage per tone. */
   tile(gx: number, gy: number, n: number, shade: number, tones: number[], noise: number) {
     const dc = devCell(this.w);
-    if (gx < -1 || gy < -1 || gx * dc > this.w.w * this.w.dpr + dc || gy * dc > this.w.h * this.w.dpr + dc) return;
-    this.cells.set((gy + 64) * 4096 + (gx + 64), { gx, gy, n, shade, noise, tones });
+    if (!this.visible(gx, gy, dc)) return;
+    this.cells.set(tileKey(gx, gy), { gx, gy, n, shade, noise, tones });
   }
 }
 
@@ -115,8 +144,8 @@ export function drawCells(ctx: CanvasRenderingContext2D, w: World, grid: CellGri
     if (primed && level === 1 && before === 0 && !look.ghost) level = 0.5;
     shown?.set(key, level);
     if (level < 1) continue;
-    const x = c.gx * dc;
-    const y = c.gy * dc;
+    const x = grid.ox + c.gx * dc;
+    const y = grid.oy + c.gy * dc;
     const cx = x + Math.floor((dc - gap) / 2);
     const cy = y + Math.floor((dc - gap) / 2) + 1;
     const r1 = hash2(c.gx, c.gy); // per tile: which character
@@ -162,9 +191,12 @@ export function drawCells(ctx: CanvasRenderingContext2D, w: World, grid: CellGri
       ctx.fillStyle = rgba(look.edge, 0.55);
       for (const [key, before] of memory) {
         if (before !== 1 || grid.cells.has(key)) continue;
-        const gx = (key % 4096) - 64;
-        const gy = Math.floor(key / 4096) - 64;
-        ctx.fillText(pickFrom(look.edgeGlyphs ?? EDGE_GLYPHS, hash2(gx, gy)), gx * dc + Math.floor((dc - gap) / 2), gy * dc + Math.floor((dc - gap) / 2) + 1);
+        const { gx, gy } = keyTile(key);
+        ctx.fillText(
+          pickFrom(look.edgeGlyphs ?? EDGE_GLYPHS, hash2(gx, gy)),
+          grid.ox + gx * dc + Math.floor((dc - gap) / 2),
+          grid.oy + gy * dc + Math.floor((dc - gap) / 2) + 1,
+        );
         shown.set(key, 0.25);
       }
     }

@@ -210,24 +210,28 @@ describe('themes', () => {
     expect(sizes[3]! / sizes[2]!).toBeGreaterThan(1.1);
   });
 
-  it('a swimming shark holds its shape: tiles change as it moves, not back and forth', () => {
-    // tile states per frame (solid, pale, bare character), read from what gets drawn
+  it('a swimming shark moves as one piece: its tiles travel with it and keep their look', () => {
+    // tile states per frame (solid, pale, a bare character), counted in the shark's own tile frame: its tiles start
+    // at its head (CellGrid's origin), so a tile that keeps its place on the body keeps its key
     type State = Map<string, string>;
     let frame: State = new Map();
     let style = '';
+    let ox = 0;
+    let oy = 0;
     const dpr = 1.25;
     const dc = Math.round(11 * dpr);
     const ctx = new Proxy({} as Record<string, unknown>, {
       get: (_t, k) => {
         if (k === 'fillRect')
           return (x: number, y: number, size: number) => {
-            if (size === dc - 1) frame.set(`${Math.floor(x / dc)},${Math.floor(y / dc)}`, style.endsWith('0.95)') ? 'solid' : 'pale');
+            if (size === dc - 1) frame.set(`${Math.round((x - ox) / dc)},${Math.round((y - oy) / dc)}`, style.endsWith('0.95)') ? 'solid' : 'pale');
           };
         if (k === 'fillText')
           return (ch: string, x: number, y: number) => {
-            const key = `${Math.floor(x / dc)},${Math.floor(y / dc)}`;
+            const key = `${Math.floor((x - ox) / dc)},${Math.floor((y - oy) / dc)}`;
             if (!frame.has(key) && ch !== 'o') frame.set(key, 'char');
           };
+        if (k === 'createLinearGradient' || k === 'createRadialGradient') return () => ({ addColorStop() {} });
         return () => {};
       },
       set: (_t, k, v) => {
@@ -235,37 +239,55 @@ describe('themes', () => {
         return true;
       },
     }) as unknown as CanvasRenderingContext2D;
-    for (const turn of [false, true]) {
+    type Shark = {
+      place: (w: unknown, p: unknown) => void;
+      update: (dt: number, w: unknown) => void;
+      draw: (c: CanvasRenderingContext2D, w: unknown) => void;
+      tiles: (w: unknown) => unknown;
+      tileOrigin: { x: number; y: number };
+      target: { x: number; y: number };
+      retarget: number;
+      spec: { wave: { amp: number } };
+    };
+    // straight on with the tail beating, straight on with a still tail (the head and body alone), and a long turn
+    for (const [turn, still, most] of [
+      [false, false, 0.09],
+      [false, true, 0.03],
+      [true, false, 0.2],
+    ] as const) {
       const w = { w: 2000, h: 2000, t: 0, rand: seeded(4), dpr, calm: 0 };
-      const s = shark(w, 0.5, undefined, 'hammerhead', 0) as unknown as Record<string, unknown> & {
-        place: (w: unknown, p: unknown) => void;
-        update: (dt: number, w: unknown) => void;
-        draw: (c: CanvasRenderingContext2D, w: unknown) => void;
-      };
+      const s = shark(w, 0.5, undefined, 'hammerhead', 0) as unknown as Shark;
       s.place(w, { x: 1000, y: 1000, angle: 0.37 });
+      if (still) s.spec.wave.amp = 0;
       const frames: State[] = [];
       for (let f = 0; f < 150; f++) {
-        // a goal far ahead, or behind it (a long turn)
         s.target = turn ? { x: 700, y: 900 } : { x: 9000, y: 4100 };
         s.retarget = 99;
         w.t += 1 / 30;
         s.update(1 / 30, w);
+        s.tiles(w);
+        ({ x: ox, y: oy } = s.tileOrigin);
         s.draw(ctx, w);
         frames.push(frame);
         frame = new Map();
       }
       let flicker = 0;
+      let changed = 0;
       let tiles = 0;
       for (let i = 1; i + 1 < frames.length; i++) {
         const [a, b, c] = [frames[i - 1]!, frames[i]!, frames[i + 1]!];
         for (const k of new Set([...a.keys(), ...b.keys(), ...c.keys()])) {
           tiles++;
+          if (a.get(k) !== b.get(k)) changed++;
           if (a.get(k) === c.get(k) && a.get(k) !== b.get(k)) flicker++; // on, off, on again (or the other way)
         }
       }
-      expect(flicker / tiles).toBeLessThan(0.005); // ~0.1% measured; 2% when the body was splatted onto the tiles
+      // measured: 6% of its tiles change per frame swimming straight (the tail beating), 1.4% with a still tail,
+      // 14% turning; tiles fixed to the screen changed 17% per frame even swimming straight
+      expect(changed / tiles).toBeLessThan(most);
+      expect(flicker / tiles).toBeLessThan(0.01);
       const solid = frames.map((f) => [...f.values()].filter((v) => v === 'solid').length);
-      const mean = solid.reduce((a, b) => a + b, 0) / solid.length;
+      const mean = solid.reduce((x, y) => x + y, 0) / solid.length;
       expect(mean).toBeGreaterThan(30);
       for (const n of solid) expect(Math.abs(n - mean) / mean).toBeLessThan(0.15); // the same size all along
     }
