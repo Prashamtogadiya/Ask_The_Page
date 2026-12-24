@@ -103,7 +103,8 @@ describe('themes', () => {
     type S = { spine: { x: number; y: number }[]; halfWidth: number; update: (d: number, w: unknown) => void };
     let frames = 0;
     let touching = 0;
-    for (const seed of [1, 2, 3]) {
+    // six runs: with three, one unlucky run can carry the average (11% once, against 3.6% over eight long runs)
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
       const w = { w: 420, h: 800, t: 0, rand: seeded(seed), dpr: 1, calm: 1, text: { x: 16, y: 118, w: 388, h: 250 } };
       const sh = sharks().populate(w).filter((a) => 'spine' in a && !!(a as { pod?: unknown }).pod) as unknown as S[];
       const inside = (p: { x: number; y: number }) => p.x > 0 && p.x < w.w && p.y > 0 && p.y < w.h;

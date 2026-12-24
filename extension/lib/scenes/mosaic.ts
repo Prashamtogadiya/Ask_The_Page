@@ -68,6 +68,7 @@ interface SwimmerSpec {
 }
 
 const STEER_EVERY = 0.05; // seconds between heading choices
+const RIGID_HEAD = 0.16; // the front of a body that doesn't bend (× its length): the snout, a hammerhead's hammer
 const KELVIN = Math.tan((19.47 * Math.PI) / 180); // how fast a wake's arm spreads sideways, × the swimming speed
 const KELVIN_LIFE = 1.8; // seconds a wake mark lasts
 
@@ -743,12 +744,33 @@ class Swimmer implements Actor {
       res[1] = (ey[k]! * px - ex[k]! * py) * il[k]!; // + to the left of the way it swims (the spine runs head → tail)
       res[2] = k;
     };
+    // The head is rigid: the front of the body (snout, a hammerhead's hammer) is placed in straight coordinates from
+    // the head, along the way it points; only the body behind it bends. (Placed by the nearest point of the bent
+    // spine instead, a hammer's tip on the inside of a turn finds a point further back on the body and slides back
+    // along the bend: the hammer turned into a stick.) The front is short, so where the two meet the curve is slight.
+    const rigid = L * RIGID_HEAD;
+    const back = Math.min(n - 1, 3); // the head's way: from a few px back along the spine to the head
+    const hlen = Math.hypot(sx[0]! - sx[back]!, sy[0]! - sy[back]!) || 1;
+    const fx = (sx[0]! - sx[back]!) / hlen; // forward
+    const fy = (sy[0]! - sy[back]!) / hlen;
+    const place = (qx: number, qy: number, k: number) => {
+      const px = qx - sx[0]!;
+      const py = qy - sy[0]!;
+      const along = -(px * fx + py * fy); // px behind the head
+      if (along <= rigid && n > 1) {
+        res[0] = along;
+        res[1] = fx * py - fy * px; // + to the left of the way it swims, as nearest() measures it
+        res[2] = 0;
+        return;
+      }
+      nearest(qx, qy, k);
+    };
     for (let i = 0; i < near.length; i++) {
       if (near[i] === Infinity) continue;
       const gx = g0x + (i % cols);
       const gy = g0y + Math.floor(i / cols);
       // the tile's middle first, from the spine point that reached it; then its samples, from there
-      nearest((gx + 0.5) * tile, (gy + 0.5) * tile, Math.min(n - 2, nearK[i]!));
+      place((gx + 0.5) * tile, (gy + 0.5) * tile, Math.min(n - 2, nearK[i]!));
       // a tile wholly to the side of the shape there: nothing to test (the reach is the most within ±12 px along)
       if (Math.abs(res[1]!) - tile * 0.75 > width[Math.max(0, Math.min(width.length - 1, Math.round(res[0]! / 3)))]! * Math.abs(side)) continue;
       // the dither belongs to the tile, not the body: a tile's look then changes only when the shading or outline
@@ -760,7 +782,7 @@ class Swimmer implements Actor {
       let sum = 0;
       const tones = new Array<number>(nTones).fill(0);
       for (let s = 0; s < 9; s++) {
-        if (s > 0) nearest((gx + SUB_X[s]!) * tile, (gy + SUB_Y[s]!) * tile, k0);
+        if (s > 0) place((gx + SUB_X[s]!) * tile, (gy + SUB_Y[s]!) * tile, Math.max(k0, 0));
         const c = baked.at(res[0]!, res[1]! / side);
         if (c < 0) continue;
         count++;
@@ -1017,7 +1039,7 @@ const SHARK_SHAPE: Record<SharkKind, { width: number; reach: number; speed: [num
   reef: { width: 0.12, reach: 1.13, speed: [64, 84], size: 1 },
   hammerhead: { width: 0.11, reach: 1.13, speed: [58, 76], size: 1 },
   tiger: { width: 0.135, reach: 1.13, speed: [52, 68], size: 1 },
-  thresher: { width: 0.105, reach: 1.55, speed: [70, 92], size: 0.92 },
+  thresher: { width: 0.105, reach: 1.36, speed: [70, 92], size: 0.96 },
 };
 
 /** A shark seen from above, in its own frame (see Shape), and how far it reaches to either side. */
@@ -1026,8 +1048,9 @@ function sharkShape(L: number, kind: SharkKind): { shape: Shape; extent: number 
   const W = L * width;
   const hammer = kind === 'hammerhead';
   const outline = (u: number) => {
-    if (hammer && u >= 0.012 && u < 0.07) return W * 1.7; // the hammer
-    if (hammer && u >= 0.07 && u < 0.13) return W * 0.5; // the neck behind it
+    // the hammer: deep enough (≈ a tenth of the body) to stay a solid bar of tiles at the sizes it's drawn
+    if (hammer && u >= 0.005 && u < 0.105) return W * 1.7;
+    if (hammer && u >= 0.105 && u < 0.16) return W * 0.55; // the neck behind it
     if (u < 0.09) return W * 0.62 * Math.sqrt(Math.max(0, u) / 0.09); // rounded snout
     if (u < 0.3) return W * (0.62 + 0.38 * ((u - 0.09) / 0.21));
     if (u < 0.88) return W * (1 - 0.86 * Math.pow((u - 0.3) / 0.58, 1.15));
@@ -1048,14 +1071,18 @@ function sharkShape(L: number, kind: SharkKind): { shape: Shape; extent: number 
     [L * ft, hw(f1) + W * out],
   ]);
   const extent = Math.max(W * 1.7, ...finTriangles.map(([, , c]) => c[1]!));
-  const shape: Shape = (x, y) => {
+  // the thresher's long upper tail lobe curves like a scythe (to its left), rather than running straight on
+  const sweep = (u: number) => (kind === 'thresher' && u > 0.88 ? W * 1.9 * ((u - 0.88) / (reach - 0.88)) ** 2 : 0);
+  const shape: Shape = (x, y0) => {
     const u = x / L;
     if (u < 0 || u > reach) return null;
+    const y = y0 - sweep(u);
     const ay = Math.abs(y);
     const half = hw(u);
-    const fade = u > 0.75 ? 1 - 0.35 * Math.min(1, (u - 0.75) / 0.4) : 1; // pales toward the tail
+    // pales toward the tail, and the tail itself is pale: a fin seen edge-on, not a dark stick of tiles
+    const fade = u > 0.88 ? 0.42 : u > 0.75 ? 1 - 0.35 * Math.min(1, (u - 0.75) / 0.4) : 1;
     if (u <= reach && ay <= half) {
-      const rim = hammer && u < 0.07 && ay > W * 1.45; // eyes at the ends of the hammer
+      const rim = hammer && u < 0.105 && ay > W * 1.45; // eyes at the ends of the hammer
       const eye = !hammer && Math.abs(u - 0.1) < 0.018 && Math.abs(ay - half * 0.72) < W * 0.12;
       if (rim || eye) return [1, 0];
       let shade = 0.84 - 0.5 * (ay / (half + 1e-6)); // a dark back along the spine, lighter flanks
