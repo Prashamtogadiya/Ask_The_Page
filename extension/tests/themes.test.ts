@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { seeded } from '@/lib/scenes/engine';
-import { jelly, jellyfish, koiPond, shark, sharks, whales } from '@/lib/scenes/mosaic';
+import { jelly, jellyfish, koi, koiPond, whales } from '@/lib/scenes/mosaic';
 import { storedTheme, THEMES } from '@/lib/theme';
 
 describe('scenes', () => {
@@ -62,25 +62,14 @@ describe('themes', () => {
     }
   });
 
-  it('a shark in view draws its tiles', () => {
-    const rects: number[] = [];
-    const ctx = new Proxy({} as Record<string, unknown>, {
-      get: (_t, k) => (k === 'fillRect' ? (...a: number[]) => void rects.push(a[2]!) : () => {}),
-      set: () => true,
-    }) as unknown as CanvasRenderingContext2D;
-    const w = { w: 400, h: 760, t: 0, rand: seeded(2), dpr: 1.25, calm: 0 };
-    shark(w, 1, { x: 200, y: 300, angle: 0.3 }).draw(ctx, w);
-    expect(rects.length).toBeGreaterThan(40); // a body is dozens of tiles
-  });
-
-  it('sharks keep clear of each other', () => {
+  it('koi keep clear of each other', () => {
     type S = { spine: { x: number; y: number }[]; halfWidth: number; update: (d: number, w: unknown) => void };
     let frames = 0;
     let overlapping = 0;
     for (const seed of [1, 2, 3]) {
       const w = { w: 400, h: 760, t: 0, rand: seeded(seed), dpr: 1, calm: 0 };
-      const sh = sharks().populate(w).filter((a) => 'spine' in a && !!(a as { pod?: unknown }).pod) /* the pod, not the far one below */ as unknown as S[];
-      expect(sh).toHaveLength(4);
+      const sh = koiPond().populate(w).filter((a) => 'spine' in a && !!(a as { pod?: unknown }).pod) as unknown as S[];
+      expect(sh).toHaveLength(3);
       const inside = (p: { x: number; y: number }) => p.x > 0 && p.x < w.w && p.y > 0 && p.y < w.h;
       for (let f = 0; f < 20 * 120; f++) {
         w.t += 0.05;
@@ -99,14 +88,14 @@ describe('themes', () => {
     expect(overlapping / frames).toBeLessThan(0.04); // ~78% without avoidance; ~1–2% measured
   }, 120_000); // a few simulated minutes
 
-  it('sharks keep clear of each other while you read (slowed down, goals away from the text)', () => {
+  it('koi keep clear of each other while you read (slowed down, goals away from the text)', () => {
     type S = { spine: { x: number; y: number }[]; halfWidth: number; update: (d: number, w: unknown) => void };
     let frames = 0;
     let touching = 0;
     // six runs: with three, one unlucky run can carry the average (11% once, against 3.6% over eight long runs)
     for (const seed of [1, 2, 3, 4, 5, 6]) {
       const w = { w: 420, h: 800, t: 0, rand: seeded(seed), dpr: 1, calm: 1, text: { x: 16, y: 118, w: 388, h: 250 } };
-      const sh = sharks().populate(w).filter((a) => 'spine' in a && !!(a as { pod?: unknown }).pod) as unknown as S[];
+      const sh = koiPond().populate(w).filter((a) => 'spine' in a && !!(a as { pod?: unknown }).pod) as unknown as S[];
       const inside = (p: { x: number; y: number }) => p.x > 0 && p.x < w.w && p.y > 0 && p.y < w.h;
       for (let f = 0; f < 30 * 90; f++) {
         w.t += 1 / 30;
@@ -126,9 +115,9 @@ describe('themes', () => {
     expect(touching / frames).toBeLessThan(0.08);
   }, 300_000);
 
-  it('a smaller shark under a bigger one is drawn deeper; the bigger one on top', () => {
+  it('a smaller koi under a bigger one is drawn deeper; the bigger one on top', () => {
     const w = { w: 420, h: 800, t: 0, rand: seeded(1), dpr: 1, calm: 0 };
-    const actors = sharks().populate(w);
+    const actors = koiPond().populate(w);
     const pod = actors.filter((a) => 'spine' in a && !!(a as { pod?: unknown }).pod) as unknown as { length: number }[];
     const lengths = pod.map((s) => s.length);
     expect(lengths).toEqual([...lengths].sort((a, b) => a - b)); // drawn smallest first
@@ -150,7 +139,7 @@ describe('themes', () => {
 
   it('animals may poke past an edge but never leave the page', () => {
     type A = { head: { x: number; y: number }; halfWidth?: number; spine?: { x: number; y: number }[] };
-    for (const make of [sharks, koiPond, whales, jellyfish]) {
+    for (const make of [koiPond, whales, jellyfish]) {
       for (const seed of [1, 2]) {
         const w = { w: 400, h: 760, t: 0, rand: seeded(seed), dpr: 1, calm: 0 };
         const actors = make().populate(w);
@@ -173,7 +162,7 @@ describe('themes', () => {
   it('a body never folds onto itself, even turning hard', () => {
     type P = { x: number; y: number };
     type S = { spine: P[]; halfWidth: number; head: P; length: number; pod: unknown };
-    for (const make of [sharks, koiPond, whales]) {
+    for (const make of [koiPond, whales]) {
       for (const seed of [1, 2]) {
         const w = { w: 400, h: 760, t: 0, rand: seeded(seed), dpr: 1, calm: 0 };
         const actors = make().populate(w);
@@ -200,18 +189,8 @@ describe('themes', () => {
     }
   }, 120_000); // a few simulated minutes
 
-  it('four sharks: a small one, two middling, a bigger one', () => {
-    const w = { w: 400, h: 760, t: 0, rand: seeded(3), dpr: 1, calm: 0 };
-    const sh = sharks().populate(w).filter((a) => 'spine' in a && !!(a as { pod?: unknown }).pod) /* the pod, not the far one below */ as unknown as { length: number }[];
-    const sizes = sh.map((s) => s.length).sort((a, b) => a - b);
-    expect(sizes).toHaveLength(4);
-    // whichever kind each is, the order holds: the small one is clearly the smallest, the big one the biggest
-    expect(sizes[1]! / sizes[0]!).toBeGreaterThan(1.05);
-    expect(sizes[3]! / sizes[2]!).toBeGreaterThan(1.1);
-  });
-
-  it('a swimming shark moves as one piece: its tiles travel with it and keep their look', () => {
-    // tile states per frame (solid, pale, a bare character), counted in the shark's own tile frame: its tiles start
+  it('a swimming animal moves as one piece: its tiles travel with it and keep their look', () => {
+    // tile states per frame (solid, pale, a bare character), counted in the fish's own tile frame: its tiles start
     // at its head (CellGrid's origin), so a tile that keeps its place on the body keeps its key
     type State = Map<string, string>;
     let frame: State = new Map();
@@ -239,7 +218,7 @@ describe('themes', () => {
         return true;
       },
     }) as unknown as CanvasRenderingContext2D;
-    type Shark = {
+    type Fish = {
       place: (w: unknown, p: unknown) => void;
       update: (dt: number, w: unknown) => void;
       draw: (c: CanvasRenderingContext2D, w: unknown) => void;
@@ -251,12 +230,12 @@ describe('themes', () => {
     };
     // straight on with the tail beating, straight on with a still tail (the head and body alone), and a long turn
     for (const [turn, still, most] of [
-      [false, false, 0.09],
+      [false, false, 0.16],
       [false, true, 0.03],
-      [true, false, 0.2],
+      [true, false, 0.25],
     ] as const) {
       const w = { w: 2000, h: 2000, t: 0, rand: seeded(4), dpr, calm: 0 };
-      const s = shark(w, 0.5, undefined, 'hammerhead', 0) as unknown as Shark;
+      const s = koi(w, 0.6) as unknown as Fish;
       s.place(w, { x: 1000, y: 1000, angle: 0.37 });
       if (still) s.spec.wave.amp = 0;
       const frames: State[] = [];
@@ -282,8 +261,8 @@ describe('themes', () => {
           if (a.get(k) === c.get(k) && a.get(k) !== b.get(k)) flicker++; // on, off, on again (or the other way)
         }
       }
-      // measured: 6% of its tiles change per frame swimming straight (the tail beating), 1.4% with a still tail,
-      // 14% turning; tiles fixed to the screen changed 17% per frame even swimming straight
+      // measured (a koi, its tail beating hard): 12.7% of its tiles change per frame swimming straight, 1.4% with a
+      // still tail (the body alone: the grid travels with it), 19.9% turning; flicker at most 0.7%
       expect(changed / tiles).toBeLessThan(most);
       expect(flicker / tiles).toBeLessThan(0.01);
       const solid = frames.map((f) => [...f.values()].filter((v) => v === 'solid').length);

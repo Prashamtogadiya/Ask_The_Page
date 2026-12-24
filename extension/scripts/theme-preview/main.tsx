@@ -12,7 +12,8 @@ import {
 import { cn, glass } from '@/lib/utils';
 import { SceneCanvas } from '@/entrypoints/sidepanel/scene-canvas';
 import { starters } from '@/lib/starters';
-import { jelly, jellyfish as jellyScene, manta, SHARK_KINDS, shark, sharks as sharkScene, turtle } from '@/lib/scenes/mosaic';
+import { jelly, jellyfish as jellyScene } from '@/lib/scenes/mosaic';
+import { oceanScene } from '@/lib/scenes/ocean';
 import { paint, seeded, step, type World } from '@/lib/scenes/engine';
 import { messageArea, textLayout } from '@/lib/scenes/signals';
 
@@ -27,31 +28,7 @@ const cites = [{ id: 'c54', chunk_no: 54, heading_path: 'War > Surrender', quote
 const params = new URLSearchParams(location.search);
 const empty = params.has('empty'); // the panel before the first question
 const bare = params.has('bare'); // the scene alone (to judge the art)
-if (params.has('pose')) {
-  // still sharks, straight, no tail wave: judge the silhouette itself
-  const canvas = document.createElement('canvas');
-  canvas.width = innerWidth;
-  canvas.height = innerHeight;
-  document.body.appendChild(canvas);
-  const ctx = canvas.getContext('2d')!;
-  const world = { w: innerWidth, h: innerHeight, t: 0, rand: seeded(3), dpr: 1, calm: 0 };
-  sharkScene().backdrop(ctx, world);
-  // each kind of shark in a different colouring, pointing left so the whole body is in view
-  // &scale=<n>: their real size in the panel is 0.42-0.64; &dpr=<n> for the screen's density
-  const scale = Number(params.get('scale') ?? 0.8);
-  world.dpr = Number(params.get('dpr') ?? 1);
-  canvas.width = innerWidth * world.dpr;
-  canvas.height = innerHeight * world.dpr;
-  canvas.style.width = `${innerWidth}px`;
-  canvas.style.height = `${innerHeight}px`;
-  ctx.setTransform(world.dpr, 0, 0, world.dpr, 0, 0);
-  sharkScene().backdrop(ctx, world);
-  SHARK_KINDS.forEach((kind, i) => {
-    shark(world, scale, { x: 40, y: 110 + i * (innerHeight / 4.2), angle: Math.PI }, kind, i).draw(ctx, world);
-    // and the same kind pointing up and to the right (tiles at an angle)
-    shark(world, scale, { x: innerWidth - 60, y: 60 + i * (innerHeight / 4.2), angle: -0.8 }, kind, i).draw(ctx, world);
-  });
-} else if (params.has('bench')) {
+if (params.has('bench')) {
   // frame cost: each animated theme stepped and painted as in the panel (layer, veil, glows) for 300 frames;
   // &dpr=<scale>&pw&ph&calm&mood. Prints the time per frame (p50 / p95 / max) for each theme.
   const pw = Number(params.get('pw') ?? 420);
@@ -130,66 +107,6 @@ if (params.has('pose')) {
     for (const [k, v] of [...cost].sort((a, b) => b[1] - a[1])) lines.push(`  ${k.padEnd(14)} ${(v / 200).toFixed(2)}`);
   }
   out.textContent = lines.join('\n');
-} else if (params.has('hammer')) {
-  // a hammerhead turning (straight, a gentle curve, a tight turn): does the hammer stay a hammer?
-  const canvas = document.createElement('canvas');
-  canvas.width = innerWidth;
-  canvas.height = innerHeight;
-  document.body.appendChild(canvas);
-  const ctx = canvas.getContext('2d')!;
-  const world = { w: innerWidth, h: innerHeight, t: 0, rand: seeded(3), dpr: 1, calm: 0 };
-  sharkScene().backdrop(ctx, world);
-  const big = params.has('big');
-  const cases: [number, number, number][] = big ? [[200, 300, 0.9], [200, 700, -1.6]] : [[110, 130, 0], [330, 130, 0.9], [110, 420, 2], [330, 420, -1.6], [220, 680, 3]];
-  for (const [x, y, turn] of cases) {
-    const s = shark(world, big ? 1 : 0.5, { x, y, angle: -0.9 }, 'hammerhead', 1) as unknown as {
-      update: (d: number, w: unknown) => void; draw: (c: CanvasRenderingContext2D, w: unknown) => void;
-      target: { x: number; y: number }; retarget: number; still: boolean;
-    };
-    (s as { still: boolean }).still = false;
-    // swim a little while turning toward a target off to one side, then draw
-    for (let f = 0; f < 40; f++) {
-      s.target = { x: x + Math.cos(-0.9 + turn) * 400, y: y + Math.sin(-0.9 + turn) * 400 };
-      s.retarget = 99;
-      world.t += 1 / 30;
-      s.update(1 / 30, world);
-    }
-    s.draw(ctx, world);
-    // debug: the path (blue), the body as drawn (red), the head (green)
-    const dbg = s as unknown as { frames(): { px: number; py: number }[]; drawn(): { px: number; py: number }[]; head: { x: number; y: number } };
-    ctx.fillStyle = 'rgba(0,0,255,0.7)';
-    for (const f of dbg.frames()) ctx.fillRect(f.px - 1, f.py - 1, 2, 2);
-    ctx.fillStyle = 'rgba(255,0,0,0.8)';
-    for (const f of dbg.drawn()) ctx.fillRect(f.px - 1, f.py - 1, 2, 2);
-    ctx.fillStyle = '#0a0';
-    ctx.fillRect(dbg.head.x - 3, dbg.head.y - 3, 6, 6);
-    // where the hammer should be: across the body at its front, ±1.7 × the body's half-width
-    const d = dbg.drawn();
-    const f0 = d[0]!;
-    const f3 = d[Math.min(d.length - 1, 3)]!;
-    const L = (s as unknown as { length: number }).length;
-    const W = L * 0.11 * 1.7;
-    const nx = (f3.py - f0.py) / Math.hypot(f3.px - f0.px, f3.py - f0.py);
-    const ny = -(f3.px - f0.px) / Math.hypot(f3.px - f0.px, f3.py - f0.py);
-    ctx.strokeStyle = '#0a0';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(f0.px + nx * W, f0.py + ny * W);
-    ctx.lineTo(f0.px - nx * W, f0.py - ny * W);
-    ctx.stroke();
-  }
-} else if (params.has('vpose')) {
-  // still visitors (manta, turtle) and each jelly kind, big enough to judge their shapes
-  const canvas = document.createElement('canvas');
-  canvas.width = innerWidth;
-  canvas.height = innerHeight;
-  document.body.appendChild(canvas);
-  const ctx = canvas.getContext('2d')!;
-  const world = { w: innerWidth, h: innerHeight, t: 0, rand: seeded(3), dpr: 1, calm: 0 };
-  sharkScene().backdrop(ctx, world);
-  manta(world, { x: 330, y: 190, angle: 0 }).draw(ctx, world);
-  turtle(world, { x: 300, y: 470, angle: 0 }).draw(ctx, world);
-  turtle(world, { x: 330, y: 700, angle: -0.6 }).draw(ctx, world);
 } else if (params.has('jkinds')) {
   const canvas = document.createElement('canvas');
   canvas.width = innerWidth;
@@ -242,7 +159,7 @@ if (params.has('pose')) {
   canvas.style.height = `${ph}px`;
   document.body.appendChild(canvas);
   const ctx = canvas.getContext('2d')!;
-  const scene = THEMES.find((t) => t.id === initial)?.scene?.() ?? sharkScene();
+  const scene = THEMES.find((t) => t.id === initial)?.scene?.() ?? oceanScene('light');
   const calm = params.has('calm') ? 1 : 0;
   const text = params.get('text')?.split(',').map(Number);
   const pointer = params.get('pointer')?.split(',').map(Number);
