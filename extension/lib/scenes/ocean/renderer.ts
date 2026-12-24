@@ -505,6 +505,9 @@ export class AsciiRenderer {
   private sharkKind = new Uint8Array(0);
   /** AskThePage: per cell, how far its shark has sunk beneath a bigger one (0 .. 1). */
   private sharkUnder = new Float32Array(0);
+  /** AskThePage: per cell, the body key and skin step drawn last frame (hysteresis against flicker). */
+  private lastKey = new Uint32Array(0);
+  private lastStep = new Uint8Array(0);
   /** Cells darkened by a shark's shadow on the seabed. */
   private sharkShadow = new Uint8Array(0);
   private spine = new Float32Array(SHARK_NODES * 2);
@@ -586,6 +589,8 @@ export class AsciiRenderer {
       this.sharkDepth = new Float32Array(n);
       this.sharkKind = new Uint8Array(n);
       this.sharkUnder = new Float32Array(n);
+      this.lastKey = new Uint32Array(n);
+      this.lastStep = new Uint8Array(n);
       this.sharkShadow = new Uint8Array(n);
       this.fishStamp = new Uint32Array(n);
     }
@@ -1021,8 +1026,14 @@ export class AsciiRenderer {
           const coverage = hits / 5;
 
           const i = r * cols + c;
+          // AskThePage: a shark's soft outline never overwrites another (smaller, drawn earlier) shark's body: where
+          // two cross, the solid cells stay, instead of holes punched by the edge glyphs
+          if (!(centerHit && coverage >= 0.6) && sharkFlag[i] && sharkFlag[i] !== FLAG_EDGE) continue;
           // Body-anchored key so each glyph rides along with the skin.
-          const key = (hash3(Math.round(s * 52), Math.round(v / (cw * 0.9)), sh.id) * 4294967295) >>> 0;
+          // AskThePage: the body is keyed in steps of one cell (theirs: 1/52 of the length, finer than a cell for a
+          // shark under ~420 px, so a cell's character changed several times while the body crossed it: 21% of a
+          // shark's cells changed character every frame)
+          const key = (hash3(Math.round((s * L) / cw), Math.round(v / (cw * 0.9)), sh.id) * 4294967295) >>> 0;
           sharkKey[i]! = key;
           sharkDepth[i]! = sh.depth;
           this.sharkUnder[i]! = sh.under ?? 0;
@@ -1030,8 +1041,9 @@ export class AsciiRenderer {
 
           if (centerHit && coverage >= 0.6) {
             sharkFlag[i]! = flag;
-            const flicker = (hash3(c, r, Math.floor(t * 6)) - 0.5) * 0.06;
-            sharkShade[i]! = clamp(shade + flicker, 0, 1);
+            // AskThePage: no per-cell shade flicker (theirs: re-rolled per screen cell 6 times a second, which flipped
+            // characters at the ramp's steps)
+            sharkShade[i]! = clamp(shade, 0, 1);
             const sc = c + shadowDc;
             const sr = r + shadowDr;
             if (sc < cols && sr < rows) sharkShadow[sr * cols + sc]! = 1;
@@ -1062,7 +1074,8 @@ export class AsciiRenderer {
       const [tr, tg, tb] = SHAPES[KINDS[sharkKind[i]!]!].tint;
 
       // Colours re-roll on a staggered clock so the hide shimmers.
-      const tick = Math.floor(t * 2.4 + (key % 997) / 97);
+      // AskThePage: a slower shimmer (theirs 2.4 Hz) and fewer pale flecks (they read as holes on paper)
+      const tick = Math.floor(t * 0.8 + (key % 997) / 97);
       const roll = hash3(key, tick, 7);
 
       if (flag === FLAG_EDGE) {
@@ -1101,7 +1114,12 @@ export class AsciiRenderer {
       } else {
         level = 46 + shade * 160;
         const jitter = ((key >>> 4) % 3) - 1;
-        glyph = SKIN_RAMP[clamp(Math.floor((1 - shade) * 8.99) + jitter, 0, SKIN_RAMP.length - 1)]!;
+        let step = clamp(Math.floor((1 - shade) * 8.99) + jitter, 0, SKIN_RAMP.length - 1);
+        // AskThePage: hysteresis: the same place on the body keeps its character unless its shade moved a whole step
+        if (this.lastKey[i] === key && Math.abs(this.lastStep[i]! - step) <= 1) step = this.lastStep[i]!;
+        this.lastKey[i] = key;
+        this.lastStep[i] = step;
+        glyph = SKIN_RAMP[step]!;
       }
       // Silhouette stage: one flat tone, so only the coverage shows.
       if (stage === "silhouette") level = 150;
@@ -1117,7 +1135,7 @@ export class AsciiRenderer {
       else if (flag === FLAG_SPOT || flag === FLAG_FLECK) color = palette.spot;
       else if (flag === FLAG_MOUTH) color = palette.mouth;
       else if (palette.accents.length && roll < 0.09) color = palette.accents[key % palette.accents.length]!;
-      else if (roll < 0.13) color = palette.fleck;
+      else if (roll < (palette.accents.length ? 0.13 : 0.035)) color = palette.fleck;
       else color = shade > 0.55 ? palette.glyphLit : palette.glyphShadow;
       ctx.fillStyle = color;
       ctx.fillText(glyph, x + cw / 2, y + ch / 2 + 1);
