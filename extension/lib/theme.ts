@@ -30,6 +30,53 @@ export const themeMeta = (id: ThemeId): ThemeMeta => THEMES.find((t) => t.id ===
 export const prefersReducedMotion = () =>
   typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+// The background can be stopped (WCAG 2.2.2: moving content that runs on its own needs a way to pause it), apart
+// from the OS's "reduce motion", which always gives a still frame.
+const MOTION_KEY = 'askthepage-motion';
+const MOTION_EVENT = 'askthepage-motion-change';
+
+export function animationEnabled(): boolean {
+  try {
+    return localStorage.getItem(MOTION_KEY) !== 'off';
+  } catch {
+    return true; // storage blocked: the default
+  }
+}
+
+export function setAnimationEnabled(on: boolean): void {
+  try {
+    if (on) localStorage.removeItem(MOTION_KEY);
+    else localStorage.setItem(MOTION_KEY, 'off');
+  } catch {
+    // storage blocked: still applies to this page
+  }
+  window.dispatchEvent(new CustomEvent(MOTION_EVENT, { detail: on }));
+}
+
+/** Whether the background moves: off under the OS's "reduce motion" or when turned off; follows both live (and
+ *  the setting changed in another window of the extension). */
+export function useBackgroundMotion(): { moving: boolean; enabled: boolean; reduced: boolean; setEnabled: (on: boolean) => void } {
+  const [enabled, setEnabled] = useState(animationEnabled);
+  const [reduced, setReduced] = useState(prefersReducedMotion);
+  useEffect(() => {
+    const mq = typeof matchMedia !== 'undefined' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+    const onReduce = () => setReduced(!!mq?.matches);
+    const onPref = (e: Event) => setEnabled(e instanceof CustomEvent ? e.detail !== false : animationEnabled());
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === MOTION_KEY || e.key === null) setEnabled(animationEnabled());
+    };
+    mq?.addEventListener('change', onReduce);
+    window.addEventListener(MOTION_EVENT, onPref);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      mq?.removeEventListener('change', onReduce);
+      window.removeEventListener(MOTION_EVENT, onPref);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+  return { moving: enabled && !reduced, enabled, reduced, setEnabled: setAnimationEnabled };
+}
+
 export function storedTheme(): ThemeId {
   const t = typeof localStorage !== 'undefined' ? localStorage.getItem(KEY) : null;
   if (THEMES.some((x) => x.id === t)) return t as ThemeId;

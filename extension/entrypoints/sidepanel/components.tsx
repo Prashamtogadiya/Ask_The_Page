@@ -22,7 +22,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import type { Citation, DoneInfo, Estimate, ModelUsage, PageBody } from '@/lib/api';
 import { faviconUrl, hostOf as linkHost, isAllowedLink } from '@/lib/safe-links';
 import { type PendingSelection, wordCount } from '@/lib/selection';
-import { THEMES, type ThemeId } from '@/lib/theme';
+import { THEMES, type ThemeId, themeMeta, useBackgroundMotion } from '@/lib/theme';
 import { cn, glass } from '@/lib/utils';
 
 export const MODEL_NAMES: Record<string, string> = {
@@ -92,6 +92,46 @@ const DATA_FLOWS: [string, string][] = [
   ['Database (Neon)', 'Pages you indexed and conversation memory, until you forget them.'],
 ];
 
+/** Turn the background's animation off and on (a still frame stays). Under the system's "reduce motion" it's
+ *  always still, and the switch says so. */
+function MotionSwitch() {
+  const { enabled, reduced, setEnabled } = useBackgroundMotion();
+  const on = enabled && !reduced;
+  return (
+    <div className="mt-1 border-t px-2 pt-2 pb-1">
+      <button
+        type="button"
+        role="switch"
+        aria-checked={on}
+        disabled={reduced}
+        onClick={() => setEnabled(!enabled)}
+        className="flex w-full items-center justify-between gap-3 rounded-md text-left text-sm font-medium disabled:opacity-60"
+      >
+        Animate background
+        <span
+          aria-hidden
+          className={cn(
+            'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors',
+            on ? 'border-transparent bg-brand' : 'bg-muted',
+          )}
+        >
+          <span
+            className={cn(
+              'absolute size-4 rounded-full bg-background shadow-sm transition-transform motion-reduce:transition-none',
+              on ? 'translate-x-4' : 'translate-x-0.5',
+            )}
+          />
+        </span>
+      </button>
+      <p className="pt-1 text-[11px] text-muted-foreground">
+        {reduced
+          ? 'Your system asks for reduced motion, so the background stays still.'
+          : 'Pauses when the panel is hidden, and slows down while you read.'}
+      </p>
+    </div>
+  );
+}
+
 /** Theme picker: palette swatches with a one-line description of each animated scene. */
 function ThemePicker(props: { theme: ThemeId; onTheme: (id: ThemeId, from?: { x: number; y: number }) => void }) {
   return (
@@ -133,7 +173,7 @@ function ThemePicker(props: { theme: ThemeId; onTheme: (id: ThemeId, from?: { x:
             {props.theme === t.id && <Check className="size-4 shrink-0 text-brand" />}
           </button>
         ))}
-        <p className="px-2 pt-1.5 pb-1 text-[11px] text-muted-foreground">Animations pause when the panel is hidden and stay still if your system asks for reduced motion.</p>
+        {themeMeta(props.theme).scene && <MotionSwitch />}
       </PopoverContent>
     </Popover>
   );

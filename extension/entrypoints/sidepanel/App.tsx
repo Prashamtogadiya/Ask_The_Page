@@ -32,6 +32,8 @@ import {
 import { fetchPdf, looksLikePdf, PdfDownloadError, pdfFilename, pdfPageOf } from '@/lib/pdf';
 import { cleanVideoTitle, fmtTime, seekVideo, timeOfSection, youtubeVideoId } from '@/lib/youtube';
 import { ImageError, imagesInPaste, MAX_IMAGES, prepareImage } from '@/lib/images';
+import { type Activity } from '@/lib/scenes/engine';
+import { originOf, sceneEvent } from '@/lib/scenes/signals';
 import { headingsOf, starters } from '@/lib/starters';
 import { useTheme } from '@/lib/theme';
 import { cn, glass } from '@/lib/utils';
@@ -137,6 +139,12 @@ export default function App() {
   const selectionId = selection?.status === 'ready' ? selection.pageId : null;
   const chatKey = selectionId ?? (page.kind === 'ready' ? page.pageId : null);
   const messages = chatKey ? (chats[chatKey] ?? []) : [];
+  // what the background's animals react to: thinking (no words yet), then answering, then idle
+  const lastMsg = messages[messages.length - 1];
+  const activity: Activity =
+    busy && lastMsg?.role === 'assistant' && lastMsg.streaming ? (lastMsg.text ? 'answering' : 'thinking') : 'idle';
+  // a ripple in the background, from the top of the message box
+  const ripple = (kind: 'send' | 'done') => sceneEvent(kind, originOf(inputRef.current?.closest('form')));
   // Images attached to the next question (pasted, dropped or uploaded), like the typed draft: sent once, then gone
   const [images, setImages] = useState<AttachedImage[]>([]);
   const imagesRef = useRef(images);
@@ -485,6 +493,7 @@ export default function App() {
       ],
     }));
     setBusy(true);
+    ripple('send');
     const ac = new AbortController();
     abortRef.current = ac;
 
@@ -523,6 +532,7 @@ export default function App() {
           onDone: (d) => {
             setThreads((t) => ({ ...t, [key]: d.thread_id }));
             updateLast(key, (m) => ({ ...m, done: d, streaming: false, status: undefined }));
+            if (!d.awaiting_approval) ripple('done');
           },
           onError: (err) => {
             if (err.code === 'page_not_found' && !retried) {
@@ -634,6 +644,7 @@ export default function App() {
           onDone: (d) => {
             setThreads((t) => ({ ...t, [key]: d.thread_id }));
             onWeb((m) => ({ ...m, done: d, streaming: false, status: undefined }));
+            if (action === 'approve') ripple('done');
           },
           onError: (err) => {
             if (err.code === 'nothing_pending') outcome = 'expired';
@@ -819,7 +830,7 @@ export default function App() {
           <p className="text-sm font-medium text-brand">Drop images to ask about them (up to {MAX_IMAGES})</p>
         </div>
       )}
-      <SceneCanvas theme={theme} calm={messages.length > 0} />
+      <SceneCanvas theme={theme} calm={messages.length > 0} activity={activity} />
       <Header
         theme={theme}
         onTheme={chooseTheme}
