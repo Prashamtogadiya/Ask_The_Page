@@ -61,6 +61,8 @@ export interface Scene {
   spawn?(world: World, actors: Actor[]): Actor[];
   /** overall opacity of the actors (readability over moving art) */
   alpha: number;
+  /** frames a second it wants (default 30); reading runs at two thirds of it, idle at half */
+  fps?: number;
 }
 
 export const MONO = '"Cascadia Mono", "Consolas", ui-monospace, "SF Mono", Menlo, monospace';
@@ -186,10 +188,8 @@ function lineMask(owner: object, lines: Rect[], world: World, width: number, hei
 }
 const MOOD: Record<Activity, number> = { idle: 0, thinking: 1, answering: 0.55 };
 const IDLE_AFTER_MS = 60_000; // no pointer, typing or answers for a minute: half the frame rate (battery)
-const IDLE_FPS = 15;
-// while you read, everything moves at a third of its speed and snaps to whole tiles: 20 frames a second look the
-// same as 30
-const READING_FPS = 20;
+const IDLE_SLOWER = 2; // frame interval × this after a minute with nothing happening (battery)
+const READING_SLOWER = 1.5; // frame interval × this while you read (it all moves at a third of the speed)
 
 /** Fill r with alpha a, fading to nothing over f px outside it (a soft-edged rectangle, without a blur filter). */
 export function featherRect(ctx: CanvasRenderingContext2D, r: Rect, f: number, a: number): void {
@@ -347,9 +347,11 @@ export function loop(
   let stopped = false;
   let firstDrawn = false;
   let lastActive = host.now();
-  const busyFrame = 1000 / (opts.fps ?? 30);
-  const idleFrame = 1000 / IDLE_FPS;
-  const readingFrame = 1000 / READING_FPS;
+  const busyFrame = 1000 / (opts.fps ?? scene.fps ?? 30);
+  // reading: everything moves at a third of its speed, so fewer frames look the same (30 → 20 fps, 60 → 40);
+  // a minute with nothing happening: half (30 → 15, 60 → 30)
+  const readingFrame = busyFrame * READING_SLOWER;
+  const idleFrame = busyFrame * IDLE_SLOWER;
   const wake = () => {
     lastActive = host.now();
   };
@@ -402,7 +404,7 @@ export function loop(
     if (clampDpr(host.dpr()) !== world.dpr) resize(); // moved to a screen of another density
     const resting = (world.mood ?? 0) < 0.05;
     const interval =
-      resting && now - lastActive > IDLE_AFTER_MS ? idleFrame : resting && world.calm > 0.9 ? Math.max(busyFrame, readingFrame) : busyFrame;
+      resting && now - lastActive > IDLE_AFTER_MS ? idleFrame : resting && world.calm > 0.9 ? readingFrame : busyFrame;
     // 2 ms of slack: frames come every 16.7 ms on a 60 Hz screen, and the second one can land a hair short of
     // 33.3 ms (timing jitter): without it the loop waits for the third and runs at 20-27 fps instead of 30
     if (now - last < interval - 2) return;
