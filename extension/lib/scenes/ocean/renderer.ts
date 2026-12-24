@@ -55,6 +55,8 @@ interface Palette {
   tone: (level: number, tr: number, tg: number, tb: number) => string;
   /** Hairline and markers for the spine stage. */
   line: string;
+  /** AskThePage: a shark's shadow cell on the seabed. */
+  shadow: string;
 }
 
 const PAPER = [247, 246, 243];
@@ -79,6 +81,7 @@ const PALETTES: Record<Theme, Palette> = {
     tone: (level, tr, tg, tb) =>
       `rgb(${Math.min(255, Math.round(level * tr))},${Math.min(255, Math.round(level * tg))},${Math.min(255, Math.round(level * tb + 4))})`,
     line: "rgba(235,230,219,0.75)",
+    shadow: "rgba(0,0,0,0.55)",
   },
   // Graphite on paper: lit skin fades toward the paper, shadow sinks toward the ink.
   // Species tints are applied at half strength so it still reads as a drawing.
@@ -104,6 +107,7 @@ const PALETTES: Record<Theme, Palette> = {
       return `rgb(${ch(0, tr)},${ch(1, tg)},${ch(2, tb)})`;
     },
     line: "rgba(35,35,35,0.75)",
+    shadow: "rgba(52,58,64,0.075)",
   },
 };
 
@@ -404,6 +408,18 @@ function inTriangle(
 }
 
 /** Visible dark-grey cell grid, snapped to device pixels. Shared with the sidebar backdrop. */
+/** AskThePage: a shark's half-width at s ∈ [0, 1] (snout → tail), as a fraction of its length. */
+export function sharkHalfWidth(kind: SharkKind, s: number) {
+  return SHAPES[kind]!.halfWidth(clamp(s, 0, 1));
+}
+
+/** AskThePage: the theme's fill for a 0–255 brightness under an (r, g, b) tint, and its glyph inks, so the other
+ *  animals and the seabed are drawn in the sharks' own colours. */
+export function themeInk(theme: Theme) {
+  const p = PALETTES[theme]!;
+  return { tone: p.tone, lit: p.glyphLit, shadow: p.glyphShadow, bg: p.bg };
+}
+
 export function paintGrid(
   g: CanvasRenderingContext2D, W: number, H: number, cw: number, ch: number, dpr: number,
   stroke = "rgba(255,255,255,0.055)",
@@ -570,20 +586,52 @@ export class AsciiRenderer {
 
   /** Draw the world onto `target` (its stage is drawn separately: paintStage). */
   render(world: World, dt: number, target: CanvasRenderingContext2D) {
-    this.ctx = target;
-    const { ctx, dpr, cols, ch } = this;
-    if (cols === 0) return;
-    const t = world.time;
+    this.prepare(world, dt);
+    this.paint(world, target);
+  }
 
+  /** AskThePage: the shadows of the sharks on the seabed, `shadowLift` × a shark's length below and to the right of
+   *  it (the sun high in the upper left): the same cells as the body, offset. Theirs only dimmed the background
+   *  dots under a shark (none on paper). Null: no shadows. */
+  shadowLift: { x: number; y: number } | null = null;
+
+  /** AskThePage: the work before drawing (split from render, so the shadows can be drawn under other things: the
+   *  sharks' cells, the wake). */
+  prepare(world: World, dt: number) {
+    if (this.cols === 0) return;
     this.consumeEvents(world);
     if (this.stage === "spine" || this.sharkOpacity <= 0) {
       this.sharkFlag.fill(0);
       this.sharkShadow.fill(0);
     } else {
-      this.rasterizeSharks(world.sharks, t);
+      this.rasterizeSharks(world.sharks, world.time);
     }
     this.depositWake(world);
     this.diffuse(dt);
+  }
+
+  /** AskThePage: the sharks' shadows (see shadowLift), as faint cells. Call after prepare. */
+  paintShadows(target: CanvasRenderingContext2D) {
+    const { cols, rows, cw, ch, sharkShadow, sharkFlag, dpr } = this;
+    if (!this.shadowLift || cols === 0 || this.sharkOpacity <= 0) return;
+    target.save();
+    target.setTransform(dpr, 0, 0, dpr, 0, 0);
+    target.globalAlpha *= this.sharkOpacity;
+    target.fillStyle = this.palette.shadow;
+    const n = cols * rows;
+    for (let i = 0; i < n; i++) {
+      if (!sharkShadow[i]! || sharkFlag[i]!) continue; // under the body itself it's hidden anyway
+      target.fillRect((i % cols) * cw + 1, ((i / cols) | 0) * ch + 1, cw - 1, ch - 1);
+    }
+    target.restore();
+  }
+
+  /** AskThePage: draw what prepare worked out (the dots, the wake, the fish, the sharks). */
+  paint(world: World, target: CanvasRenderingContext2D) {
+    this.ctx = target;
+    const { ctx, dpr, cols, ch } = this;
+    if (cols === 0) return;
+    const t = world.time;
 
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -932,8 +980,9 @@ export class AsciiRenderer {
       if (c0 > c1 || r0 > r1) continue;
 
       const skipBeyond = reach + Math.hypot(cw, ch);
-      const shadowDc = Math.round((L * 0.035) / cw) + 1;
-      const shadowDr = Math.round((L * 0.02) / ch) + 1;
+      const lift = this.shadowLift; // AskThePage: an adjustable offset (theirs: the fixed one below)
+      const shadowDc = lift ? Math.round((L * lift.x) / cw) : Math.round((L * 0.035) / cw) + 1;
+      const shadowDr = lift ? Math.round((L * lift.y) / ch) : Math.round((L * 0.02) / ch) + 1;
 
       for (let r = r0; r <= r1; r++) {
         for (let c = c0; c <= c1; c++) {
