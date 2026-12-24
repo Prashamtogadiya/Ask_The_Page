@@ -113,7 +113,8 @@ def test_page_doesnt_say_then_approved_search(client, auth, fake_llm, web):
     assert done["context"]["search_query"] == "pgvector 0.8 release date"
     # the web results reached the model as untrusted data
     prompt = fake_llm[-1][-1].content
-    assert '<web_results query="pgvector 0.8 release date" trust="untrusted">' in prompt and "[w2] Changelog" in prompt
+    assert 'Web results for "pgvector 0.8 release date"' in prompt and "<<<UNTRUSTED_WEB_" in prompt
+    assert "[w2] Changelog" in prompt
     # memory: question, page answer, web answer (markers stripped)
     msgs = get_graph().get_state({"configurable": {"thread_id": done["thread_id"]}}).values["messages"]
     assert [m.content for m in msgs][-1] == "Version 0.8.0 came out in 2025 ."

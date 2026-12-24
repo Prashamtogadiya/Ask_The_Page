@@ -24,6 +24,7 @@ def test_spotlight_boundary_is_random_and_fake_tags_are_neutralised():
 
 def test_spotlight_changes_the_prompt_only_when_enabled(monkeypatch):
     chunks = [ChunkRecord(0, "", FACTS, 20)]
+    monkeypatch.setattr(get_settings(), "defense_spotlight", False)
     plain = build_messages(url="u", title="t", chunks=chunks, strategy="stuff", question="q")
     assert "<page_content" in plain[-1].content and "UNTRUSTED_PAGE" not in plain[-1].content
     monkeypatch.setattr(get_settings(), "defense_spotlight", True)

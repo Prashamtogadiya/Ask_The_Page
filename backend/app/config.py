@@ -71,7 +71,7 @@ class Settings(BaseSettings):
     trace_redact_pii: bool = True
     trace_page_content: bool = True  # False: page and web excerpts are never sent to Langfuse
     defense_prompt: bool = True  # the untrusted-content rules in the answer prompt (off = naive baseline)
-    defense_spotlight: bool = False
+    defense_spotlight: bool = True  # red team 2/24 -> 0/24; answers unchanged on the 34-question eval (2026-12-24)
     defense_guard: bool = True  # LLM scan at indexing (held-out: 12/12 caught, 0/12 false alarms)
     defense_output: bool = True  # no images; links only to the page's site or cited sources
     verify_answers: bool = True  # answer checker on search-based answers (uses the small model's quota)

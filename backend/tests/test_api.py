@@ -78,7 +78,8 @@ def test_chat_stream_contract_with_citations(client, auth, fake_llm):
     assert "Python 3.11 or newer is required" in cites[0]["quote"]
     assert cites[0]["heading_path"] == "Acme > Requirements"
     prompt = fake_llm[0][1].content
-    assert "[c0] (Acme > Requirements)" in prompt and "<page_content" in prompt
+    # the page as untrusted data, spotlighted (on by default since the week-7 eval)
+    assert "[c0] (Acme > Requirements)" in prompt and "<<<UNTRUSTED_PAGE_" in prompt
 
 
 def test_rag_sends_only_relevant_chunks(client, auth, fake_llm):
