@@ -14,9 +14,9 @@ describe('scenes', () => {
 });
 
 describe('themes', () => {
-  it('has a calm theme and four animated ones', () => {
-    expect(THEMES.map((t) => t.id)).toEqual(['plain', 'sharks', 'koi', 'jellyfish', 'whales']);
-    expect(THEMES.filter((t) => t.scene).length).toBe(4);
+  it('has a calm theme and five animated ones', () => {
+    expect(THEMES.map((t) => t.id)).toEqual(['plain', 'sharks', 'koi', 'jellyfish', 'abyss', 'whales']);
+    expect(THEMES.filter((t) => t.scene).length).toBe(5);
     expect(THEMES.find((t) => t.id === 'plain')?.scene).toBeUndefined();
   });
 
@@ -38,7 +38,12 @@ describe('themes', () => {
     // a fake 2D context that records how much gets drawn
     let ops = 0;
     const ctx = new Proxy({} as Record<string, unknown>, {
-      get: (_t, k) => (k === 'measureText' ? () => ({ width: 5 }) : () => void ops++),
+      get: (_t, k) =>
+        k === 'measureText'
+          ? () => ({ width: 5 })
+          : k === 'createLinearGradient' || k === 'createRadialGradient'
+            ? () => ({ addColorStop() {} })
+            : () => void ops++,
       set: () => true,
     }) as unknown as CanvasRenderingContext2D;
     for (const t of THEMES.filter((x) => x.scene)) {
@@ -74,7 +79,7 @@ describe('themes', () => {
     let overlapping = 0;
     for (const seed of [1, 2, 3]) {
       const w = { w: 400, h: 760, t: 0, rand: seeded(seed), dpr: 1, calm: 0 };
-      const sh = sharks().populate(w).filter((a) => 'spine' in a) as unknown as S[];
+      const sh = sharks().populate(w).filter((a) => 'spine' in a && !!(a as { pod?: unknown }).pod) /* the pod, not the far one below */ as unknown as S[];
       expect(sh).toHaveLength(4);
       const inside = (p: { x: number; y: number }) => p.x > 0 && p.x < w.w && p.y > 0 && p.y < w.h;
       for (let f = 0; f < 20 * 120; f++) {
@@ -148,7 +153,7 @@ describe('themes', () => {
 
   it('four sharks: a small one, two middling, a bigger one', () => {
     const w = { w: 400, h: 760, t: 0, rand: seeded(3), dpr: 1, calm: 0 };
-    const sh = sharks().populate(w).filter((a) => 'spine' in a) as unknown as { length: number }[];
+    const sh = sharks().populate(w).filter((a) => 'spine' in a && !!(a as { pod?: unknown }).pod) /* the pod, not the far one below */ as unknown as { length: number }[];
     const sizes = sh.map((s) => s.length).sort((a, b) => a - b);
     expect(sizes).toHaveLength(4);
     // whichever kind each is, the order holds: the small one is clearly the smallest, the big one the biggest
@@ -220,7 +225,14 @@ describe('themes', () => {
   it("a jelly's bell keeps its shape as it turns and moves", () => {
     let tiles = 0;
     const ctx = new Proxy({} as Record<string, unknown>, {
-      get: (_t, k) => (k === 'fillRect' ? () => void tiles++ : k === 'measureText' ? () => ({ width: 5 }) : () => {}),
+      get: (_t, k) =>
+        k === 'fillRect'
+          ? () => void tiles++
+          : k === 'measureText'
+            ? () => ({ width: 5 })
+            : k === 'createLinearGradient' || k === 'createRadialGradient'
+              ? () => ({ addColorStop() {} })
+              : () => {},
       set: () => true,
     }) as unknown as CanvasRenderingContext2D;
     const counts: number[] = [];

@@ -5,7 +5,7 @@ import { flushSync } from 'react-dom';
 import type { Scene } from '@/lib/scenes/engine';
 import { jellyfish, koiPond, sharks, whales } from '@/lib/scenes/mosaic';
 
-export type ThemeId = 'plain' | 'sharks' | 'koi' | 'jellyfish' | 'whales';
+export type ThemeId = 'plain' | 'sharks' | 'koi' | 'jellyfish' | 'abyss' | 'whales';
 
 export interface ThemeMeta {
   id: ThemeId;
@@ -18,10 +18,11 @@ export interface ThemeMeta {
 
 export const THEMES: ThemeMeta[] = [
   { id: 'plain', name: 'Plain', description: 'Calm, no animation', dark: false, swatch: ['#f2f2f2', '#1f1f1f', '#2563eb'] },
-  { id: 'sharks', name: 'Sharks', description: 'Mosaic sharks gliding over a fine grid', dark: false, swatch: ['#f7f7f6', '#5c6676', '#7e6e5a'], scene: sharks },
+  { id: 'sharks', name: 'Sharks', description: 'Sharks over sunlit shallows', dark: false, swatch: ['#f5f1e9', '#5c6676', '#4fa89a'], scene: sharks },
   { id: 'koi', name: 'Koi', description: 'Koi weaving between lily pads', dark: false, swatch: ['#e8f1ec', '#ee6228', '#1e1e22'], scene: koiPond },
-  { id: 'jellyfish', name: 'Jellyfish', description: 'Glowing jellies drifting through the dark', dark: true, swatch: ['#0d0c10', '#ffc478', '#ff7a59'], scene: jellyfish },
-  { id: 'whales', name: 'Whales', description: 'Humpbacks drifting through deep water', dark: true, swatch: ['#0b1a2e', '#466080', '#d6e2ec'], scene: whales },
+  { id: 'jellyfish', name: 'Jellyfish', description: 'Four kinds of glowing jelly in the dark', dark: true, swatch: ['#0d0c10', '#ffc478', '#ff7a59'], scene: () => jellyfish('amber') },
+  { id: 'abyss', name: 'Deep sea', description: 'Blue-green glow of the real deep', dark: true, swatch: ['#06111a', '#5ad1ff', '#3fe0c5'], scene: () => jellyfish('abyss') },
+  { id: 'whales', name: 'Whales', description: 'Humpbacks in deep blue water', dark: true, swatch: ['#0b1a2e', '#466080', '#d6e2ec'], scene: whales },
 ];
 
 const KEY = 'askthepage-theme';

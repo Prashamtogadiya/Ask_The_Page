@@ -95,10 +95,12 @@
   --flow-size: 200% 100%;
   --flow-move: flow 7s linear infinite;
   --flow-glow: 0.35;
-  --halo: #fefefe; /* soft glow behind text, so it stays crisp over the moving art */
-  /* near-monochrome like the mosaic: Plain's neutral tokens, pure white paper, the grid is the texture */
-  --backdrop: #fefefe;
-  --background: #fefefe;
+  --halo: #f5f1e9; /* soft glow behind text, so it stays crisp over the moving art */
+  /* a shade darker than Plain's: secondary text stays at AA (4.5:1) over the faint art behind the messages */
+  --muted-foreground: oklch(0.45 0.008 80);
+  /* near-monochrome like the mosaic: Plain's neutral tokens on warm, sunlit sand; the grid is the texture */
+  --backdrop: #f5f1e9;
+  --background: #f5f1e9;
   --grain-opacity: 0;
   /* frosted: a faintly grey, see-through fill, a hairline grey edge (a white edge vanishes on white), a light
      inner top highlight, and a wide soft shadow so the surface floats above the art */
@@ -127,7 +129,7 @@
   --secondary: oklch(0.4 0.05 165 / 0.07);
   --secondary-foreground: oklch(0.24 0.03 165);
   --muted: oklch(0.4 0.05 165 / 0.08);
-  --muted-foreground: oklch(0.45 0.03 165);
+  --muted-foreground: oklch(0.41 0.03 165); /* AA (4.5:1) over the faint art behind the messages */
   --accent: oklch(0.4 0.05 165 / 0.09);
   --accent-foreground: oklch(0.24 0.03 165);
   --border: oklch(0.35 0.05 165 / 0.14);
@@ -173,6 +175,37 @@
   --glass-shadow: inset 0 1px 0 oklch(1 0 0 / 0.04), 0 12px 32px -14px oklch(0 0 0 / 0.8);
   --shine: oklch(0.8 0.15 60 / 0.75);
   --backdrop: #0e0d0c;
+  --grain-opacity: 0;
+}
+
+[data-theme="abyss"] {
+  /* deep-sea bioluminescence: cyan, teal, a violet glint */
+  --flow: linear-gradient(90deg, #5ad1ff, #3fe0c5, #9b8cff, #6fd8ff, #5ad1ff);
+  --flow-size: 200% 100%;
+  --flow-move: flow 7s linear infinite;
+  --flow-glow: 0.45;
+  --halo: #06111a;
+  --background: oklch(0.16 0.025 235);
+  --foreground: oklch(0.95 0.015 220);
+  --card: oklch(1 0 0 / 0.045);
+  --card-foreground: oklch(0.95 0.015 220);
+  --popover: oklch(0.2 0.03 235 / 0.92);
+  --popover-foreground: oklch(0.95 0.015 220);
+  --primary: oklch(0.78 0.12 215);
+  --primary-foreground: oklch(0.16 0.03 235);
+  --muted: oklch(1 0 0 / 0.07);
+  --muted-foreground: oklch(0.74 0.03 220);
+  --accent: oklch(1 0 0 / 0.08);
+  --border: oklch(1 0 0 / 0.09);
+  --input: oklch(1 0 0 / 0.13);
+  --ring: oklch(0.78 0.12 215 / 0.5);
+  --brand: oklch(0.82 0.12 210);
+  --brand-soft: oklch(0.82 0.12 210 / 0.16);
+  --glass-bg: oklch(0.21 0.03 235 / 0.5);
+  --glass-edge: oklch(1 0 0 / 0.09);
+  --glass-shadow: inset 0 1px 0 oklch(1 0 0 / 0.04), 0 12px 32px -14px oklch(0 0 0 / 0.8);
+  --shine: oklch(0.85 0.12 210 / 0.75);
+  --backdrop: #06111a;
   --grain-opacity: 0;
 }
 
