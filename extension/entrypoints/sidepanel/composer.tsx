@@ -20,6 +20,7 @@ import { type RefObject, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { RippleButton } from '@/components/ui/ripple-button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { type Command, COMMANDS, matchCommands, resolveInput } from '@/lib/commands';
 import { ACCEPT, MAX_IMAGES } from '@/lib/images';
@@ -415,15 +416,16 @@ export function Composer(props: {
         )}
         <Tooltip>
           <TooltipTrigger asChild>
-            {props.busy ? (
-              <button type="button" onClick={props.onStop} aria-label="Stop" className={SEND}>
-                <span className="size-2.5 rounded-[2px] bg-current" />
-              </button>
-            ) : (
-              <button type="submit" disabled={!canSend} aria-label="Send" className={SEND}>
-                <ArrowUpIcon className="size-4" />
-              </button>
-            )}
+            {/* one button that is Send or Stop (one shader surface, not a new one each time it changes) */}
+            <RippleButton
+              type={props.busy ? 'button' : 'submit'}
+              onClick={props.busy ? props.onStop : undefined}
+              disabled={!props.busy && !canSend}
+              aria-label={props.busy ? 'Stop' : 'Send'}
+              className={SEND}
+            >
+              {props.busy ? <span className="size-2.5 rounded-[2px] bg-current" /> : <ArrowUpIcon className="size-4" />}
+            </RippleButton>
           </TooltipTrigger>
           <TooltipContent>{props.busy ? 'Stop (Esc)' : 'Send (Enter) · new line: Shift+Enter · commands: /'}</TooltipContent>
         </Tooltip>
@@ -434,4 +436,4 @@ export function Composer(props: {
 
 // a crisp 32px circle: solid fill, hairline top highlight, small shadow; dims (not greys out) when idle
 const SEND =
-  'grid size-8 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground shadow-[inset_0_1px_0_oklch(1_0_0/0.18),0_1px_2px_oklch(0_0_0/0.25)] transition-[opacity,transform] hover:opacity-90 active:scale-95 disabled:pointer-events-none disabled:opacity-35';
+  'grid size-8 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground shadow-[inset_0_1px_0_oklch(1_0_0/0.18),0_1px_2px_oklch(0_0_0/0.25)] transition-[filter,transform] motion-safe:hover:-translate-y-px hover:brightness-110 motion-safe:active:scale-95 disabled:pointer-events-none disabled:opacity-35';
