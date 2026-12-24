@@ -160,7 +160,7 @@ if (params.has('bench')) {
   document.body.appendChild(canvas);
   const ctx = canvas.getContext('2d')!;
   const scene = THEMES.find((t) => t.id === initial)?.scene?.() ?? oceanScene('light');
-  const calm = params.has('calm') ? 1 : 0;
+  const calm = params.has('calm') ? Number(params.get('calm') || 1) : 0; // &calm (1) or &calm=0.5
   const text = params.get('text')?.split(',').map(Number);
   const pointer = params.get('pointer')?.split(',').map(Number);
   const world: World = {
