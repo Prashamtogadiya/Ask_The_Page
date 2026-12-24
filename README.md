@@ -25,6 +25,7 @@ private happens.
 | **Conversation memory** | Follow-ups are rewritten into standalone queries; older turns are folded into a running summary, so long conversations keep their context; memory is checkpointed in Postgres |
 | **Prompt-injection defenses** | Measured with a red-team suite; an injection scanner, an output guard, SSRF-safe link reading (see [Security](#security)) |
 | **Privacy controls** | Nothing is sent before you choose to use a page; a "Where your data goes" panel; "Forget this page"; traces masked before they leave the machine |
+| **A living background** | Optional animated themes drawn in ASCII tiles on a canvas: sharks over caustic-lit shallows (with shadows, V-wakes, remoras, a passing manta or turtle) and four real kinds of glowing jelly (amber, or the blue-green of real deep-sea light). While you read, the animals move into the empty parts of the panel and fade behind the text (every theme measured at WCAG AA in the worst frame); they react while the assistant thinks and ripple when an answer lands. A switch turns it off; "reduce motion" gives a still frame |
 | **Built for free tiers** | Answer cache, Gemini fallback when Groq is rate-limited, an embedding fallback chain, quota tracking with live countdowns |
 
 ## Architecture
