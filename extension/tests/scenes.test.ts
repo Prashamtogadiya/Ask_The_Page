@@ -1,6 +1,6 @@
 // The living background: reading state, app signals, jellies, ripples, the sharks.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type Actor, CALM_ALPHA, EVENT_LIFE, featherRect, paint, type Scene, seeded, step, UNDER_TEXT, type World } from '@/lib/scenes/engine';
+import { type Actor, CALM_ALPHA, READING, EVENT_LIFE, featherRect, paint, type Scene, seeded, step, UNDER_TEXT, type World } from '@/lib/scenes/engine';
 import { ALARM_TIME, Jelly, type JellyKind, stroke } from '@/lib/scenes/jellies';
 import { jellyfish } from '@/lib/scenes/mosaic';
 import { Ocean, oceanScene, sharkCast } from '@/lib/scenes/ocean';
@@ -62,17 +62,18 @@ describe('engine: reading state and signals', () => {
     expect(w.mood).toBeCloseTo(0.55);
   });
 
-  it('fades the scene behind the text while reading, not elsewhere', () => {
+  it('while reading, the messages\' block is cut out of the scene (to be frosted), not elsewhere', () => {
     expect(UNDER_TEXT).toBeLessThan(CALM_ALPHA);
     const scene: Scene = { alpha: 1, backdrop() {}, populate: () => [] };
     const actor: Actor = { update() {}, draw: (c) => c.fillRect(0, 0, 10, 10) };
     const main = recorder();
     const layer = recorder();
-    // reading, text on screen: the actors' layer gets a cut-out (destination-out) around the text
+    // reading, text on screen: the actors' layer gets the whole block cut out (destination-out), soft-edged; the
+    // frosted copy goes back in where canvases exist (not in this test)
     paint(main.ctx, layer.ctx, scene, world({ calm: 1, text: { x: 20, y: 100, w: 300, h: 200 } }), [actor]);
     const cut = layer.calls.filter((c) => c.comp === 'destination-out' && c.op === 'fillRect');
     expect(cut.length).toBeGreaterThanOrEqual(9); // the middle, four sides, four corners
-    expect(cut[0]!.style).toBe(`rgba(0,0,0,${1 - UNDER_TEXT / CALM_ALPHA})`);
+    expect(cut[0]!.style).toBe('rgba(0,0,0,1)');
     const blit = main.calls.find((c) => c.op === 'drawImage');
     expect(blit?.alpha).toBeCloseTo(CALM_ALPHA);
     // not reading: no layer at all (no cut-out, no copy of the whole panel), the actors at full strength
@@ -983,7 +984,7 @@ describe('the fade follows the lines of text', () => {
             if (k === 'createLinearGradient' || k === 'createRadialGradient') return () => ({ addColorStop() {} });
             if (k === 'canvas') return this;
             return (...a: unknown[]) => {
-              if (k === 'fillRect') maskDraws++;
+              if (k === 'fillRect' && this.width === 400 && this.height === 760) maskDraws++; // the line mask only
               return a;
             };
           },
@@ -1005,33 +1006,58 @@ describe('the fade follows the lines of text', () => {
     expect(first).toBeGreaterThanOrEqual(18); // two soft-edged boxes (9 fills each)
     paint(main.ctx, layer.ctx, scene, { ...w, lines: lines.map((r) => ({ ...r })) }, []); // the same lines, new objects
     expect(maskDraws).toBe(first);
-    const cut = layer.calls.filter((c) => c.comp === 'destination-out' && c.op === 'drawImage');
-    expect(cut).toHaveLength(2); // one copy of the mask per frame
-    expect(cut[0]!.alpha).toBeCloseTo(1 - UNDER_TEXT / CALM_ALPHA);
+    // per frame, two copies onto the layer: the frosted block, then the line mask (the recorder doesn't track
+    // save/restore, so they're told apart by order)
+    const blits = layer.calls.filter((c) => c.op === 'drawImage');
+    expect(blits).toHaveLength(4);
+    expect(blits[0]!.alpha).toBeCloseTo(READING.balanced.frost);
+    // behind a line: the frosted block cut further, down to UNDER_TEXT of the scene
+    expect(blits[1]!.alpha).toBeCloseTo(1 - UNDER_TEXT / CALM_ALPHA / READING.balanced.frost);
     paint(main.ctx, layer.ctx, scene, { ...w, lines: [{ x: 16, y: 200, w: 50, h: 20 }] }, []); // new text: drawn again
     expect(maskDraws).toBeGreaterThan(first);
   });
 
-  it('reading levels: Subtle shows less, Vivid more, away from the text and behind it', () => {
+  it('reading levels: Subtle shows less, Vivid more: away from the text, in the frosted block, and behind a line', () => {
+    class Fake {
+      width: number;
+      height: number;
+      constructor(w: number, h: number) {
+        this.width = w;
+        this.height = h;
+      }
+      getContext() {
+        return new Proxy({} as Record<string, unknown>, {
+          get: (_t, k) => (k === 'canvas' ? this : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {}),
+          set: () => true,
+        });
+      }
+    }
+    vi.stubGlobal('OffscreenCanvas', Fake);
     const scene: Scene = { alpha: 1, backdrop() {}, populate: () => [] };
     const actor: Actor = { update() {}, draw: (c) => c.fillRect(0, 0, 10, 10) };
     const strength = (reading: 'subtle' | 'balanced' | 'vivid') => {
       const main = recorder();
       const layer = recorder();
-      paint(main.ctx, layer.ctx, scene, world({ calm: 1, reading, text: { x: 0, y: 0, w: 10, h: 10 } }), [actor]);
-      const blit = main.calls.find((c) => c.op === 'drawImage')!;
-      const cut = layer.calls.find((c) => c.comp === 'destination-out' && c.op === 'fillRect')!;
-      const veil = Number(/rgba\(0,0,0,([\d.]+)\)/.exec(cut.style)![1]);
-      return { outside: blit.alpha, under: blit.alpha * (1 - veil) };
+      const lines = [{ x: 20, y: 120, w: 200, h: 20 }];
+      paint(main.ctx, layer.ctx, scene, world({ calm: 1, reading, text: { x: 16, y: 110, w: 368, h: 200 }, lines }), [actor]);
+      const blit = main.calls.find((c) => c.op === 'drawImage')!.alpha;
+      const [frost = NaN, cut = NaN] = layer.calls.filter((c) => c.op === "drawImage").map((c) => c.alpha); // frost, then the line cut
+      return { outside: blit, block: blit * frost, under: blit * frost * (1 - cut) };
     };
     const s = strength('subtle');
     const b = strength('balanced');
     const v = strength('vivid');
+    vi.unstubAllGlobals();
     expect(b.outside).toBeCloseTo(CALM_ALPHA);
-    expect(b.under).toBeCloseTo(UNDER_TEXT);
-    expect(s.outside).toBeLessThan(b.outside);
-    expect(s.under).toBeLessThan(b.under);
-    expect(v.outside).toBeGreaterThan(b.outside);
+    expect(b.under).toBeCloseTo(UNDER_TEXT); // behind a line: the level the worst-case contrast was measured at
+    for (const [lo, hi] of [
+      [s, b],
+      [b, v],
+    ] as const) {
+      expect(lo.outside).toBeLessThan(hi.outside);
+      expect(lo.block).toBeLessThan(hi.block);
+      expect(lo.under).toBeLessThan(hi.under);
+    }
     expect(v.under).toBeCloseTo(2 * b.under, 1);
   });
 });

@@ -3,9 +3,10 @@
 // All sprites are original, drawn in code (ASCII glyphs or pixel blocks), in the spirit of ASCII/pixel UI art.
 //
 // The reading state: while a conversation is open the animals are drawn on a layer of their own, which is shown
-// at CALM_ALPHA where there's no text and faded to UNDER_TEXT behind the messages (a soft-edged cut-out of the
-// layer, so the backdrop stays). The animals also choose goals away from the text. So the scene stays alive in the
-// empty parts of the panel without getting in the way of reading.
+// at CALM_ALPHA where there's no text; the whole block of messages becomes frosted glass (the scene behind it
+// blurred and faint, the backdrop showing through), cut further to UNDER_TEXT right behind each line of text. The
+// animals also choose goals away from the text. So the scene stays alive in the empty parts of the panel without
+// getting in the way of reading.
 //
 // The scene also hears the app (World.mood, World.events, World.pointer): animals react while an answer is being
 // worked on, ripples spread when a question is sent and when an answer is done, jellies flash when touched.
@@ -144,10 +145,12 @@ export const UNDER_TEXT = 0.08; // ... and behind the text (worst-case contrast 
 /** How much of the scene shows while you read: away from the text, and behind it. Balanced keeps all text at WCAG
  *  AA (measured, worst frame); Vivid shows twice as much behind the text, and secondary text may fall below AA. */
 export type ReadingLevel = 'subtle' | 'balanced' | 'vivid';
-export const READING: Record<ReadingLevel, { outside: number; under: number }> = {
-  subtle: { outside: 0.38, under: 0.04 },
-  balanced: { outside: CALM_ALPHA, under: UNDER_TEXT },
-  vivid: { outside: 0.75, under: 0.16 },
+/** outside: the scene's strength away from the messages; under: what's left right behind a line of text; frost: how
+ *  much of the blurred scene shows over the rest of the messages' block (× outside), between the lines. */
+export const READING: Record<ReadingLevel, { outside: number; under: number; frost: number }> = {
+  subtle: { outside: 0.38, under: 0.04, frost: 0.5 },
+  balanced: { outside: CALM_ALPHA, under: UNDER_TEXT, frost: 0.75 },
+  vivid: { outside: 0.75, under: 0.16, frost: 1 },
 };
 
 /** Where the messages are: the block (and, when known, the lines of text in it). A plain rectangle means a block. */
@@ -165,6 +168,79 @@ const LINE_FEATHER = 10; // px: ... then a soft edge this wide (the art comes ba
 /** The fade's shape for a set of lines (white, fully opaque where faded), drawn once and kept while the lines stay
  *  the same: each frame then costs one image copy, however many lines there are. */
 const masks = new WeakMap<object, { key: number; made: NonNullable<ReturnType<typeof makeCanvas>> }>();
+
+type Made = NonNullable<ReturnType<typeof makeCanvas>>;
+const FROST_STEPS = [3, 6]; // the block is shrunk to 1/3, then 1/6, and scaled back up: a soft ~8 px blur, cheaply
+const frosts = new WeakMap<object, Made[]>();
+function scratch(owner: object, i: number, w: number, h: number): Made | null {
+  const list = frosts.get(owner) ?? [];
+  let m = list[i];
+  if (!m || m.canvas.width !== w || m.canvas.height !== h) {
+    const made = makeCanvas(w, h);
+    if (!made) return null;
+    m = list[i] = made;
+    frosts.set(owner, list);
+  }
+  return m;
+}
+
+/** Frosted glass for the messages' block: the layer's pixels in and around `block`, blurred (shrunk and scaled back up:
+ *  a real blur filter on an animated canvas costs a full-size filter pass every frame) and masked to the block with a
+ *  soft edge. Returns the frosted patch and where it goes (device px), or null without canvases (tests). */
+function frostBlock(layer: CanvasRenderingContext2D, block: Rect, world: World): { canvas: AnyCanvas; x: number; y: number } | null {
+  const d = world.dpr;
+  const W = layer.canvas.width;
+  const H = layer.canvas.height;
+  const x0 = Math.max(0, Math.floor((block.x - FEATHER) * d));
+  const y0 = Math.max(0, Math.floor((block.y - FEATHER) * d));
+  const x1 = Math.min(W, Math.ceil((block.x + block.w + FEATHER) * d));
+  const y1 = Math.min(H, Math.ceil((block.y + block.h + FEATHER) * d));
+  const rw = x1 - x0;
+  const rh = y1 - y0;
+  if (rw < 8 || rh < 8) return null;
+  let src: AnyCanvas = layer.canvas;
+  let sx = x0;
+  let sy = y0;
+  let sw = rw;
+  let sh = rh;
+  for (let i = 0; i < FROST_STEPS.length; i++) {
+    const w = Math.max(1, Math.round(rw / FROST_STEPS[i]!));
+    const h = Math.max(1, Math.round(rh / FROST_STEPS[i]!));
+    const m = scratch(layer, i, w, h);
+    if (!m) return null;
+    m.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    m.ctx.clearRect(0, 0, w, h);
+    m.ctx.imageSmoothingEnabled = true;
+    m.ctx.imageSmoothingQuality = 'low'; // two steps already average; 'high' cost ~4 ms a frame
+    m.ctx.drawImage(src, sx, sy, sw, sh, 0, 0, w, h);
+    src = m.canvas;
+    sx = 0;
+    sy = 0;
+    sw = w;
+    sh = h;
+  }
+  const out = scratch(layer, FROST_STEPS.length, rw, rh);
+  if (!out) return null;
+  const o = out.ctx;
+  o.setTransform(1, 0, 0, 1, 0, 0);
+  o.globalCompositeOperation = 'source-over';
+  o.clearRect(0, 0, rw, rh);
+  o.imageSmoothingEnabled = true;
+  o.imageSmoothingQuality = 'low';
+  o.drawImage(src, 0, 0, sw, sh, 0, 0, rw, rh);
+  // keep it to the block, with the same soft edge as the cut it fills. The soft edge is drawn in several pieces, so it
+  // goes onto a mask of its own first: as destination-in, each piece would erase the others
+  const mask = scratch(layer, FROST_STEPS.length + 1, rw, rh);
+  if (!mask) return null;
+  mask.ctx.setTransform(1, 0, 0, 1, 0, 0);
+  mask.ctx.clearRect(0, 0, rw, rh);
+  mask.ctx.setTransform(d, 0, 0, d, -x0, -y0);
+  featherRect(mask.ctx, block, FEATHER, 1);
+  o.globalCompositeOperation = 'destination-in';
+  o.drawImage(mask.canvas, 0, 0);
+  o.globalCompositeOperation = 'source-over';
+  return { canvas: out.canvas, x: x0, y: y0 };
+}
 function linesKey(lines: Rect[], dpr: number, w: number, h: number): number {
   let k = Math.imul(Math.round(dpr * 100), 31) ^ Math.imul(w, 17) ^ Math.imul(h, 13);
   for (const r of lines) k = Math.imul(k ^ (Math.round(r.x) * 3 + Math.round(r.y) * 7 + Math.round(r.w) * 11 + Math.round(r.h) * 13), 0x01000193);
@@ -240,12 +316,12 @@ export function step(world: World, actors: Actor[], dt: number, targets: { calm:
 export function paint(ctx: CanvasRenderingContext2D, layer: CanvasRenderingContext2D | null, scene: Scene, world: World, actors: Actor[]): void {
   const level = READING[world.reading ?? 'balanced'];
   const strength = scene.alpha * (1 - (1 - level.outside) * world.calm);
-  const veil = world.calm * (1 - level.under / level.outside);
+  const calm = world.calm;
   ctx.clearRect(0, 0, world.w, world.h);
   scene.backdrop(ctx, world);
   // the layer only when part of it is to be faded (reading, with text on screen): otherwise straight onto the canvas,
   // which saves a copy of the whole panel every frame
-  if (!layer || !world.text || veil <= 0.01) {
+  if (!layer || !world.text || calm <= 0.01) {
     ctx.save();
     ctx.globalAlpha = strength;
     for (const a of actors) a.draw(ctx, world);
@@ -256,20 +332,34 @@ export function paint(ctx: CanvasRenderingContext2D, layer: CanvasRenderingConte
   layer.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
   layer.setTransform(world.dpr, 0, 0, world.dpr, 0, 0);
   for (const a of actors) a.draw(layer, world);
+  // While you read, the whole block of messages becomes frosted glass: the scene behind it blurred and faint (the
+  // paper shows through as the tint), so the art between paragraphs is a soft glow, not crisp sharks; and right behind
+  // each line of text it is cut further, to `under` (the level the worst-case contrast was measured at).
+  const t = world.text;
+  const block = { x: t.x - CLEAR, y: t.y - CLEAR, w: t.w + 2 * CLEAR, h: t.h + 2 * CLEAR };
+  const frosted = frostBlock(layer, block, world);
   layer.save();
   layer.globalCompositeOperation = 'destination-out';
-  const mask = world.lines ? lineMask(layer, world.lines, world, layer.canvas.width, layer.canvas.height) : null;
-  if (mask) {
-    // the fade follows the lines of text: one copy of the kept mask, at the fade's strength
-    layer.setTransform(1, 0, 0, 1, 0, 0);
-    layer.globalAlpha = veil;
-    layer.drawImage(mask, 0, 0);
-  } else {
-    // the whole block of messages (no lines known), fully faded a little beyond it too
-    const t = world.text;
-    featherRect(layer, { x: t.x - CLEAR, y: t.y - CLEAR, w: t.w + 2 * CLEAR, h: t.h + 2 * CLEAR }, FEATHER, veil);
-  }
+  featherRect(layer, block, FEATHER, calm);
   layer.restore();
+  if (frosted) {
+    layer.save();
+    layer.setTransform(1, 0, 0, 1, 0, 0);
+    layer.globalAlpha = calm * level.frost;
+    layer.drawImage(frosted.canvas, frosted.x, frosted.y);
+    layer.restore();
+  }
+  const mask = world.lines ? lineMask(layer, world.lines, world, layer.canvas.width, layer.canvas.height) : null;
+  const frost = frosted ? level.frost : 0;
+  const cut = frost > 0 ? Math.max(0, 1 - level.under / level.outside / frost) : 0;
+  if (mask && cut > 0) {
+    layer.save();
+    layer.globalCompositeOperation = 'destination-out';
+    layer.setTransform(1, 0, 0, 1, 0, 0);
+    layer.globalAlpha = calm * cut;
+    layer.drawImage(mask, 0, 0);
+    layer.restore();
+  }
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = strength;
