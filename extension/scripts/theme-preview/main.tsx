@@ -14,7 +14,10 @@ import { SceneCanvas } from '@/entrypoints/sidepanel/scene-canvas';
 import { starters } from '@/lib/starters';
 import { jelly, jellyfish as jellyScene, manta, SHARK_KINDS, shark, sharks as sharkScene, turtle } from '@/lib/scenes/mosaic';
 import { paint, seeded, step, type World } from '@/lib/scenes/engine';
-import { messageArea } from '@/lib/scenes/signals';
+import { messageArea, textLayout } from '@/lib/scenes/signals';
+
+// for the bench and the contrast probe (a dev tool: nothing like this in the panel)
+(window as unknown as Record<string, unknown>).__textLayout = textLayout;
 
 const initial = (new URLSearchParams(location.search).get('theme') ?? 'sharks') as ThemeId;
 const theme = initial;
@@ -247,11 +250,17 @@ if (params.has('pose')) {
     const id = setInterval(() => {
       const canvas = document.querySelector('canvas');
       const area = messageArea();
+      const layout = textLayout();
       if (!canvas || !area) return;
+      // only the pixels behind text count (the art shows between paragraphs and in the margins by design)
+      const inText = (x: number, y: number) => !layout?.lines || layout.lines.some((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
       const k = canvas.width / canvas.getBoundingClientRect().width;
       const d = canvas.getContext('2d')!.getImageData(Math.round(area.x * k), Math.round(area.y * k), Math.round(area.w * k), Math.round(area.h * k)).data;
       for (let i = 0; i < d.length; i += 4) {
         // the canvas is see-through where nothing is drawn: there the page background shows (counted as is)
+        const px0 = (i / 4) % Math.round(area.w * k);
+        const py0 = Math.floor(i / 4 / Math.round(area.w * k));
+        if (!inText(area.x + px0 / k, area.y + py0 / k)) continue;
         const a = d[i + 3]! / 255;
         const l = a ? lum(d[i]!, d[i + 1]!, d[i + 2]!) * a + bg * (1 - a) : bg;
         if (ratio(muted, l) < worst.muted) {
