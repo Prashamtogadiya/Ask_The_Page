@@ -25,20 +25,39 @@ export function originOf(el: Element | null | undefined): { x: number; y: number
 }
 
 /** The part of the panel the messages cover right now: from the first message to the last, clipped to the
- *  scrolling area (only what's on screen). Null when there are no messages or none is in view. */
+ *  scrolling area (only what's on screen). Null when there are no messages or none is in view. Only the message
+ *  items count: the list also holds helpers of its own (the scroller adds an empty element after the messages, at
+ *  the top left), which would otherwise stretch or cut the area. */
 export function messageArea(root: ParentNode = document): Rect | null {
   const viewport = root.querySelector('[data-slot=message-scroller-viewport]');
-  const content = viewport?.querySelector('[data-slot=message-scroller-content]');
-  const first = content?.firstElementChild;
-  const last = content?.lastElementChild;
-  if (!viewport || !first || !last) return null;
+  const items = viewport?.querySelectorAll('[data-slot=message-scroller-content] > [data-slot=message-scroller-item]');
+  if (!viewport || !items?.length) return null;
   const v = viewport.getBoundingClientRect();
-  const a = first.getBoundingClientRect();
-  const b = last.getBoundingClientRect();
+  const a = items[0]!.getBoundingClientRect();
+  const b = items[items.length - 1]!.getBoundingClientRect();
   const top = Math.max(v.top, Math.min(a.top, b.top));
   const bottom = Math.min(v.bottom, Math.max(a.bottom, b.bottom));
   const left = Math.max(v.left, Math.min(a.left, b.left));
   const right = Math.min(v.right, Math.max(a.right, b.right));
   if (bottom - top < 1 || right - left < 1) return null;
   return { x: left, y: top, w: right - left, h: bottom - top };
+}
+
+// The theme reveal and the background worker: a new scene's first frame is drawn in the worker, a moment after the
+// page has switched theme. The reveal waits for it (briefly), so its circle never opens onto an empty canvas.
+let switching: Promise<void> | null = null;
+
+/** The background is switching scene; `drawn` settles once the new scene's first frame is on the canvas. */
+export function sceneSwitching(drawn: Promise<void>): void {
+  switching = drawn;
+  void drawn.finally(() => {
+    if (switching === drawn) switching = null;
+  });
+}
+
+/** Resolves when the background's new scene is drawn, or after `timeoutMs` at most (never holds a reveal up long). */
+export function sceneSettled(timeoutMs = 300): Promise<void> {
+  const s = switching;
+  if (!s) return Promise.resolve();
+  return Promise.race([s, new Promise<void>((r) => setTimeout(r, timeoutMs))]);
 }

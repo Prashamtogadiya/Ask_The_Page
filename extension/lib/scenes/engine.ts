@@ -10,6 +10,8 @@
 // The scene also hears the app (World.mood, World.events, World.pointer): animals react while an answer is being
 // worked on, ripples spread when a question is sent and when an answer is done, jellies flash when touched.
 
+import { type AnyCanvas, makeCanvas } from './canvas';
+
 export interface Rect {
   x: number;
   y: number;
@@ -17,7 +19,7 @@ export interface Rect {
   h: number;
 }
 
-export type SceneEventKind = 'send' | 'done';
+export type SceneEventKind = 'send' | 'done' | 'touch'; // a question sent, an answer done, a click in the panel
 
 /** Something that happened in the app, where (CSS px) and when (world seconds). */
 export interface SceneEvent {
@@ -137,6 +139,9 @@ const CLEAR = 10; // px: fully faded this far beyond the text, before the soft e
 const MOOD: Record<Activity, number> = { idle: 0, thinking: 1, answering: 0.55 };
 const IDLE_AFTER_MS = 60_000; // no pointer, typing or answers for a minute: half the frame rate (battery)
 const IDLE_FPS = 15;
+// while you read, everything moves at a third of its speed and snaps to whole tiles: 20 frames a second look the
+// same as 30
+const READING_FPS = 20;
 
 /** Fill r with alpha a, fading to nothing over f px outside it (a soft-edged rectangle, without a blur filter). */
 export function featherRect(ctx: CanvasRenderingContext2D, r: Rect, f: number, a: number): void {
@@ -218,65 +223,127 @@ export function paint(ctx: CanvasRenderingContext2D, layer: CanvasRenderingConte
 const sameRect = (a: Rect | null | undefined, b: Rect | null | undefined) =>
   a === b || (!!a && !!b && Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.w - b.w) < 1 && Math.abs(a.h - b.h) < 1);
 
-/** Run `scene` on `canvas`. `animate=false` draws a single still frame (reduced motion, or animation turned off). */
-export function run(canvas: HTMLCanvasElement, scene: Scene, opts: { animate: boolean; fps?: number }): Runner {
-  const ctx = canvas.getContext('2d');
-  const noop = { stop() {}, setCalm() {}, setActivity() {}, pulse() {}, setPointer() {}, setTextArea() {} };
-  if (!ctx) return noop;
-  const layerCanvas = document.createElement('canvas');
-  const layer = layerCanvas.getContext('2d');
+/** What the loop needs from where it runs: the page (run) or the background worker (scene.worker.ts). */
+export interface Host {
+  size(): { w: number; h: number }; // the canvas's size on screen, CSS px
+  dpr(): number; // device pixels per CSS pixel
+  visible(): boolean; // the panel is showing
+  raf(cb: (now: number) => void): number;
+  cancel(id: number): void;
+  now(): number;
+}
+
+export interface Loop extends Runner {
+  /** The size or screen density changed: size the canvas again (and lay the scene out again if it changed). */
+  resize(): void;
+  /** Where the messages are, given rather than asked for (a worker can't measure the page). */
+  setText(r: Rect | null): void;
+  /** A still frame: look at the text area again and redraw if it moved. */
+  refresh(): void;
+}
+
+const NOOP: Loop = {
+  stop() {},
+  setCalm() {},
+  setActivity() {},
+  pulse() {},
+  setPointer() {},
+  setTextArea() {},
+  resize() {},
+  setText() {},
+  refresh() {},
+};
+
+const clampDpr = (d: number) => Math.min(d || 1, 3);
+
+export interface LoopOptions {
+  animate: boolean; // false: a single still frame
+  fps?: number;
+  calm?: boolean; // start in the reading state (a theme switched mid-conversation starts faded behind the text)
+  text?: Rect | null; // where the messages are now (given)
+  textArea?: () => Rect | null; // ... or how to find out (asked each frame)
+  onFirstFrame?: () => void;
+}
+
+/** The animation loop on any canvas, wherever it runs (`host`). `animate=false`: a single still frame.
+ *  `onFirstFrame`: called once the scene's first frame is drawn (the theme reveal waits for it). */
+export function loop(
+  canvas: AnyCanvas,
+  scene: Scene,
+  opts: LoopOptions,
+  host: Host,
+): Loop {
+  const ctx = canvas.getContext('2d') as CanvasRenderingContext2D | null;
+  if (!ctx) return NOOP;
+  let layerMade: ReturnType<typeof makeCanvas> = null;
   const world: World = { w: 0, h: 0, t: 0, rand: seeded(7), dpr: 1, calm: 0, mood: 0, events: [], pointer: null, text: null, still: !opts.animate };
-  const targets = { calm: 0, mood: 0 };
-  let textArea: (() => Rect | null) | null = null;
+  const targets = { calm: opts.calm ? 1 : 0, mood: 0 };
+  world.calm = targets.calm;
+  let textArea: (() => Rect | null) | null = opts.textArea ?? null;
+  let pushedText: Rect | null = opts.text ?? null;
   let actors: Actor[] = [];
   let raf = 0;
   let last = 0;
   let stopped = false;
-  let lastActive = performance.now();
-  let poll = 0;
+  let firstDrawn = false;
+  let lastActive = host.now();
   const busyFrame = 1000 / (opts.fps ?? 30);
   const idleFrame = 1000 / IDLE_FPS;
+  const readingFrame = 1000 / READING_FPS;
   const wake = () => {
-    lastActive = performance.now();
+    lastActive = host.now();
   };
 
   const resize = () => {
-    const dpr = Math.min(window.devicePixelRatio || 1, 3);
-    const { width, height } = canvas.getBoundingClientRect();
+    const dpr = clampDpr(host.dpr());
+    const { w: width, h: height } = host.size();
     const resized = Math.round(width) !== world.w || Math.round(height) !== world.h || dpr !== world.dpr;
     world.dpr = dpr;
     world.w = Math.round(width);
     world.h = Math.round(height);
-    canvas.width = layerCanvas.width = Math.max(1, Math.round(width * dpr));
-    canvas.height = layerCanvas.height = Math.max(1, Math.round(height * dpr));
+    canvas.width = Math.max(1, Math.round(width * dpr));
+    canvas.height = Math.max(1, Math.round(height * dpr));
+    if (!layerMade || layerMade.canvas.width !== canvas.width || layerMade.canvas.height !== canvas.height) {
+      layerMade = makeCanvas(canvas.width, canvas.height);
+    }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.imageSmoothingEnabled = false; // pixel art stays sharp
-    if (layer) layer.imageSmoothingEnabled = false;
+    if (layerMade) layerMade.ctx.imageSmoothingEnabled = false;
     if (resized || !actors.length) actors = scene.populate(world);
     wake();
   };
 
   const readText = () => {
-    world.text = textArea && world.calm > 0.01 ? textArea() : null;
+    world.text = world.calm > 0.01 ? (textArea ? textArea() : pushedText) : null;
+  };
+
+  const draw = () => {
+    paint(ctx, layerMade?.ctx ?? null, scene, world, actors);
+    if (!firstDrawn) {
+      firstDrawn = true;
+      opts.onFirstFrame?.();
+    }
   };
 
   const frame = (dt: number) => {
     step(world, actors, dt, targets);
     if (scene.spawn && dt) actors = scene.spawn(world, actors);
     readText();
-    paint(ctx, layer, scene, world, actors);
+    draw();
     actors = actors.filter((a) => !a.dead);
   };
 
-  const loop = (now: number) => {
+  const tick = (now: number) => {
     if (stopped) return;
-    raf = requestAnimationFrame(loop);
-    if (document.visibilityState !== 'visible') return; // paused while the panel is hidden
-    if (Math.min(window.devicePixelRatio || 1, 3) !== world.dpr) resize(); // moved to a screen of another density
-    const idle = (world.mood ?? 0) < 0.05 && now - lastActive > IDLE_AFTER_MS;
+    raf = host.raf(tick);
+    if (!host.visible()) return; // paused while the panel is hidden
+    if (clampDpr(host.dpr()) !== world.dpr) resize(); // moved to a screen of another density
+    const resting = (world.mood ?? 0) < 0.05;
+    const interval =
+      resting && now - lastActive > IDLE_AFTER_MS ? idleFrame : resting && world.calm > 0.9 ? Math.max(busyFrame, readingFrame) : busyFrame;
     // 2 ms of slack: frames come every 16.7 ms on a 60 Hz screen, and the second one can land a hair short of
     // 33.3 ms (timing jitter): without it the loop waits for the third and runs at 20-27 fps instead of 30
-    if (now - last < (idle ? idleFrame : busyFrame) - 2) return;
+    if (now - last < interval - 2) return;
     const dt = last ? Math.min((now - last) / 1000, 0.1) : 0;
     last = now;
     frame(dt);
@@ -285,34 +352,27 @@ export function run(canvas: HTMLCanvasElement, scene: Scene, opts: { animate: bo
   // a still frame only redraws when something it shows changes: the size, calm, or where the text is
   const redrawStill = () => {
     readText();
-    paint(ctx, layer, scene, world, actors);
+    draw();
   };
 
-  const ro = new ResizeObserver(() => {
-    resize();
-    if (!opts.animate) redrawStill();
-  });
-  ro.observe(canvas);
   resize();
   if (opts.animate) {
     frame(0); // the first frame now, not a frame later: a theme change's snapshot already shows the new scene
-    raf = requestAnimationFrame(loop);
+    raf = host.raf(tick);
   } else {
     // a still, settled frame: advance the scene a few seconds without drawing in between
     for (let i = 0; i < 60; i++) step(world, actors, 0.1, targets);
     redrawStill();
-    // the messages scroll and grow under a still frame too: follow them now and then (cheap: a rect comparison)
-    poll = window.setInterval(() => {
-      if (world.calm < 0.01 || !textArea) return;
-      if (!sameRect(textArea(), world.text)) redrawStill();
-    }, 400);
   }
   return {
     stop() {
       stopped = true;
-      cancelAnimationFrame(raf);
-      clearInterval(poll);
-      ro.disconnect();
+      host.cancel(raf);
+    },
+    resize() {
+      if (stopped) return;
+      resize();
+      if (!opts.animate) redrawStill();
     },
     setCalm(calm: boolean) {
       targets.calm = calm ? 1 : 0;
@@ -327,7 +387,7 @@ export function run(canvas: HTMLCanvasElement, scene: Scene, opts: { animate: bo
       wake();
     },
     pulse(kind: SceneEventKind, at: { x: number; y: number }) {
-      if (!opts.animate || document.visibilityState !== 'visible') return; // a hidden panel doesn't replay it later
+      if (!opts.animate || !host.visible()) return; // a hidden panel doesn't replay it later
       world.events = [...(world.events ?? []).slice(-5), { kind, x: at.x, y: at.y, t: world.t }];
       wake();
     },
@@ -338,6 +398,45 @@ export function run(canvas: HTMLCanvasElement, scene: Scene, opts: { animate: bo
     setTextArea(get: (() => Rect | null) | null) {
       textArea = get;
       if (!opts.animate) redrawStill();
+    },
+    setText(r: Rect | null) {
+      const moved = !sameRect(r, pushedText);
+      pushedText = r;
+      if (moved && !opts.animate && world.calm > 0.01) redrawStill();
+    },
+    refresh() {
+      if (stopped || opts.animate || world.calm < 0.01 || !textArea) return;
+      if (!sameRect(textArea(), world.text)) redrawStill();
+    },
+  };
+}
+
+/** Run `scene` on a canvas in the page. `animate=false` draws a single still frame (reduced motion, or animation
+ *  turned off). (The panel normally hands its canvas to the background worker instead: scene.worker.ts.) */
+export function run(canvas: HTMLCanvasElement, scene: Scene, opts: LoopOptions): Runner {
+  const host: Host = {
+    size: () => {
+      const r = canvas.getBoundingClientRect();
+      return { w: r.width, h: r.height };
+    },
+    dpr: () => window.devicePixelRatio,
+    visible: () => document.visibilityState === 'visible',
+    raf: (cb) => requestAnimationFrame(cb),
+    cancel: (id) => cancelAnimationFrame(id),
+    now: () => performance.now(),
+  };
+  const l = loop(canvas, scene, opts, host);
+  if (l === NOOP) return NOOP;
+  const ro = new ResizeObserver(() => l.resize());
+  ro.observe(canvas);
+  // the messages scroll and grow under a still frame too: follow them now and then (cheap: a rect comparison)
+  const poll = opts.animate ? 0 : window.setInterval(() => l.refresh(), 400);
+  return {
+    ...l,
+    stop() {
+      l.stop();
+      clearInterval(poll);
+      ro.disconnect();
     },
   };
 }

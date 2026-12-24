@@ -5,20 +5,46 @@ import { type Activity, type Rect, type Runner, run } from '@/lib/scenes/engine'
 import { messageArea, onSceneEvent } from '@/lib/scenes/signals';
 import { type ThemeId, themeMeta, useBackgroundMotion } from '@/lib/theme';
 
-/** calm: a conversation is open (the scene fades behind the messages and slows down, eased).
- *  activity: what the assistant is doing (the animals react while it thinks).
- *  textArea: where the messages are on screen (default: measured from the message list). */
-export function SceneCanvas({
-  theme,
-  calm = false,
-  activity = 'idle',
-  textArea = messageArea,
-}: {
+interface Props {
   theme: ThemeId;
+  /** a conversation is open: the scene fades behind the messages and slows down (eased) */
   calm?: boolean;
+  /** what the assistant is doing: the animals react while it thinks */
   activity?: Activity;
+  /** where the messages are on screen (default: measured from the message list) */
   textArea?: () => Rect | null;
-}) {
+}
+
+const CLASSES = 'pointer-events-none fixed inset-0 -z-20 size-full';
+const TOUCH_GAP_MS = 150; // a few ripples a second at most: a burst of clicks stays calm
+
+export const SceneCanvas = (props: Props) => <PageScene {...props} />;
+
+/** The pointer for the scene: where it is (for animals that notice it) and clicks (a ripple). The canvas itself
+ *  never takes pointer events. Returns a function that removes the listeners. */
+function attachPointer(onMove: (p: { x: number; y: number } | null) => void, onTouch: (at: { x: number; y: number }) => void) {
+  let lastTouch = -Infinity;
+  const move = (e: PointerEvent) => onMove({ x: e.clientX, y: e.clientY });
+  const leave = () => onMove(null);
+  const down = (e: PointerEvent) => {
+    if (e.timeStamp - lastTouch < TOUCH_GAP_MS) return;
+    lastTouch = e.timeStamp;
+    onTouch({ x: e.clientX, y: e.clientY });
+  };
+  window.addEventListener('pointermove', move, { passive: true });
+  window.addEventListener('pointerdown', down, { passive: true });
+  document.documentElement.addEventListener('pointerleave', leave);
+  window.addEventListener('blur', leave);
+  return () => {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerdown', down);
+    document.documentElement.removeEventListener('pointerleave', leave);
+    window.removeEventListener('blur', leave);
+  };
+}
+
+// ---------------------------------------------------------------- drawn on the page
+function PageScene({ theme, calm = false, activity = 'idle', textArea = messageArea }: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
   const runner = useRef<Runner | null>(null);
   const { moving } = useBackgroundMotion();
@@ -27,23 +53,17 @@ export function SceneCanvas({
   // reveal's snapshot is taken right after it)
   useLayoutEffect(() => {
     if (!ref.current || !make) return;
-    const r = run(ref.current, make(), { animate: moving });
-    r.setCalm(calm);
+    const r = run(ref.current, make(), { animate: moving, calm, textArea });
     r.setActivity(activity);
-    r.setTextArea(textArea);
     runner.current = r;
     const off = onSceneEvent((kind, at) => r.pulse(kind, at));
-    // the pointer, for animals that notice it (the canvas itself never takes pointer events)
-    const onMove = (e: PointerEvent) => r.setPointer({ x: e.clientX, y: e.clientY });
-    const onLeave = () => r.setPointer(null);
-    window.addEventListener('pointermove', onMove, { passive: true });
-    document.documentElement.addEventListener('pointerleave', onLeave);
-    window.addEventListener('blur', onLeave);
+    const detach = attachPointer(
+      (p) => r.setPointer(p),
+      (at) => r.pulse('touch', at),
+    );
     return () => {
       off();
-      window.removeEventListener('pointermove', onMove);
-      document.documentElement.removeEventListener('pointerleave', onLeave);
-      window.removeEventListener('blur', onLeave);
+      detach();
       r.stop();
       runner.current = null;
     };
@@ -53,5 +73,5 @@ export function SceneCanvas({
   useEffect(() => runner.current?.setActivity(activity), [activity]);
   useEffect(() => runner.current?.setTextArea(textArea), [textArea]);
   if (!make) return null;
-  return <canvas ref={ref} aria-hidden className="pointer-events-none fixed inset-0 -z-20 size-full" />;
+  return <canvas ref={ref} aria-hidden data-scene="page" className={CLASSES} />;
 }

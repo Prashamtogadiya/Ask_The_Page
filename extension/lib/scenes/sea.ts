@@ -2,6 +2,7 @@
 // caustics and a seabed for the sunlit shallows. Everything sits on the same tile grid as the animals (snapped to
 // whole tiles, one character per tile), except light itself (rays, glows), which is soft by nature.
 import { type Actor, between, MONO, pick, type SceneEvent, type World } from './engine';
+import { type AnyCanvas, makeCanvas } from './canvas';
 import { CELL, CellGrid, devCell, drawCells, hash2, type Look, type RGB, rgba } from './tiles';
 
 /** Set up ctx for drawing characters centred in device-pixel tiles; returns the tile size (device px). */
@@ -38,10 +39,14 @@ export const RIPPLE_SPEED = 170; // px/s
 /** How far a ripple has spread `age` seconds after its event (the jellies and fish use the same front). */
 export const rippleRadius = (age: number) => 24 + RIPPLE_SPEED * age;
 
-/** Rings of characters spreading from where the event happened (the message box): one ring when a question is
- *  sent, two when an answer is done. Never on a still frame. */
+/** Rings of characters spreading from where the event happened: one ring for a question sent (from the message
+ *  box) or a click anywhere, two when an answer is done. `glow`: on a dark scene the front also glows, a soft band of
+ *  light travelling with it. Never on a still frame. */
 export class Ripples implements Actor {
-  constructor(private color: RGB) {}
+  constructor(
+    private color: RGB,
+    private glowColor?: RGB,
+  ) {}
   update() {}
   draw(ctx: CanvasRenderingContext2D, w: World) {
     if (w.still || !w.events?.length) return;
@@ -55,6 +60,7 @@ export class Ripples implements Actor {
         if (age < 0 || age > RIPPLE_LIFE) continue;
         const r = rippleRadius(age);
         const fade = (1 - age / RIPPLE_LIFE) ** 1.5 * (delay ? 0.6 : 1);
+        if (this.glowColor) glowRing(ctx, w, e.x, e.y, r, this.glowColor, 0.2 * fade);
         const steps = Math.max(12, Math.ceil((2 * Math.PI * r) / (CELL * 0.7)));
         for (let i = 0; i < steps; i++) {
           const a = (i / steps) * Math.PI * 2;
@@ -74,6 +80,26 @@ export class Ripples implements Actor {
     }
     ctx.restore();
   }
+}
+
+/** A soft ring of light: brightest on radius r, gone 22 px either side. */
+function glowRing(ctx: CanvasRenderingContext2D, w: World, x: number, y: number, r: number, c: RGB, a: number) {
+  if (a <= 0.004) return;
+  const band = 22;
+  const inner = Math.max(0, r - band);
+  const g = ctx.createRadialGradient(x, y, inner, x, y, r + band);
+  const mid = (r - inner) / (r + band - inner);
+  g.addColorStop(0, rgba(c, 0));
+  g.addColorStop(mid, rgba(c, a));
+  g.addColorStop(1, rgba(c, 0));
+  ctx.save();
+  ctx.setTransform(w.dpr, 0, 0, w.dpr, 0, 0);
+  ctx.fillStyle = g;
+  // only the ring's square (clipped to the panel): no fill over the whole canvas for a small ripple
+  const x0 = Math.max(0, x - r - band);
+  const y0 = Math.max(0, y - r - band);
+  ctx.fillRect(x0, y0, Math.min(w.w, x + r + band) - x0, Math.min(w.h, y + r + band) - y0);
+  ctx.restore();
 }
 
 /** Whether the front of a recent ripple is passing (x, y) now (within `band` px). Returns the event, or null. */
@@ -224,7 +250,7 @@ const CAUSTIC_STEP = 8; // CSS px per sample of the light field (smoothly scaled
  *  tiles. Computed at low resolution (a sample every 6 px) and scaled up smoothly; slow: a lazy swell. */
 export class Caustics implements Actor {
   private field: Float32Array | null = null;
-  private img: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; data: ImageData } | null = null;
+  private img: { canvas: AnyCanvas; ctx: CanvasRenderingContext2D; data: ImageData } | null = null;
   private cols = 0;
   private rows = 0;
   private frame = 0;
@@ -239,16 +265,12 @@ export class Caustics implements Actor {
     const cols = Math.ceil(w.w / CAUSTIC_STEP) + 1;
     const rows = Math.ceil(w.h / CAUSTIC_STEP) + 1;
     if (this.img && cols === this.cols && rows === this.rows) return true;
-    if (typeof document === 'undefined') return false;
-    const canvas = document.createElement('canvas');
-    canvas.width = cols;
-    canvas.height = rows;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return false; // no canvas (tests)
+    const made = makeCanvas(cols, rows);
+    if (!made) return false; // no canvas (tests)
     this.cols = cols;
     this.rows = rows;
     this.field = new Float32Array(cols * rows);
-    this.img = { canvas, ctx, data: ctx.createImageData(cols, rows) };
+    this.img = { canvas: made.canvas, ctx: made.ctx, data: made.ctx.createImageData(cols, rows) };
     this.frame = 0;
     return true;
   }
@@ -330,7 +352,7 @@ export class Seabed implements Actor {
   private sand: { x: number; y: number; ch: string }[] = [];
   private rockGrid: CellGrid | null = null;
   private rockDpr = 0;
-  private still: { key: string; canvas: HTMLCanvasElement } | null = null; // the sand and rocks, drawn once
+  private still: { key: string; canvas: AnyCanvas } | null = null; // the sand and rocks, drawn once
   constructor(w: World) {
     const corner = (fx: number, fy: number, r: number) => ({ x: w.w * fx, y: w.h * fy, r, seed: Math.floor(w.rand() * 1e6) });
     this.rocks = [corner(0.02, 0.32, 30), corner(0.97, 0.78, 36), corner(0.9, 0.06, 22), corner(0.08, 0.97, 26)];
@@ -394,15 +416,12 @@ export class Seabed implements Actor {
   draw(ctx: CanvasRenderingContext2D, w: World) {
     // the sand and rocks: drawn once per panel size, then copied (one image instead of hundreds of characters)
     const key = `${w.w}x${w.h}@${w.dpr}`;
-    if (this.still?.key !== key && typeof document !== 'undefined') {
-      const canvas = document.createElement('canvas');
-      const c = canvas.getContext('2d');
-      if (c) {
-        canvas.width = Math.max(1, Math.round(w.w * w.dpr));
-        canvas.height = Math.max(1, Math.round(w.h * w.dpr));
-        c.setTransform(w.dpr, 0, 0, w.dpr, 0, 0);
-        this.drawStill(c, w);
-        this.still = { key, canvas };
+    if (this.still?.key !== key) {
+      const made = makeCanvas(w.w * w.dpr, w.h * w.dpr);
+      if (made) {
+        made.ctx.setTransform(w.dpr, 0, 0, w.dpr, 0, 0);
+        this.drawStill(made.ctx, w);
+        this.still = { key, canvas: made.canvas };
       }
     }
     if (this.still?.key === key) {

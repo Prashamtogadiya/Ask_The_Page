@@ -1,6 +1,7 @@
 // The tile layer every mosaic scene shares: a grid of tiles in device pixels, each a quantised colour and a
 // character. Shapes are rasterised into a CellGrid; drawCells paints it crisply, with per-tile dither and
 // hysteresis so edges don't flicker as animals move.
+import { type AnyCanvas, makeCanvas } from './canvas';
 import { MONO, type World } from './engine';
 
 export const CELL = 11; // CSS px per tile (device size = round(CELL * dpr))
@@ -239,6 +240,15 @@ export function freeGoal(w: World, box: { x0: number; x1: number; y0: number; y1
   const t = w.text;
   if (!t || w.calm < 0.5) return pick();
   const m = CELL * 2; // a little clear of the text
+  // hardly any room outside the text: wander as usual (the fade behind the text keeps it readable), rather than all
+  // crowding into the same sliver of the panel
+  const bx0 = w.w * box.x0;
+  const bx1 = w.w * box.x1;
+  const by0 = w.h * box.y0;
+  const by1 = w.h * box.y1;
+  const ox = Math.max(0, Math.min(bx1, t.x + t.w + m) - Math.max(bx0, t.x - m));
+  const oy = Math.max(0, Math.min(by1, t.y + t.h + m) - Math.max(by0, t.y - m));
+  if (1 - (ox * oy) / ((bx1 - bx0) * (by1 - by0)) < 0.2) return pick();
   // how far out of the text area a point is (negative: inside, by how much)
   const out = (p: { x: number; y: number }) => {
     const dx = Math.max(t.x - m - p.x, p.x - (t.x + t.w + m));
@@ -262,18 +272,15 @@ export function freeGoal(w: World, box: { x0: number; x1: number; y0: number; y1
  *  then copied each frame: one image copy instead of re-stroking hundreds of grid lines and refilling gradients.
  *  Without a canvas (tests) it simply draws directly. */
 export function stillBackdrop(draw: (ctx: CanvasRenderingContext2D, w: World) => void): (ctx: CanvasRenderingContext2D, w: World) => void {
-  let cache: { key: string; canvas: HTMLCanvasElement } | null = null;
+  let cache: { key: string; canvas: AnyCanvas } | null = null;
   return (ctx, w) => {
     const key = `${w.w}x${w.h}@${w.dpr}`;
     if (cache?.key !== key) {
-      const canvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
-      const c = canvas?.getContext('2d');
-      if (!canvas || !c) return draw(ctx, w);
-      canvas.width = Math.max(1, Math.round(w.w * w.dpr));
-      canvas.height = Math.max(1, Math.round(w.h * w.dpr));
-      c.setTransform(w.dpr, 0, 0, w.dpr, 0, 0);
-      draw(c, w);
-      cache = { key, canvas };
+      const made = makeCanvas(w.w * w.dpr, w.h * w.dpr);
+      if (!made) return draw(ctx, w);
+      made.ctx.setTransform(w.dpr, 0, 0, w.dpr, 0, 0);
+      draw(made.ctx, w);
+      cache = { key, canvas: made.canvas };
     }
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);

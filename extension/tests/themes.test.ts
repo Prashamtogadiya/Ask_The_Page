@@ -99,6 +99,54 @@ describe('themes', () => {
     expect(overlapping / frames).toBeLessThan(0.04); // ~78% without avoidance; ~1–2% measured
   }, 120_000); // a few simulated minutes
 
+  it('sharks keep clear of each other while you read (slowed down, goals away from the text)', () => {
+    type S = { spine: { x: number; y: number }[]; halfWidth: number; update: (d: number, w: unknown) => void };
+    let frames = 0;
+    let touching = 0;
+    for (const seed of [1, 2, 3]) {
+      const w = { w: 420, h: 800, t: 0, rand: seeded(seed), dpr: 1, calm: 1, text: { x: 16, y: 118, w: 388, h: 250 } };
+      const sh = sharks().populate(w).filter((a) => 'spine' in a && !!(a as { pod?: unknown }).pod) as unknown as S[];
+      const inside = (p: { x: number; y: number }) => p.x > 0 && p.x < w.w && p.y > 0 && p.y < w.h;
+      for (let f = 0; f < 30 * 90; f++) {
+        w.t += 1 / 30;
+        for (const a of sh) a.update(1 / 30, w);
+        frames++;
+        let hit = false;
+        for (let i = 0; i < sh.length; i++)
+          for (let j = i + 1; j < sh.length; j++) {
+            const lim = (sh[i]!.halfWidth + sh[j]!.halfWidth) * 0.9;
+            for (const p of sh[i]!.spine)
+              for (const q of sh[j]!.spine) if (inside(p) && inside(q) && Math.hypot(p.x - q.x, p.y - q.y) < lim) hit = true;
+          }
+        if (hit) touching++;
+      }
+    }
+    // ~20% before the look-ahead was judged at the slowed speed; ~3-4% measured after (1-3% when not reading)
+    expect(touching / frames).toBeLessThan(0.08);
+  }, 300_000);
+
+  it('a smaller shark under a bigger one is drawn deeper; the bigger one on top', () => {
+    const w = { w: 420, h: 800, t: 0, rand: seeded(1), dpr: 1, calm: 0 };
+    const actors = sharks().populate(w);
+    const pod = actors.filter((a) => 'spine' in a && !!(a as { pod?: unknown }).pod) as unknown as { length: number }[];
+    const lengths = pod.map((s) => s.length);
+    expect(lengths).toEqual([...lengths].sort((a, b) => a - b)); // drawn smallest first
+    // put the smallest right on top of the biggest: it eases into the deeper look, and back out once apart
+    const small = pod[0] as unknown as { place: (w: unknown, p: unknown) => void; update: (d: number, w: unknown) => void; depth: number };
+    const big = pod[pod.length - 1] as unknown as { place: (w: unknown, p: unknown) => void; update: (d: number, w: unknown) => void; depth: number };
+    // the two middling ones well out of the way, low in the panel
+    (pod[1] as unknown as { place: (w: unknown, p: unknown) => void }).place(w, { x: 400, y: 620, angle: 0 });
+    (pod[2] as unknown as { place: (w: unknown, p: unknown) => void }).place(w, { x: 400, y: 760, angle: 0 });
+    big.place(w, { x: 200, y: 400, angle: 0 });
+    small.place(w, { x: 190, y: 405, angle: 0.2 });
+    for (let f = 0; f < 15; f++) small.update(1 / 30, w);
+    expect(small.depth).toBeGreaterThan(0.6);
+    expect(big.depth).toBe(0); // the bigger one is never beneath the smaller
+    small.place(w, { x: 200, y: 40, angle: 0 });
+    for (let f = 0; f < 30; f++) small.update(1 / 30, w);
+    expect(small.depth).toBeLessThan(0.1);
+  });
+
   it('animals may poke past an edge but never leave the page', () => {
     type A = { head: { x: number; y: number }; halfWidth?: number; spine?: { x: number; y: number }[] };
     for (const make of [sharks, koiPond, whales, jellyfish]) {

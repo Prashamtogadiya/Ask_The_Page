@@ -120,9 +120,14 @@ describe('where the messages are', () => {
     const c = v.firstElementChild as HTMLElement;
     for (const [top, h] of items) {
       const it = document.createElement('div');
+      it.dataset.slot = 'message-scroller-item';
       it.getBoundingClientRect = rect(16, top, 368, h);
       c.appendChild(it);
     }
+    // the scroller's own helper after the messages: empty, at the top left (seen in the real panel)
+    const helper = document.createElement('div');
+    helper.getBoundingClientRect = rect(0, 0, 0, 0);
+    c.appendChild(helper);
   };
 
   it('covers the first message to the last, clipped to what is on screen', () => {

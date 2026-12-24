@@ -67,6 +67,7 @@ interface SwimmerSpec {
   kelvin?: RGB; // a V-shaped wake when it swims fast (the Kelvin angle: arms 19.5° either side of its path)
 }
 
+const STEER_EVERY = 0.05; // seconds between heading choices
 const KELVIN = Math.tan((19.47 * Math.PI) / 180); // how fast a wake's arm spreads sideways, × the swimming speed
 const KELVIN_LIFE = 1.8; // seconds a wake mark lasts
 
@@ -196,6 +197,9 @@ class Swimmer implements Actor {
   private beatPhase = 0; // wings and flippers (radians)
   private entered = false; // a visitor has come into view (it leaves once it's out again)
   private age = 0;
+  private steered: { angle: number; pace: number; danger: number } | null = null; // the last heading chosen
+  private steerIn = 0; // seconds until the next choice
+  private under = 0; // 0..1, eased: beneath a bigger animal of its pod right now (drawn deeper, dimmer)
   private kelvinMarks: { x: number; y: number; vx: number; vy: number; born: number; glyph: string }[] = [];
   /** Drawn by a ShadowLayer under all the animals (so no shadow falls across another animal). */
   shadowLayered = false;
@@ -318,9 +322,16 @@ class Swimmer implements Actor {
       else if (this.entered || this.age > 90) this.dead = true;
     }
     // pick the best heading: clear of the others and the edges, near the goal (see STEER); a visitor ignores both
-    const steer = this.spec.transit
-      ? { angle: Math.atan2(dy, dx) + Math.sin(this.age * 0.4) * 0.15, pace: 1, danger: 0 }
-      : this.steer(w, Math.atan2(dy, dx));
+    // the heading is chosen 20 times a second (every other frame at 30 fps): the turn itself is rate-limited every
+    // frame, so the motion is the same, at half the cost of the steering (the most expensive part of a frame)
+    this.steerIn -= dt;
+    if (!this.steered || this.steerIn <= 0) {
+      this.steered = this.spec.transit
+        ? { angle: Math.atan2(dy, dx) + Math.sin(this.age * 0.4) * 0.15, pace: 1, danger: 0 }
+        : this.steer(w, Math.atan2(dy, dx), slow);
+      this.steerIn = STEER_EVERY;
+    }
+    const steer = this.steered;
     this.pace += (steer.pace - this.pace) * Math.min(1, dt * 2.5); // eased: no sudden stops
     const speed = this.speed * slow * this.pace;
     this.beat += dt * this.spec.wave.freq * slow * this.pace;
@@ -357,6 +368,7 @@ class Swimmer implements Actor {
     }
     this.updateSpine();
     this.body = null;
+    this.under += ((this.beneath() ? 1 : 0) - this.under) * Math.min(1, dt * 4);
     if (this.spec.kelvin) this.depositWake(w, speed);
     if (this.spec.bubbles) {
       this.nextBubble -= dt;
@@ -391,6 +403,22 @@ class Swimmer implements Actor {
     this.spine = out.length ? out : [{ x: this.x, y: this.y }];
   }
 
+  /** Whether a bigger animal of its pod is over it now (their bodies within reach of each other). Rare, thanks to
+   *  the steering; when it happens the smaller one reads as passing beneath, not as tiles clashing. */
+  private beneath(): boolean {
+    for (const o of this.pod ?? []) {
+      if (o === this || o.length <= this.length) continue;
+      const reach = (this.halfWidth + o.halfWidth) * 1.1;
+      for (const p of this.spine) for (const q of o.spine) if (Math.abs(p.x - q.x) < reach && Math.hypot(p.x - q.x, p.y - q.y) < reach) return true;
+    }
+    return false;
+  }
+
+  /** How far beneath another it is (0..1, eased), for tests. */
+  get depth() {
+    return this.under;
+  }
+
   private outside(w: World) {
     return this.x < 0 || this.x > w.w || this.y < 0 || this.y > w.h;
   }
@@ -415,13 +443,13 @@ class Swimmer implements Actor {
   }
 
   /** The best heading and pace now, and how blocked the way straight ahead is (0..1). */
-  private steer(w: World, goal: number): { angle: number; pace: number; danger: number } {
+  private steer(w: World, goal: number, slow = 1): { angle: number; pace: number; danger: number } {
     const L = this.spec.length;
     const margin = L * STEER.margin;
     const others = this.pod?.filter((o) => o !== this) ?? [];
     const R = this.outside(w) ? L * STEER.atEdge : this.minRadius;
     const a0 = this.angle;
-    const v = this.speed * (1 - 0.65 * w.calm);
+    const v = this.speed * slow; // as fast as it swims now (slower while you read, quicker while the assistant thinks)
     /** Where the head would be after swimming d px: turning toward heading a as tightly as it can, then straight. */
     const along = (a: number, d: number) => {
       let turn = a - a0;
@@ -456,8 +484,11 @@ class Swimmer implements Actor {
     // the others do move: judged in time, at this pace (slowing down lets one cross ahead, speeding up clears the
     // way for one heading at our side). Both ways: our head into their bodies, and their heads into ours.
     const gapK = L / 7; // spine spacing
-    // a slow, long animal looks further ahead in time (the horizon covers about a body length or more)
-    const horizon = Math.max(1, Math.min(2.5, L / ((this.speed || 1) * 2.7)));
+    // a slow, long animal looks further ahead in time (the horizon covers about a body length or more). Judged at
+    // the speed it swims now: slowed down while you read, a horizon in seconds would cover a third of the distance,
+    // while its turns (in space) still need the full room, and the sharks met before they saw each other (touching
+    // 21% of the time while reading, 1.3% otherwise)
+    const horizon = Math.max(1, Math.min(2.5 / Math.max(0.3, slow), L / ((v || 1) * 2.7)));
     const body: [number, number][] = []; // our body at time T (reused)
     // the others' bodies at each time ahead: their heads carry straight on, and each body follows its own path (so a
     // turning animal's tail sweeps through where it has been, not where its head points)
@@ -879,6 +910,7 @@ class Swimmer implements Actor {
     const { frames, grid } = t;
     ctx.save();
     if (this.spec.alpha) ctx.globalAlpha *= this.spec.alpha;
+    if (this.under > 0.01) ctx.globalAlpha *= 1 - 0.55 * this.under; // beneath a bigger one: deeper, dimmer
     if (this.spec.shadow && !this.shadowLayered) this.drawShadow(ctx, w);
     if (this.spec.kelvin) this.drawKelvin(ctx, w, grid);
     if (this.spec.wake) this.drawWake(ctx, w, frames, grid);
@@ -1729,7 +1761,9 @@ function pod(w: World, members: Swimmer[]) {
     for (let tries = 0; tries < 40 && !members.slice(0, i).every((o) => apart(m, o)); tries++) m.place(w);
   });
   for (const m of members) m.pod = members;
-  return { members, bodies: () => members.flatMap((m) => m.spine) };
+  // drawn smallest first: a bigger animal swims higher (nearer the surface) and passes over a smaller one
+  const drawn = [...members].sort((a, b) => a.length - b.length);
+  return { members: drawn, bodies: () => members.flatMap((m) => m.spine) };
 }
 
 /** n different items from xs (a shuffled prefix). */
@@ -1775,7 +1809,7 @@ export function sharks(): Scene {
       // while the assistant thinks, the sharks circle the bigger school
       for (const m of p.members) m.focus = () => schools[0]!.centre;
       // the biggest shark: two remoras beside it, three pilot fish just ahead of its snout
-      const big = p.members[0]!;
+      const big = p.members[p.members.length - 1]!; // drawn last: the biggest
       const hw = big.halfWidth;
       const riders = [
         new Rider(w, big, 0.42, hw * 1.3, '=', [74, 70, 64]),
@@ -1846,7 +1880,7 @@ export function jellyfish(palette: JellyPalette = 'amber'): Scene {
       for (const j of far) j.others = far;
       const near = (['nettle', 'moon', 'atolla', 'comb'] as const).map((k) => new Jelly(w, k, palette, 1));
       for (const j of near) j.others = near;
-      actors.push(...far, ...near, new Ripples(abyss ? [140, 220, 255] : [255, 200, 150]));
+      actors.push(...far, ...near, new Ripples(abyss ? [140, 220, 255] : [255, 200, 150], abyss ? [90, 210, 255] : [255, 176, 110]));
       return actors;
     },
   };
