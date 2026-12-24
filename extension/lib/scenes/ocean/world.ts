@@ -74,6 +74,8 @@ export interface Shark {
   retargetAt: number;
   /** 0 far / dim → 1 near / bright. */
   depth: number;
+  /** AskThePage: 0 .. 1, eased: how far it has sunk beneath a bigger shark it overlaps (drawn fainter). */
+  under: number;
 }
 
 /** AskThePage: a rectangle, px. */
@@ -130,6 +132,16 @@ export function pushOut(
   out.w = 1 - d / margin;
 }
 
+/** AskThePage: how far ahead (seconds) the sharks look for each other. */
+const LOOK_AHEAD = [0.35, 0.8, 1.3, 1.9, 2.5];
+
+/** AskThePage: a shark's body half-width at s (0 snout .. 1 tail), × its length: a simple profile of their shapes
+ *  (the renderer's exact outlines include fins; this is the body the others must keep clear of). */
+function bodyHalf(kind: SharkKind, s: number): number {
+  const w = s < 0.3 ? 0.1 : 0.015 + 0.085 * (1 - (s - 0.3) / 0.7);
+  return kind === "whale" ? w * 1.2 : w;
+}
+
 export interface WorldEvent {
   kind: "eat" | "splash";
   x: number;
@@ -152,6 +164,8 @@ export class World {
   pointer = { x: 0, y: 0, active: false };
   /** AskThePage: an area the sharks and fish keep out of (the messages, while you read), in px; null: none. */
   avoid: Box | null = null;
+  /** AskThePage: the longest a shark's base length may be (theirs: 430, for a full-window hero). */
+  maxLength = 430;
   /** AskThePage: the biggest free part of the panel beside the avoided area (where the sharks patrol), worked out
    *  each step; null when nothing is avoided or the free part is too small to swim in. */
   private haven: Box | null = null;
@@ -235,7 +249,7 @@ export class World {
   seed() {
     const { width: W, height: H } = this;
     const minSide = Math.min(W, H);
-    const baseLength = clamp(minSide * 0.44, 170, 430);
+    const baseLength = clamp(minSide * 0.44, Math.min(170, this.maxLength), this.maxLength);
     const sharkCount = this.sharkSpecs.length;
 
     this.sharks = [];
@@ -280,6 +294,7 @@ export class World {
         target: null,
         retargetAt: 0,
         depth: clamp(size, 0, 1),
+        under: 0,
       });
     }
     // Smaller (farther) sharks draw first so the big one swims over them.
@@ -344,6 +359,7 @@ export class World {
     this.rebuildHash();
     this.stepFish(dt);
     this.stepSharks(dt);
+    this.easeUnder(dt); // AskThePage
     this.respawn();
   }
 
@@ -633,11 +649,15 @@ export class World {
         const rx = (hx - px) / sx;
         const ry = (hy - py) / sy;
         const r = Math.hypot(rx, ry) || 1;
-        const room = hv ? Math.min(hv.w, hv.h) * 0.32 : Infinity;
+        // in the strip beside the text there is room for one circuit: all the same way round (half of them going
+        // the other way met head-on in a quarter of the frames), each in its own lane
+        const lane = hv ? 0.45 + 0.55 * ((sh.id % sharks.length) / Math.max(1, sharks.length - 1)) : 1;
+        const room = hv ? Math.min(hv.w, hv.h) * 0.36 * lane : Infinity;
+        const dir = hv ? 1 : sh.orbitDir;
         const radius = Math.min(sh.orbitRadius, room) * (1 + 0.15 * Math.sin(time * 0.05 + sh.id));
         const radial = clamp((radius - r) / radius, -1, 1);
-        dx += ((-ry / r) * sh.orbitDir + (rx / r) * radial * 0.9) * 0.55;
-        dy += ((rx / r) * sh.orbitDir + (ry / r) * radial * 0.9) * 0.55;
+        dx += ((-ry / r) * dir + (rx / r) * radial * 0.9) * 0.55;
+        dy += ((rx / r) * dir + (ry / r) * radial * 0.9) * 0.55;
       }
 
       // Give other sharks room.
@@ -655,6 +675,15 @@ export class World {
           }
         }
       }
+
+      // AskThePage: look ahead. Where will this snout be over the next two seconds, and where will each other
+      // shark's body be (carried on at its own speed)? Turn away from the earliest point of contact now, harder the
+      // sooner it is, and the smaller of the two eases off and passes behind. Theirs only reacted to bodies already
+      // close to the snout, so sharks met before they saw each other (bodies touching in 41% of frames in a
+      // 400×760 panel).
+      const yielding = this.lookAhead(sh, hx, hy, hunting);
+      dx += this.tmp.x;
+      dy += this.tmp.y;
 
       // Keep the headline mostly clear: a soft elliptical no-swim zone.
       const ex = (hx - cxW) / (W * 0.3);
@@ -741,7 +770,7 @@ export class World {
       // AskThePage: over the text while you read, it swims on with purpose, to clear it sooner
       const av = this.haven ? this.avoid : null;
       const overText = !!av && hx > av.x && hx < av.x + av.w && hy > av.y && hy < av.y + av.h;
-      const targetSpeed = (hunting ? cruise * (1.45 + closing * 1.5) : cruise) * (overText ? 1.8 : 1);
+      const targetSpeed = (hunting ? cruise * (1.45 + closing * 1.5) : cruise) * (overText ? 1.8 : 1) * yielding;
       sh.speed += (targetSpeed - sh.speed) * Math.min(1, dt * 1.1);
       sh.phase += dt * (2 + sh.speed / 24);
 
@@ -792,6 +821,80 @@ export class World {
    * Pick prey in the shark's forward cone, preferring close fish in sparse
    * buckets (stragglers) over fish buried in a dense school.
    */
+  /** AskThePage: a shark whose body overlaps a bigger one's sinks beneath it (eased over about a third of a
+   *  second, both ways), so the rare crossing reads as one passing under the other. */
+  private easeUnder(dt: number) {
+    const k = Math.min(1, dt * 3);
+    for (const sh of this.sharks) {
+      let beneath = 0;
+      for (const o of this.sharks) {
+        if (o === sh || o.length <= sh.length) continue;
+        if (this.bodiesTouch(sh, o)) {
+          beneath = 1;
+          break;
+        }
+      }
+      sh.under += (beneath - sh.under) * k;
+    }
+  }
+
+  private bodiesTouch(a: Shark, b: Shark): boolean {
+    for (let i = 0; i < SHARK_NODES; i += 2) {
+      const ha = a.length * bodyHalf(a.kind, i / (SHARK_NODES - 1));
+      for (let j = 0; j < SHARK_NODES; j += 2) {
+        const hb = b.length * bodyHalf(b.kind, j / (SHARK_NODES - 1));
+        if (Math.hypot(a.nodes[i * 2]! - b.nodes[j * 2]!, a.nodes[i * 2 + 1]! - b.nodes[j * 2 + 1]!) < ha + hb) return true;
+      }
+    }
+    return false;
+  }
+
+  /** AskThePage: the look-ahead steer (see stepSharks): written into this.tmp; returns the speed factor (1, or
+   *  less when giving way to a bigger shark). */
+  private lookAhead(sh: Shark, hx: number, hy: number, hunting: boolean): number {
+    const L = sh.length;
+    const speed = Math.max(sh.speed, 24);
+    const vx = Math.cos(sh.heading) * speed;
+    const vy = Math.sin(sh.heading) * speed;
+    const mine = L * bodyHalf(sh.kind, 0.15);
+    let ax = 0;
+    let ay = 0;
+    let slow = 1;
+    for (const other of this.sharks) {
+      if (other === sh) continue;
+      const ovx = Math.cos(other.heading) * other.speed;
+      const ovy = Math.sin(other.heading) * other.speed;
+      for (const tau of LOOK_AHEAD) {
+        const px = hx + vx * tau;
+        const py = hy + vy * tau;
+        let gap = Infinity;
+        let bx = 0;
+        let by = 0;
+        for (let k = 0; k < SHARK_NODES; k += 2) {
+          const qx = other.nodes[k * 2]! + ovx * tau;
+          const qy = other.nodes[k * 2 + 1]! + ovy * tau;
+          const g = Math.hypot(px - qx, py - qy) - mine - other.length * bodyHalf(other.kind, k / (SHARK_NODES - 1)) - 6;
+          if (g < gap) {
+            gap = g;
+            bx = qx;
+            by = qy;
+          }
+        }
+        if (gap >= 0) continue;
+        const soon = 1 - tau / LOOK_AHEAD[LOOK_AHEAD.length - 1]!; // 0 (far off) .. ~0.8 (imminent)
+        const d = Math.hypot(px - bx, py - by) || 1;
+        const w = (1.4 + 5.8 * soon) * Math.min(1, 0.35 - gap / (L * 0.2)) * (hunting ? 1.3 : 1);
+        ax += ((px - bx) / d) * w;
+        ay += ((py - by) / d) * w;
+        if (other.length > L) slow = Math.min(slow, 0.4 + 0.6 * (1 - soon));
+        break; // the earliest contact decides
+      }
+    }
+    this.tmp.x = ax;
+    this.tmp.y = ay;
+    return slow;
+  }
+
   private findPrey(sh: Shark): Fish | null {
     const range = sh.length * 0.9 + 160;
     const hx = sh.nodes[0]!;
@@ -817,7 +920,20 @@ export class World {
       const cos = (dx * fx + dy * fy) / d;
       if (cos < 0.2) continue;
       const crowd = this.bucketCount[this.bucketOf(f.x, f.y)]!;
-      const score = d * (1 + (1 - cos) * 0.8) * (1 + crowd * 0.07);
+      // AskThePage: leave fish that another shark is closer to, or already chasing nearby: two sharks diving into
+      // the same school is how they ended up on top of each other (40 of every 100 frames in a narrow panel)
+      let taken = 1;
+      for (const o of this.sharks) {
+        if (o === sh) continue;
+        const chasing = o.target?.alive && o.hunger > 0.3;
+        if (chasing && Math.hypot(f.x - o.target!.x, f.y - o.target!.y) < (o.length + sh.length) * 0.5) {
+          taken = Infinity; // another shark is on this school: patrol instead of piling in
+          break;
+        }
+        if (Math.hypot(f.x - o.nodes[0]!, f.y - o.nodes[1]!) < d * 0.9) taken = 3;
+      }
+      if (taken === Infinity) continue;
+      const score = d * (1 + (1 - cos) * 0.8) * (1 + crowd * 0.07) * taken;
       if (score < bestScore) {
         bestScore = score;
         best = f;

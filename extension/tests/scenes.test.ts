@@ -6,6 +6,7 @@ import { jellyfish } from '@/lib/scenes/mosaic';
 import { Ocean, oceanScene, sharkCast } from '@/lib/scenes/ocean';
 import { bladeGlyph, bodyPoint, Bubbles, caustic, FarShark, gridOf, Riders, Seabed, smooth, Visitor, Visitors, VWakes } from '@/lib/scenes/ocean/extras';
 import { SHARK_NODES } from '@/lib/scenes/ocean/world';
+import { sharkHalfWidth } from '@/lib/scenes/ocean/renderer';
 import { freeBand, pushOut } from '@/lib/scenes/ocean/world';
 import { rippleAt, rippleRadius, RIPPLE_LIFE } from '@/lib/scenes/sea';
 import { messageArea, onSceneEvent, originOf, sceneEvent } from '@/lib/scenes/signals';
@@ -355,14 +356,14 @@ describe('the sharks (ascii-sharks, in our engine)', () => {
     }
   };
 
-  it('a narrow panel gets five sharks, a roomy one seven, biggest first', () => {
-    expect(sharkCast(400, 760)).toHaveLength(5);
-    expect(sharkCast(1266, 860)).toHaveLength(7);
-    for (const cast of [sharkCast(400, 760), sharkCast(1266, 860)]) {
-      expect(cast[0]!.size).toBe(Math.max(...cast.map((c) => c.size)));
-    }
-    const w = world();
-    expect(sharksOf(ocean(w))).toHaveLength(5);
+  it('five sharks, biggest first, never longer than 240 px however wide the panel', () => {
+    const cast = sharkCast();
+    expect(cast).toHaveLength(5);
+    expect(cast[0]!.size).toBe(Math.max(...cast.map((c) => c.size)));
+    expect(sharksOf(ocean(world()))).toHaveLength(5);
+    expect(Math.max(...sharksOf(ocean(world())).map((s) => s.length))).toBeCloseTo(176, 0); // a 400 px panel: as before
+    const wide = sharksOf(ocean(world({ w: 1266, h: 860 })));
+    expect(Math.max(...wide.map((s) => s.length))).toBeLessThanOrEqual(240);
   });
 
   it('the same seed gives the same water (the still frame looks the same every time)', () => {
@@ -457,6 +458,69 @@ describe('the sharks (ascii-sharks, in our engine)', () => {
     expect(p).toMatchObject({ x: 0, y: 1, w: 0.5 });
     pushOut(200, 350, box, 40, { x: 200, y: 600 }, p);
     expect(p.w).toBe(0);
+  });
+
+  it('sharks keep clear of each other: they look ahead, and one shark takes a school at a time', () => {
+    // a deep overlap: some part of one body inside the other's by more than half their combined width
+    const half = (sh: { kind: Parameters<typeof sharkHalfWidth>[0] }, s: number) => Math.max(0, sharkHalfWidth(sh.kind, s));
+    const deep = (a: (typeof sharks)[number], b: (typeof sharks)[number]) => {
+      for (let i = 0; i < SHARK_NODES; i++)
+        for (let j = 0; j < SHARK_NODES; j++) {
+          const reach = half(a, i / (SHARK_NODES - 1)) * a.length + half(b, j / (SHARK_NODES - 1)) * b.length;
+          if (Math.hypot(a.nodes[i * 2]! - b.nodes[j * 2]!, a.nodes[i * 2 + 1]! - b.nodes[j * 2 + 1]!) < reach * 0.5) return true;
+        }
+      return false;
+    };
+    let sharks = new Ocean('light', world()).world.sharks;
+    const share = (text: { x: number; y: number; w: number; h: number } | null) => {
+      let frames = 0;
+      let hit = 0;
+      for (const seed of [1, 2, 3]) {
+        const w = world({ rand: seeded(seed), calm: text ? 1 : 0, text });
+        const o = ocean(w);
+        sharks = o.world.sharks;
+        run(o, w, 10);
+        run(o, w, 60, () => {
+          frames++;
+          if (sharks.some((a, i) => sharks.slice(i + 1).some((b) => deep(a, b)))) hit++;
+        });
+      }
+      return hit / frames;
+    };
+    // measured (400×760, five sharks): deep overlaps in 30% of frames swimming free before (theirs), 9% now;
+    // reading a short conversation 43% → 21% (five sharks share the strip below the text)
+    expect(share(null)).toBeLessThan(0.15);
+    expect(share({ x: 16, y: 64, w: 368, h: 300 })).toBeLessThan(0.3);
+  }, 240_000);
+
+  it('the biggest shark is drawn on top; a smaller one beneath it sinks (fainter) and comes back up', () => {
+    const w = world();
+    const o = ocean(w);
+    const [big, small] = [...o.world.sharks].sort((a, b) => b.length - a.length);
+    // lay the small one across the big one's middle
+    for (let k = 0; k < SHARK_NODES; k++) {
+      big!.nodes[k * 2] = 120 + k * (big!.length / (SHARK_NODES - 1));
+      big!.nodes[k * 2 + 1] = 400;
+      small!.nodes[k * 2] = 200;
+      small!.nodes[k * 2 + 1] = 330 + k * (small!.length / (SHARK_NODES - 1));
+    }
+    for (const sh of o.world.sharks) if (sh !== big && sh !== small) for (let k = 0; k < SHARK_NODES * 2; k++) sh.nodes[k] = -5000;
+    big!.heading = 0;
+    small!.heading = Math.PI / 2;
+    o.renderer.prepare(o.world, 1 / 60);
+    const r = o.renderer as unknown as { sharkKind: Uint8Array; sharkFlag: Uint8Array; cellWidth: number; cellHeight: number; cols: number };
+    const at = (x: number, y: number) => Math.floor(y / r.cellHeight) * r.cols + Math.floor(x / r.cellWidth);
+    const kinds = ['classic', 'hammerhead', 'tiger', 'zebra', 'greathammer', 'mako', 'thresher', 'nurse', 'whale']; // their SHAPES order
+    expect(r.sharkFlag[at(200, 400)]).toBeGreaterThan(0);
+    expect(kinds[r.sharkKind[at(200, 400)]!]).toBe(big!.kind); // where they cross, the bigger one shows
+    // sinking: eased over about a third of a second, both ways
+    small!.under = 0;
+    (o.world as unknown as { easeUnder: (dt: number) => void }).easeUnder(0.5);
+    expect(small!.under).toBeGreaterThan(0.7);
+    expect(big!.under).toBe(0);
+    for (let k = 0; k < SHARK_NODES; k++) small!.nodes[k * 2] = 380;
+    (o.world as unknown as { easeUnder: (dt: number) => void }).easeUnder(0.5);
+    expect(small!.under).toBeLessThan(0.3);
   });
 
   it('an app event is a splash: once, where it happened, scattering the fish; none on a still frame', () => {

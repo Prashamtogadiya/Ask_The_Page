@@ -490,6 +490,8 @@ export class AsciiRenderer {
   private sharkKey = new Uint32Array(0);
   private sharkDepth = new Float32Array(0);
   private sharkKind = new Uint8Array(0);
+  /** AskThePage: per cell, how far its shark has sunk beneath a bigger one (0 .. 1). */
+  private sharkUnder = new Float32Array(0);
   /** Cells darkened by a shark's shadow on the seabed. */
   private sharkShadow = new Uint8Array(0);
   private spine = new Float32Array(SHARK_NODES * 2);
@@ -570,6 +572,7 @@ export class AsciiRenderer {
       this.sharkKey = new Uint32Array(n);
       this.sharkDepth = new Float32Array(n);
       this.sharkKind = new Uint8Array(n);
+      this.sharkUnder = new Float32Array(n);
       this.sharkShadow = new Uint8Array(n);
       this.fishStamp = new Uint32Array(n);
     }
@@ -923,7 +926,9 @@ export class AsciiRenderer {
     sharkFlag.fill(0);
     sharkShadow.fill(0);
 
-    for (const sh of sharks) {
+    // AskThePage: smallest first, so a bigger shark's cells are written last and it lies on top (theirs: array
+    // order, which put the biggest underneath everything)
+    for (const sh of [...sharks].sort((a, b) => a.length - b.length)) {
       const L = sh.length;
       const N = SHARK_NODES;
       const n = sh.nodes;
@@ -1007,6 +1012,7 @@ export class AsciiRenderer {
           const key = (hash3(Math.round(s * 52), Math.round(v / (cw * 0.9)), sh.id) * 4294967295) >>> 0;
           sharkKey[i]! = key;
           sharkDepth[i]! = sh.depth;
+          this.sharkUnder[i]! = sh.under ?? 0;
           sharkKind[i]! = kindIndex;
 
           if (centerHit && coverage >= 0.6) {
@@ -1028,9 +1034,11 @@ export class AsciiRenderer {
   private drawSharks(t: number) {
     const { ctx, cols, rows, cw, ch, sharkFlag, sharkShade, sharkKey, sharkDepth, sharkKind, palette, stage } = this;
     const n = cols * rows;
+    const base = ctx.globalAlpha;
     for (let i = 0; i < n; i++) {
       const flag = sharkFlag[i]!;
       if (!flag) continue;
+      ctx.globalAlpha = base * (1 - 0.55 * this.sharkUnder[i]!); // AskThePage: beneath a bigger shark: fainter
       const col = i % cols;
       const row = (i / cols) | 0;
       const x = col * cw;

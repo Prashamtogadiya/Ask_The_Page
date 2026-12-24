@@ -400,6 +400,7 @@ export class FarShark implements Actor {
     useRandom(w.rand);
     const kinds: SharkKind[] = ['classic', 'tiger', 'hammerhead', 'mako'];
     this.world = new World([{ kind: pick(w.rand, kinds), size: 0.45 }], 0, false, true);
+    this.world.maxLength = 240; // the same cap as the sharks above it
     this.renderer = new AsciiRenderer(theme);
     this.renderer.stage = 'silhouette';
     this.renderer.setFontFamily(MONO);

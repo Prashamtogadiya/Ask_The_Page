@@ -20,27 +20,22 @@ import { type SharkSpec, World } from './world';
 const STEP = 1 / 60;
 const MAX_STEPS = 8; // a long frame (a busy machine) catches up at most this far, then lets the rest go
 
-/** Who's in the water: their chat page's cast, fewer in a narrow panel (first is biggest). */
-export function sharkCast(width: number, height: number): SharkSpec[] {
-  const roomy = width * height > 620_000; // e.g. a wide panel or a full window
-  return roomy
-    ? [
-        { kind: 'whale', size: 1.05 },
-        { kind: 'greathammer', size: 0.95 },
-        { kind: 'whale', size: 0.88 },
-        { kind: 'thresher', size: 0.85 },
-        { kind: 'hammerhead', size: 0.85 },
-        { kind: 'tiger', size: 0.78 },
-        { kind: 'hammerhead', size: 0.76 },
-      ]
-    : [
-        { kind: 'whale', size: 1.0 },
-        { kind: 'greathammer', size: 0.92 },
-        { kind: 'thresher', size: 0.84 },
-        { kind: 'hammerhead', size: 0.82 },
-        { kind: 'tiger', size: 0.76 },
-      ];
+/** Who's in the water: five sharks, first is biggest. One cast for every panel size: seven sharks in a wide panel
+ *  (their full-window cast) overlapped in 77% of frames at 800×900, five in 38%; with sizes capped (MAX_LENGTH), less
+ *  again. The arguments stay for callers that pass the panel size. */
+export function sharkCast(_width?: number, _height?: number): SharkSpec[] {
+  return [
+    { kind: 'whale', size: 1.0 },
+    { kind: 'greathammer', size: 0.92 },
+    { kind: 'thresher', size: 0.84 },
+    { kind: 'hammerhead', size: 0.82 },
+    { kind: 'tiger', size: 0.76 },
+  ];
 }
+
+/** The longest base length (px): theirs grows with the panel to 430 px, so in an 800 px panel each shark was ~350 px
+ *  and five barely fitted; a 400 px panel (176 px) is unchanged. */
+const MAX_LENGTH = 240;
 
 export class Ocean implements Actor {
   readonly world: World;
@@ -57,6 +52,7 @@ export class Ocean implements Actor {
   ) {
     useRandom(w.rand); // seeded: the still frame is the same every time
     this.world = new World(sharkCast(w.w, w.h), undefined, true, true);
+    this.world.maxLength = MAX_LENGTH;
     this.renderer = new AsciiRenderer(theme);
     this.renderer.setFontFamily(MONO);
     this.renderer.shadowLift = { x: 0.07, y: 0.09 }; // a shadow on the seabed, the sun high in the upper left
