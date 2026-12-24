@@ -64,7 +64,10 @@ test('ask about a page and follow the citation back to it', async () => {
   const cite = panel.getByRole('button', { name: /^Source .*show on page$/ }).first();
   await expect(cite).toBeVisible();
 
-  // the citation highlights the quote on the page
+  // the animated background is drawn off the panel's thread (a worker owns the canvas) and has drawn its scene
+  await expect(panel.locator('canvas[data-scene="worker"][data-drawn]')).toHaveCount(1);
+
+  // the citation highlights the quote on the page (a click also ripples the background; it never takes the click)
   await cite.click();
   await expect.poll(() => page.evaluate(() => CSS.highlights.has('askthepage'))).toBe(true);
   const highlighted = await page.evaluate(() => [...(CSS.highlights.get('askthepage') ?? [])].map((r) => r.toString()).join(' '));
