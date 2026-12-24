@@ -415,6 +415,23 @@ export default function App() {
     const withImages = prev.images?.length ? { images: prev.images } : {}; // the same images again
     void ask(question, regenerate ? { fresh: true, regenerate: true, ...withImages } : withImages);
   };
+  /** A stopped answer: its question back in the input (and the answer gone), to change and send again. */
+  const editQuestion = (stopped: Msg) => {
+    if (!chatKey) return;
+    const list = chats[chatKey] ?? [];
+    const i = list.findIndex((m) => m.id === stopped.id);
+    const prev = list[i - 1];
+    if (prev?.role !== 'user') return;
+    setChats((c) => ({ ...c, [chatKey]: (c[chatKey] ?? []).filter((m) => m.id !== stopped.id && m.id !== prev.id) }));
+    setInput(prev.text);
+    if (prev.images?.length) {
+      // its images back too, ready to send again (already prepared)
+      const again = prev.images.map((url) => ({ id: nextId++, url }));
+      imagesRef.current = again;
+      setImages(again);
+    }
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
   /** Send a new question (typed, a quick action or a suggestion), with the attached images if any. */
   const send = (question: string) => {
     if (!chatKey || !tab || busy) return;
@@ -576,6 +593,7 @@ export default function App() {
         status: undefined,
         error: aborted ? undefined : e instanceof Error ? e.message : String(e),
         note: aborted ? 'Stopped.' : m.note,
+        stopped: aborted || m.stopped,
       }));
     } finally {
       updateLast(key, (m) => ({ ...m, streaming: false }));
@@ -673,6 +691,7 @@ export default function App() {
         status: undefined,
         error: aborted ? undefined : e instanceof Error ? e.message : String(e),
         note: aborted ? 'Stopped.' : m.note,
+        stopped: aborted || m.stopped,
       }));
     } finally {
       setApproval(outcome, outcome === 'approved' ? query : undefined);
@@ -986,7 +1005,8 @@ export default function App() {
                 msg={m}
                 onCite={(n) => void showCitation(m, n)}
                 onFeedback={(v) => void giveFeedback(m, v)}
-                onRetry={m.error && !busy && !m.web ? () => retry(m) : undefined}
+                onRetry={(m.error || m.stopped) && !busy && !m.web ? () => retry(m) : undefined}
+                onEdit={m.stopped && !busy ? () => editQuestion(m) : undefined}
                 onRegenerate={
                   !busy && m.done && !m.web && !m.error && m.id === lastAnswerId ? () => retry(m, true) : undefined
                 }

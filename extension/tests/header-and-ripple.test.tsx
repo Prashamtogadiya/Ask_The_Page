@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RippleButton } from '@/components/ui/ripple-button';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { Header, PageButton, type PageTone } from '@/entrypoints/sidepanel/components';
+import { AssistantMessage, Header, PageButton, type PageTone } from '@/entrypoints/sidepanel/components';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -150,5 +150,43 @@ describe('the ripple button (CSS fallback without WebGL2)', () => {
     act(() => b.click());
     expect(click).toHaveBeenCalledOnce();
     vi.unstubAllGlobals();
+  });
+});
+
+describe('a stopped answer', () => {
+  const answer = (msg: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+    render(
+      createElement(AssistantMessage, {
+        msg: { id: 2, role: 'assistant', text: '', note: 'Stopped.', ...msg },
+        onCite: () => {},
+        onFeedback: () => {},
+        ...extra,
+      } as never),
+    );
+  const button = (name: string) => [...document.querySelectorAll('button')].find((b) => b.textContent?.includes(name));
+
+  it('says so and offers to ask again or edit the question', () => {
+    const retry = vi.fn();
+    const edit = vi.fn();
+    answer({ stopped: true }, { onRetry: retry, onEdit: edit });
+    expect(document.body.textContent).toContain('Stopped.');
+    act(() => button('Ask again')!.click());
+    act(() => button('Edit question')!.click());
+    expect(retry).toHaveBeenCalledOnce();
+    expect(edit).toHaveBeenCalledOnce();
+  });
+
+  it('a partial answer keeps its text and says it was cut short', () => {
+    answer({ stopped: true, text: 'The Pro plan costs' }, { onRetry: () => {}, onEdit: () => {} });
+    expect(document.body.textContent).toContain('The Pro plan costs');
+    expect(document.body.textContent).toContain('Stopped before the end.');
+  });
+
+  it('while another answer is running (no handlers), no buttons; an ordinary note stays a note', () => {
+    answer({ stopped: true });
+    expect(button('Ask again')).toBeUndefined();
+    expect(button('Edit question')).toBeUndefined();
+    answer({ note: 'Answered from cache.' });
+    expect(document.body.textContent).toContain('Answered from cache.');
   });
 });

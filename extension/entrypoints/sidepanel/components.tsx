@@ -483,6 +483,7 @@ export interface Msg {
   retryAt?: number; // epoch ms
   citations?: Citation[];
   note?: string;
+  stopped?: boolean; // the user stopped this answer (nothing saved; it can be asked again)
   warnings?: { type: string; message: string }[];
   feedback?: 0 | 1;
   /** The agent proposed a web search and is waiting (or was waiting) for the user's decision. */
@@ -824,6 +825,7 @@ export function AssistantMessage(props: {
   onFeedback: (value: 0 | 1) => void;
   onRetry?: () => void;
   onRegenerate?: () => void; // a new answer to the same question (replaces this one)
+  onEdit?: () => void; // put the question back in the input, to change and send again
   onDecide?: (action: 'approve' | 'reject', query: string) => void;
   pageUrl?: string; // links to this site (and to cited sources) stay clickable
 }) {
@@ -909,7 +911,26 @@ export function AssistantMessage(props: {
         })}
       {msg.approval && <ApprovalCard approval={msg.approval} onDecide={props.onDecide} />}
       {msg.error && <ErrorAlert msg={msg} onRetry={props.onRetry} />}
-      {msg.note && <div className="mt-1 text-xs text-muted-foreground">{msg.note}</div>}
+      {msg.stopped ? (
+        // stopped: say so, and offer the way on (ask again, or change the question)
+        <div className="mt-1 flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+          <span className="mr-1">{msg.text ? 'Stopped before the end.' : 'Stopped.'}</span>
+          {props.onRetry && (
+            <Button variant="outline" size="xs" onClick={props.onRetry}>
+              <RotateCw />
+              Ask again
+            </Button>
+          )}
+          {props.onEdit && (
+            <Button variant="ghost" size="xs" onClick={props.onEdit}>
+              <SquarePen />
+              Edit question
+            </Button>
+          )}
+        </div>
+      ) : (
+        msg.note && <div className="mt-1 text-xs text-muted-foreground">{msg.note}</div>
+      )}
 
       {!msg.streaming && msg.text && (
         <Collapsible>
