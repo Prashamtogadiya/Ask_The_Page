@@ -25,7 +25,7 @@ private happens.
 | **Conversation memory** | Follow-ups are rewritten into standalone queries; older turns are folded into a running summary, so long conversations keep their context; memory is checkpointed in Postgres |
 | **Prompt-injection defenses** | Measured with a red-team suite; an injection scanner, an output guard, SSRF-safe link reading (see [Security](#security)) |
 | **Privacy controls** | Nothing is sent before you choose to use a page; a "Where your data goes" panel; "Forget this page"; traces masked before they leave the machine |
-| **A living background** | Optional animated themes drawn in ASCII tiles on a canvas: sharks over caustic-lit shallows (with shadows, V-wakes, remoras, a passing manta or turtle) and four real kinds of glowing jelly (amber, or the blue-green of real deep-sea light). While you read, the fade follows the lines of text, so the art still shows between paragraphs and in the margins (every theme measured at WCAG AA in the worst frame; a Subtle / Balanced / Vivid choice); they react while the assistant thinks and ripple when an answer lands or wherever you click. The scene is drawn in a Web Worker (OffscreenCanvas), so the panel's thread stays free: ~10× less main-thread time. A switch turns it off; "reduce motion" gives a still frame |
+| **A living background** | Optional animated themes drawn in ASCII on a canvas: sharks hunting schools of fish (the simulation and renderer of [ascii-sharks](https://github.com/stackedlol/ascii-sharks), MIT, running in this engine; while you read, sharks and fish move to the free part of the panel), and four real kinds of glowing jelly (amber, or the blue-green of real deep-sea light). While you read, the fade follows the lines of text, so the art still shows between paragraphs and in the margins (every theme measured at WCAG AA in the worst frame; a Subtle / Balanced / Vivid choice); they react while the assistant thinks and ripple when an answer lands or wherever you click. The scene is drawn in a Web Worker (OffscreenCanvas), so the panel's thread stays free: ~10× less main-thread time. A switch turns it off; "reduce motion" gives a still frame |
 | **Built for free tiers** | Answer cache, Gemini fallback when Groq is rate-limited, an embedding fallback chain, quota tracking with live countdowns |
 
 ## Architecture
@@ -243,3 +243,10 @@ docs/security.md    threat model and defenses
 .github/workflows/  CI: backend, extension, end-to-end
 PROJECT_PLAN.md     plan and week-by-week findings
 ```
+
+## Credits
+
+The sharks theme is [ascii-sharks](https://github.com/stackedlol/ascii-sharks) by drewdi (MIT License): its fish
+schools, hunting sharks and ASCII renderer, adapted to run inside this extension's scene engine (in a Web Worker,
+with the reading fade, splashes on app events, hunting while the assistant thinks, and keeping out of the text while
+you read). The license and every change are in `extension/lib/scenes/ocean/` (changes are marked `AskThePage:`).
