@@ -59,7 +59,9 @@ interface Palette {
   shadow: string;
 }
 
-const PAPER = [247, 246, 243];
+// AskThePage: a warmer, deeper paper than theirs (#f7f6f3): theirs left 44% of the panel near-white (L > 0.9) — glare
+// in a side panel you read for long; this one sits between our old sunlit sand and the koi pond (L 0.83)
+const PAPER = [240, 235, 226];
 const INK = [35, 35, 35];
 
 const PALETTES: Record<Theme, Palette> = {
@@ -86,8 +88,8 @@ const PALETTES: Record<Theme, Palette> = {
   // Graphite on paper: lit skin fades toward the paper, shadow sinks toward the ink.
   // Species tints are applied at half strength so it still reads as a drawing.
   light: {
-    bg: "#f7f6f3",
-    grid: "rgba(35,35,35,0.08)",
+    bg: "#f0ebe2",
+    grid: "rgba(70,56,30,0.075)",
     fish: [35, 35, 35],
     wake: [35, 35, 35],
     wakeAlpha: 0.45,
@@ -95,10 +97,10 @@ const PALETTES: Record<Theme, Palette> = {
     heatCool: [35, 35, 35],
     glyphLit: "#232323",
     glyphShadow: "#161616",
-    eye: "#f7f6f3",
-    fleck: "#f7f6f3",
-    spot: "#f7f6f3",
-    mouth: "#f7f6f3",
+    eye: "#f0ebe2",
+    fleck: "#f0ebe2",
+    spot: "#f0ebe2",
+    mouth: "#f0ebe2",
     accents: [],
     tone: (level, tr, tg, tb) => {
       const k = clamp(level / 255, 0, 1);
@@ -455,6 +457,17 @@ export function paintStage(g: CanvasRenderingContext2D, W: number, H: number, dp
   g.fillStyle = p.bg;
   g.fillRect(0, 0, W, H);
   paintGrid(g, W, H, cw, ch, dpr, p.grid);
+  if (theme === "light") {
+    // AskThePage: a faint warm darkening toward the corners, as on our old sunlit sand: light pools in the middle
+    // (in CSS px again: paintGrid leaves the context in device pixels)
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const r = Math.hypot(W, H) / 2;
+    const v = g.createRadialGradient(W / 2, H / 2, r * 0.45, W / 2, H / 2, r);
+    v.addColorStop(0, "rgba(150,120,80,0)");
+    v.addColorStop(1, "rgba(150,120,80,0.1)");
+    g.fillStyle = v;
+    g.fillRect(0, 0, W, H);
+  }
 }
 
 export class AsciiRenderer {
