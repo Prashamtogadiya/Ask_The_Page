@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Actor, CALM_ALPHA, READING, EVENT_LIFE, featherRect, paint, type Scene, seeded, step, UNDER_TEXT, type World } from '@/lib/scenes/engine';
 import { ALARM_TIME, Jelly, type JellyKind, stroke } from '@/lib/scenes/jellies';
 import { jellyfish } from '@/lib/scenes/mosaic';
-import { Ocean, oceanScene, sharkCast } from '@/lib/scenes/ocean';
+import { Ocean, oceanScene, QUIET_DEPTH, Quieted, quietness, sharkCast } from '@/lib/scenes/ocean';
 import { bladeGlyph, bodyPoint, Bubbles, caustic, FarShark, gridOf, Riders, Seabed, smooth, Visitor, Visitors, VWakes } from '@/lib/scenes/ocean/extras';
 import { SHARK_NODES } from '@/lib/scenes/ocean/world';
 import { sharkHalfWidth } from '@/lib/scenes/ocean/renderer';
@@ -623,7 +623,8 @@ describe("the sharks' sea: light, seabed, visitors, wakes, riders", () => {
 
   it('is drawn bottom to top: light, seabed, specks, the far shark, a visitor, shadows, wakes, the sharks, riders, bubbles, ripples', () => {
     const actors = oceanScene('light').populate(world());
-    expect(actors.map((a) => a.constructor.name)).toEqual([
+    // (the busy extras are wrapped in Quieted, which fades them while you read)
+    expect(actors.map((a) => ((a as { inner?: Actor }).inner ?? a).constructor.name)).toEqual([
       'Sunlight',
       'Seabed',
       'Specks',
@@ -845,6 +846,95 @@ describe("the sharks' sea: light, seabed, visitors, wakes, riders", () => {
     w.text = { x: 10, y: 10, w: 380, h: 300 };
     far.update(1 / 30, w);
     expect(far.world.avoid).toEqual(w.text);
+  });
+});
+
+describe('the sharks while you read: quiet shadows, not a faded copy', () => {
+  /** A canvas the renderer can make in tests: records what's drawn onto it, keeps image data. */
+  class FakeCanvas {
+    width: number;
+    height: number;
+    constructor(w: number, h: number) {
+      this.width = w;
+      this.height = h;
+    }
+    getContext() {
+      return new Proxy({} as Record<string, unknown>, {
+        get: (_t, k) =>
+          k === 'canvas' ? this : k === 'createImageData' ? (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }) : () => {},
+        set: () => true,
+      });
+    }
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('a conversation opening makes the renderer quiet, as deep as the reading setting says', () => {
+    const w = world();
+    const o = new Ocean('light', w);
+    o.update(1 / 60, w);
+    expect(o.renderer.quiet).toBe(0);
+    w.calm = 1;
+    o.update(1 / 60, w);
+    expect(o.renderer.quiet).toBe(1);
+    expect(o.renderer.quietDepth).toBe(QUIET_DEPTH.balanced);
+    w.reading = 'vivid';
+    o.update(1 / 60, w);
+    expect(o.renderer.quietDepth).toBeGreaterThan(QUIET_DEPTH.balanced);
+    // eased: half-way through the change, half-way between the looks
+    w.calm = 0.5;
+    o.update(1 / 60, w);
+    expect(o.renderer.quiet).toBeCloseTo(0.5, 1);
+    expect(quietness({ ...w, calm: 0.02 })).toBe(0);
+  });
+
+  it('quiet: no characters on the sharks, one smooth image of their shapes instead; full detail when not reading', () => {
+    vi.stubGlobal('OffscreenCanvas', FakeCanvas);
+    const draw = (calm: number) => {
+      const w = world({ calm, dpr: 1 });
+      const o = new Ocean('light', w);
+      o.world.fish = [];
+      for (let f = 0; f < 30; f++) o.update(1 / 60, w);
+      const { ctx, calls } = recorder();
+      o.draw(ctx);
+      const glyphs = calls.filter((c) => c.op === 'fillText').length;
+      const images = calls.filter((c) => c.op === 'drawImage').length;
+      const deep = (o.renderer as unknown as { deep: { img: { data: Uint8ClampedArray } } | null }).deep;
+      let covered = 0;
+      if (deep) for (let i = 3; i < deep.img.data.length; i += 4) if (deep.img.data[i]! > 0) covered++;
+      return { glyphs, images, covered };
+    };
+    const full = draw(0);
+    const quiet = draw(1);
+    expect(full.glyphs).toBeGreaterThan(100); // the detailed look: characters on every cell
+    expect(full.images).toBe(0);
+    expect(quiet.glyphs).toBe(0);
+    expect(quiet.images).toBe(1); // the shapes, scaled up smoothly
+    expect(quiet.covered).toBeGreaterThan(500); // and the image really holds the sharks' shapes
+  });
+
+  it('the engine leaves a quiet-reading scene at full strength (it quiets itself), and still frosts the messages', () => {
+    const actor: Actor = { update() {}, draw: (c) => c.fillRect(0, 0, 10, 10) };
+    const blit = (quietReading: boolean) => {
+      const main = recorder();
+      const layer = recorder();
+      const scene: Scene = { alpha: 1, backdrop() {}, populate: () => [], quietReading };
+      paint(main.ctx, layer.ctx, scene, world({ calm: 1, text: { x: 20, y: 100, w: 300, h: 200 } }), [actor]);
+      return { alpha: main.calls.find((c) => c.op === 'drawImage')!.alpha, cut: layer.calls.some((c) => c.comp === 'destination-out') };
+    };
+    expect(blit(true)).toEqual({ alpha: 1, cut: true });
+    expect(blit(false).alpha).toBeCloseTo(CALM_ALPHA);
+  });
+
+  it('busy extras step back while you read, each by its own amount', () => {
+    const drawn: number[] = [];
+    const inner: Actor = { update() {}, draw: (c) => drawn.push(c.globalAlpha) };
+    // a fresh context each time (the recorder doesn't track save/restore)
+    new Quieted(inner, 1).draw(recorder().ctx, world({ calm: 1 }));
+    expect(drawn).toHaveLength(0); // gone: not drawn at all
+    new Quieted(inner, 0.5).draw(recorder().ctx, world({ calm: 1 }));
+    expect(drawn[0]).toBeCloseTo(0.5);
+    new Quieted(inner, 1).draw(recorder().ctx, world({ calm: 0 }));
+    expect(drawn[1]).toBeCloseTo(1); // not reading: untouched
   });
 });
 

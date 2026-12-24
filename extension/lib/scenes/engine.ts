@@ -64,6 +64,9 @@ export interface Scene {
   alpha: number;
   /** frames a second it wants (default 30); reading runs at two thirds of it, idle at half */
   fps?: number;
+  /** the scene quiets itself while you read (its own reading look, from world.calm and world.reading), so the
+   *  engine doesn't fade it as a whole: only the messages' block is frosted and cut behind the lines */
+  quietReading?: boolean;
 }
 
 export const MONO = '"Cascadia Mono", "Consolas", ui-monospace, "SF Mono", Menlo, monospace';
@@ -315,7 +318,8 @@ export function step(world: World, actors: Actor[], dt: number, targets: { calm:
  *  over the backdrop. Without a layer (tests) the actors are drawn straight onto ctx at the calm strength. */
 export function paint(ctx: CanvasRenderingContext2D, layer: CanvasRenderingContext2D | null, scene: Scene, world: World, actors: Actor[]): void {
   const level = READING[world.reading ?? 'balanced'];
-  const strength = scene.alpha * (1 - (1 - level.outside) * world.calm);
+  const outside = scene.quietReading ? 1 : level.outside;
+  const strength = scene.alpha * (1 - (1 - outside) * world.calm);
   const calm = world.calm;
   ctx.clearRect(0, 0, world.w, world.h);
   scene.backdrop(ctx, world);
@@ -351,7 +355,7 @@ export function paint(ctx: CanvasRenderingContext2D, layer: CanvasRenderingConte
   }
   const mask = world.lines ? lineMask(layer, world.lines, world, layer.canvas.width, layer.canvas.height) : null;
   const frost = frosted ? level.frost : 0;
-  const cut = frost > 0 ? Math.max(0, 1 - level.under / level.outside / frost) : 0;
+  const cut = frost > 0 ? Math.max(0, 1 - level.under / outside / frost) : 0;
   if (mask && cut > 0) {
     layer.save();
     layer.globalCompositeOperation = 'destination-out';

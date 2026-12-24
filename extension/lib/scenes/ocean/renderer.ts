@@ -9,10 +9,14 @@
  *   4. sharks rasterised cell-by-cell with supersampled edges: grey blocks
  *      shaded by the light, dense glyphs, and shimmering accent colours
  */
+import { type AnyCanvas, makeCanvas } from "../canvas";
 import { clamp, hash3, smoothstep } from "./math";
 import { SHARK_NODES, type Shark, type SharkKind, type World } from "./world";
 
 const ALPHA_LEVELS = 6;
+/** AskThePage: px per sample of the quiet look's shark shapes. */
+const QUIET_STEP = 3;
+const QUIET_SUB: [number, number][] = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]];
 const FISH_ALPHAS = [0.28, 0.42, 0.58, 0.74, 0.9];
 
 // Dot colour classes: blue, green, red, pale; the last entry is the cyan wake.
@@ -57,6 +61,9 @@ interface Palette {
   line: string;
   /** AskThePage: a shark's shadow cell on the seabed. */
   shadow: string;
+  /** AskThePage: the quiet (reading) look: the paper, and the cool deep tone the silhouettes lean toward. */
+  quietPaper: [number, number, number];
+  quietDeep: [number, number, number];
 }
 
 // AskThePage: a warmer, deeper paper than theirs (#f7f6f3): theirs left 44% of the panel near-white (L > 0.9) — glare
@@ -84,6 +91,8 @@ const PALETTES: Record<Theme, Palette> = {
       `rgb(${Math.min(255, Math.round(level * tr))},${Math.min(255, Math.round(level * tg))},${Math.min(255, Math.round(level * tb + 4))})`,
     line: "rgba(235,230,219,0.75)",
     shadow: "rgba(0,0,0,0.55)",
+    quietPaper: [0, 0, 0],
+    quietDeep: [120, 150, 170],
   },
   // Graphite on paper: lit skin fades toward the paper, shadow sinks toward the ink.
   // Species tints are applied at half strength so it still reads as a drawing.
@@ -110,6 +119,8 @@ const PALETTES: Record<Theme, Palette> = {
     },
     line: "rgba(35,35,35,0.75)",
     shadow: "rgba(52,58,64,0.075)",
+    quietPaper: [240, 235, 226],
+    quietDeep: [34, 92, 122], // deep water: a cool blue-teal, so the shapes read as below the surface, not as grey ink
   },
 };
 
@@ -486,6 +497,19 @@ export class AsciiRenderer {
   stage: Stage = "full";
   /** Fade for the sharks; at 0 they are neither drawn nor rasterised. */
   sharkOpacity = 1;
+  /** AskThePage: the reading look, 0 (full detail) .. 1 (quiet): the sharks become solid silhouettes a few shades
+   *  off the paper, tinted like deep water, with no characters, shimmer or grid showing through; the wake, the
+   *  fish and the shadows step back. Fading the detailed look instead left half-transparent grey characters on grey
+   *  cells with the paper's grid through them: it read as a smudged print. */
+  quiet = 0;
+  /** AskThePage: how far the silhouettes lean from the paper toward the deep tone (the reading setting). */
+  quietDepth = 0.16;
+  /** AskThePage: the quiet look's image: each shark's exact shape sampled every QUIET_STEP px (not per cell),
+   *  shaded, then scaled up smoothly: soft, smooth shadows of the real outline (hammer, fins, tail). */
+  private deep: { canvas: AnyCanvas; ctx: CanvasRenderingContext2D; img: ImageData; w: number; h: number } | null = null;
+  private deepStamp = new Uint32Array(0);
+  private deepSeq = 0;
+  private myCells: number[] = [];
 
   private dotKind = new Uint8Array(0); // 0 none, 1 blue, 2 green, 3 red, 4 pale
   private dotPhase = new Float32Array(0);
@@ -637,7 +661,11 @@ export class AsciiRenderer {
     if (!this.shadowLift || cols === 0 || this.sharkOpacity <= 0) return;
     target.save();
     target.setTransform(dpr, 0, 0, dpr, 0, 0);
-    target.globalAlpha *= this.sharkOpacity;
+    target.globalAlpha *= this.sharkOpacity * (1 - this.quiet); // AskThePage: no shadows in the quiet look
+    if (target.globalAlpha <= 0.01) {
+      target.restore();
+      return;
+    }
     target.fillStyle = this.palette.shadow;
     const n = cols * rows;
     for (let i = 0; i < n; i++) {
@@ -658,18 +686,42 @@ export class AsciiRenderer {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     this.markFish(world);
-    this.drawDots(t);
+    const q = this.quiet;
+    const base = ctx.globalAlpha;
+    // AskThePage: in the quiet look the wake and the heat step back, and the fish soften
+    ctx.globalAlpha = base * (1 - q);
+    if (ctx.globalAlpha > 0.01) this.drawDots(t);
 
     ctx.font = `600 ${Math.round(ch * 0.74)}px ${this.fontFamily}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
 
-    this.drawHeat();
-    this.drawFish();
+    if (ctx.globalAlpha > 0.01) this.drawHeat();
+    // AskThePage: the fish cross-fade too, from ink to the same deep-water tone as the quiet sharks
+    if (q < 0.99) {
+      ctx.globalAlpha = base * (1 - q);
+      this.drawFish();
+    }
+    if (q > 0.01) {
+      ctx.globalAlpha = base * q;
+      this.drawFish(this.quietFish());
+    }
     if (this.sharkOpacity > 0) {
-      ctx.globalAlpha *= this.sharkOpacity; // AskThePage: on top of the scene's own strength
-      if (this.stage === "spine") this.drawSpines(world);
-      else this.drawSharks(t);
+      const s = base * this.sharkOpacity; // AskThePage: on top of the scene's own strength
+      if (this.stage === "spine") {
+        ctx.globalAlpha = s;
+        this.drawSpines(world);
+      } else {
+        // AskThePage: the detailed look and the quiet silhouettes, cross-faded as a conversation opens or closes
+        if (q < 0.99) {
+          ctx.globalAlpha = s * (1 - q);
+          this.drawSharks(t);
+        }
+        if (q > 0.01) {
+          ctx.globalAlpha = s * q;
+          this.drawQuietSharks();
+        }
+      }
     }
     ctx.restore();
   }
@@ -939,10 +991,75 @@ export class AsciiRenderer {
    * supersample every cell in the shark's bounding box against the shape.
    * Fully covered cells become solid skin; partial cells become edge glyphs.
    */
+  /** AskThePage: start this frame's quiet image (cleared), or drop it when the look isn't in use. */
+  private beginDeep(): boolean {
+    if (this.quiet <= 0.01) return false;
+    const w = Math.ceil(this.width / QUIET_STEP);
+    const h = Math.ceil(this.height / QUIET_STEP);
+    if (!this.deep || this.deep.w !== w || this.deep.h !== h) {
+      const made = makeCanvas(w, h);
+      if (!made) return false; // no canvas (tests): the quiet look is skipped
+      this.deep = { canvas: made.canvas, ctx: made.ctx, img: made.ctx.createImageData(w, h), w, h };
+      this.deepStamp = new Uint32Array(w * h);
+    }
+    this.deep.img.data.fill(0);
+    return true;
+  }
+
+  /** AskThePage: one shark into the quiet image: their exact shape test on a fine grid over its box, toned from the
+   *  paper toward deep water (deeper on the shaded side, the eye a touch darker, paler beneath a bigger shark). Smaller
+   *  sharks go in first, so a bigger one lies on top. */
+  private sampleDeep(L: number, under: number) {
+    const d = this.deep!;
+    const px = d.img.data;
+    const [pr, pg, pb] = this.palette.quietPaper;
+    const [dr, dg, db] = this.palette.quietDeep;
+    const depth = this.quietDepth * (1 - 0.45 * under);
+    const { cw, ch, cols } = this;
+    const seq = ++this.deepSeq;
+    for (const i of this.myCells) {
+      const x = (i % cols) * cw;
+      const y = ((i / cols) | 0) * ch;
+      const gx0 = Math.floor(x / QUIET_STEP);
+      const gx1 = Math.min(d.w - 1, Math.floor((x + cw - 0.001) / QUIET_STEP));
+      const gy0 = Math.floor(y / QUIET_STEP);
+      const gy1 = Math.min(d.h - 1, Math.floor((y + ch - 0.001) / QUIET_STEP));
+      for (let gy = gy0; gy <= gy1; gy++) {
+        for (let gx = gx0; gx <= gx1; gx++) {
+          const at = gy * d.w + gx;
+          if (this.deepStamp[at] === seq) continue; // a pixel shared with a neighbouring cell: once
+          this.deepStamp[at] = seq;
+          // 2×2 samples per pixel: the edge gets partial coverage (smooth, not stepped)
+          let hits = 0;
+          let f = 0;
+          for (const [ox, oy] of QUIET_SUB) {
+            if (!this.sampleShark((gx + ox) * QUIET_STEP, (gy + oy) * QUIET_STEP, L)) continue;
+            hits++;
+            f += this.hitFlag === FLAG_EYE ? 1.3 : 0.62 + 0.38 * (1 - clamp(this.hitShade, 0, 1));
+          }
+          if (!hits) continue;
+          f = (depth * f) / hits;
+          const k = (gy * d.w + gx) * 4;
+          const a = hits / QUIET_SUB.length;
+          // "over" what's there (a smaller shark drawn earlier), with straight (not premultiplied) alpha
+          const below = px[k + 3]! / 255;
+          const out = a + below * (1 - a);
+          const wNew = a / out;
+          const wOld = (below * (1 - a)) / out;
+          px[k] = (pr + (dr - pr) * f) * wNew + px[k]! * wOld;
+          px[k + 1] = (pg + (dg - pg) * f) * wNew + px[k + 1]! * wOld;
+          px[k + 2] = (pb + (db - pb) * f) * wNew + px[k + 2]! * wOld;
+          px[k + 3] = 255 * out;
+        }
+      }
+    }
+  }
+
   private rasterizeSharks(sharks: Shark[], t: number) {
     const { sharkFlag, sharkShade, sharkKey, sharkDepth, sharkKind, sharkShadow, spine, arc, cw, ch, cols, rows } = this;
     sharkFlag.fill(0);
     sharkShadow.fill(0);
+    const deep = this.beginDeep(); // AskThePage
 
     // AskThePage: smallest first, so a bigger shark's cells are written last and it lies on top (theirs: array
     // order, which put the biggest underneath everything)
@@ -1003,6 +1120,7 @@ export class AsciiRenderer {
       if (c0 > c1 || r0 > r1) continue;
 
       const skipBeyond = reach + Math.hypot(cw, ch);
+      this.myCells.length = 0; // AskThePage
       const lift = this.shadowLift; // AskThePage: an adjustable offset (theirs: the fixed one below)
       const shadowDc = lift ? Math.round((L * lift.x) / cw) : Math.round((L * 0.035) / cw) + 1;
       const shadowDr = lift ? Math.round((L * lift.y) / ch) : Math.round((L * 0.02) / ch) + 1;
@@ -1038,6 +1156,7 @@ export class AsciiRenderer {
           sharkDepth[i]! = sh.depth;
           this.sharkUnder[i]! = sh.under ?? 0;
           sharkKind[i]! = kindIndex;
+          if (deep) this.myCells.push(i); // AskThePage: the quiet look samples only inside these
 
           if (centerHit && coverage >= 0.6) {
             sharkFlag[i]! = flag;
@@ -1053,6 +1172,7 @@ export class AsciiRenderer {
           }
         }
       }
+      if (deep) this.sampleDeep(L, sh.under ?? 0); // AskThePage
     }
   }
 
@@ -1182,12 +1302,29 @@ export class AsciiRenderer {
     }
   }
 
-  private drawFish() {
+  /** AskThePage: the quiet look of the sharks: this frame's image (see sampleDeep), scaled up smoothly. */
+  private drawQuietSharks() {
+    const d = this.deep;
+    if (!d) return;
+    d.ctx.putImageData(d.img, 0, 0);
+    this.ctx.imageSmoothingEnabled = true;
+    this.ctx.drawImage(d.canvas, 0, 0, d.w, d.h, 0, 0, d.w * QUIET_STEP, d.h * QUIET_STEP);
+  }
+
+  /** AskThePage: the fish's colour in the quiet look: the deep-water tone, a little lighter than the sharks. */
+  private quietFish(): string {
+    const [pr, pg, pb] = this.palette.quietPaper;
+    const [dr, dg, db] = this.palette.quietDeep;
+    const f = this.quietDepth * 1.1;
+    return `rgb(${Math.round(pr + (dr - pr) * f)},${Math.round(pg + (dg - pg) * f)},${Math.round(pb + (db - pb) * f)})`;
+  }
+
+  private drawFish(style?: string) {
     const { ctx, cw, ch, cols, fishBuckets } = this;
     for (let b = 0; b < fishBuckets.length; b++) {
       const bucket = fishBuckets[b]!;
       if (!bucket.length) continue;
-      ctx.fillStyle = this.fishStyles[b]!;
+      ctx.fillStyle = style ?? this.fishStyles[b]!;
       for (const i of bucket) {
         ctx.fillText("-", (i % cols) * cw + cw / 2, ((i / cols) | 0) * ch + ch / 2 + 1);
       }

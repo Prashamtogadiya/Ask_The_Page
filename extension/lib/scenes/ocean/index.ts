@@ -41,6 +41,34 @@ export function sharkCast(width = 400, _height?: number): SharkSpec[] {
  *  and five barely fitted; a 400 px panel (176 px) is unchanged. */
 const MAX_LENGTH = 240;
 
+/** How quiet the scene is while you read: 0 (full detail) .. 1, eased with the conversation opening. */
+export const quietness = (w: SceneWorld) => {
+  const t = Math.max(0, Math.min(1, (w.calm - 0.05) / 0.9));
+  return t * t * (3 - 2 * t);
+};
+
+/** How far the quiet silhouettes lean from the paper toward deep water, per reading setting. */
+export const QUIET_DEPTH = { subtle: 0.13, balanced: 0.2, vivid: 0.28 } as const;
+
+/** An actor that steps back while you read: drawn at (1 − amount × quietness). */
+export class Quieted implements Actor {
+  constructor(
+    readonly inner: Actor,
+    private amount: number,
+  ) {}
+  update(dt: number, w: SceneWorld) {
+    this.inner.update(dt, w);
+  }
+  draw(ctx: CanvasRenderingContext2D, w: SceneWorld) {
+    const k = 1 - this.amount * quietness(w);
+    if (k <= 0.01) return;
+    ctx.save();
+    ctx.globalAlpha *= k;
+    this.inner.draw(ctx, w);
+    ctx.restore();
+  }
+}
+
 export class Ocean implements Actor {
   readonly world: World;
   readonly renderer: AsciiRenderer;
@@ -94,6 +122,10 @@ export class Ocean implements Actor {
     // reading: keep out of the messages instead of the middle
     const reading = w.calm > 0.5;
     world.clearCentre = !reading;
+    // the reading look: solid, quiet silhouettes (see AsciiRenderer.quiet), eased in with the conversation; the
+    // reading setting decides how deep their tone goes
+    this.renderer.quiet = quietness(w);
+    this.renderer.quietDepth = QUIET_DEPTH[w.reading ?? 'balanced'];
     world.avoid = reading ? (w.text ?? null) : null;
     // the simulation: fixed steps, at a third of the pace while you read
     const scaled = dt * (1 - 0.65 * w.calm);
@@ -140,6 +172,7 @@ export function oceanScene(theme: Theme = 'light'): Scene {
   return {
     alpha: 1,
     fps: 60, // their motion is drawn every frame: at 30 it steps visibly
+    quietReading: true, // its own reading look: solid silhouettes, not a faded copy of the detailed one
     backdrop: stillBackdrop((ctx, w) => paintStage(ctx, w.w, w.h, w.dpr, theme)),
     populate: (w) => {
       const ocean = new Ocean(theme, w);
@@ -147,16 +180,17 @@ export function oceanScene(theme: Theme = 'light'): Scene {
       // bottom to top: sunlight on the seabed, the seabed, specks in the water, a shark far below, a visitor passing
       // beneath, the sharks' shadows, their V-wakes, the fish and the sharks, the riders and bubbles, ripples
       return [
-        new Sunlight(theme),
-        new Seabed(theme, w),
-        new Specks(theme, w),
-        new FarShark(theme, w),
-        new Visitors(theme, w),
+        // while you read: the light stays (fainter), the seabed is a hint, the rest of the busy detail steps away
+        new Quieted(new Sunlight(theme), 0.5),
+        new Quieted(new Seabed(theme, w), 0.85),
+        new Quieted(new Specks(theme, w), 1),
+        new Quieted(new FarShark(theme, w), 1),
+        new Quieted(new Visitors(theme, w), 1),
         new Shadows(ocean),
-        new VWakes(theme, () => ocean.world),
+        new Quieted(new VWakes(theme, () => ocean.world), 1),
         ocean,
-        new Riders(theme, sharks, w),
-        new Bubbles(theme, sharks, w),
+        new Quieted(new Riders(theme, sharks, w), 1),
+        new Quieted(new Bubbles(theme, sharks, w), 1),
         new Ripples(theme === 'light' ? [40, 40, 40] : [110, 230, 255]),
       ];
     },
