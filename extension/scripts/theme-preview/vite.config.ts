@@ -8,5 +8,5 @@ export default {
   base: './',
   plugins: [tailwindcss()],
   resolve: { alias: { '@': resolve(__dirname, '../..') } },
-  build: { outDir: process.env.PREVIEW_OUT, emptyOutDir: true },
+  build: { outDir: process.env.PREVIEW_OUT, emptyOutDir: true, minify: false }, // readable names in the profiler
 };

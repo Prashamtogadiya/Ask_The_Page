@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 const [chrome, page, outDir, ...themes] = process.argv.slice(2);
 const port = 9335;
 const W = Number(process.env.SHOT_W ?? 400), H = Number(process.env.SHOT_H ?? 860), Q = process.env.SHOT_QUERY ?? '', DPR = Number(process.env.SHOT_DPR ?? 1);
-const proc = spawn(chrome, ['--headless=new', `--remote-debugging-port=${port}`, '--allow-file-access-from-files', '--window-size=400,860', `--user-data-dir=${process.env.TEMP}/theme-shoot`, 'about:blank'], { stdio: 'ignore' });
+const proc = spawn(chrome, [...(process.env.CHROME_ARGS ?? '').split(' ').filter(Boolean), '--headless=new', `--remote-debugging-port=${port}`, '--allow-file-access-from-files', '--window-size=400,860', `--user-data-dir=${process.env.TEMP}/theme-shoot`, 'about:blank'], { stdio: 'ignore' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 try {
   let targets;
