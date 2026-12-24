@@ -1,19 +1,20 @@
 // The background's worker side: it owns the canvas (handed over as an OffscreenCanvas) and runs the scene's loop
 // there, so drawing never takes time from the panel's own work (typing, scrolling, streaming answers). The page
 // only sends small messages: the size, the scene, reading or not, the text's place, clicks and the pointer.
-import { type Activity, type Host, loop, type Loop, type Rect, type SceneEventKind } from './engine';
+import { type Activity, type Host, loop, type Loop, type ReadingLevel, type SceneEventKind, type TextLayout } from './engine';
 import { SCENES } from './registry';
 
 export type ToWorker =
   | { type: 'init'; canvas: OffscreenCanvas; w: number; h: number; dpr: number; visible: boolean }
-  | { type: 'scene'; id: number; theme: string | null; animate: boolean; calm: boolean; activity: Activity; text: Rect | null }
+  | { type: 'scene'; id: number; theme: string | null; animate: boolean; calm: boolean; activity: Activity; text: TextLayout | null; reading: ReadingLevel }
   | { type: 'resize'; w: number; h: number; dpr: number }
   | { type: 'visible'; visible: boolean }
   | { type: 'calm'; calm: boolean }
   | { type: 'activity'; activity: Activity }
   | { type: 'pulse'; kind: SceneEventKind; x: number; y: number }
   | { type: 'pointer'; p: { x: number; y: number } | null }
-  | { type: 'text'; rect: Rect | null };
+  | { type: 'text'; layout: TextLayout | null }
+  | { type: 'reading'; level: ReadingLevel };
 
 export type FromWorker = { type: 'drawn'; id: number } | { type: 'error'; message: string };
 
@@ -66,7 +67,7 @@ export function sceneWorker(post: (m: FromWorker) => void, scope: Scope, now: ()
             post({ type: 'drawn', id: m.id });
             return;
           }
-          current = loop(canvas, make(), { animate: m.animate, calm: m.calm, text: m.text, onFirstFrame: () => post({ type: 'drawn', id: m.id }) }, host);
+          current = loop(canvas, make(), { animate: m.animate, calm: m.calm, text: m.text, reading: m.reading, onFirstFrame: () => post({ type: 'drawn', id: m.id }) }, host);
           current.setActivity(m.activity);
           return;
         }
@@ -92,7 +93,10 @@ export function sceneWorker(post: (m: FromWorker) => void, scope: Scope, now: ()
           current?.setPointer(m.p);
           return;
         case 'text':
-          current?.setText(m.rect);
+          current?.setText(m.layout);
+          return;
+        case 'reading':
+          current?.setReading(m.level);
           return;
       }
     } catch (e) {

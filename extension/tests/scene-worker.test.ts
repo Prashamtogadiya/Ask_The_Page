@@ -51,6 +51,7 @@ const scene = (o: Partial<Extract<ToWorker, { type: 'scene' }>> = {}): ToWorker 
   calm: false,
   activity: 'idle',
   text: null,
+  reading: 'balanced',
   ...o,
 });
 
@@ -103,13 +104,14 @@ describe('the background worker', () => {
     const { canvas } = fakeCanvas();
     // before init or any scene: ignored, not a crash
     handle({ type: 'calm', calm: true });
-    handle({ type: 'text', rect: { x: 0, y: 0, w: 10, h: 10 } });
+    handle({ type: 'text', layout: { block: { x: 0, y: 0, w: 10, h: 10 }, lines: null } });
     handle({ type: 'init', canvas, w: 400, h: 760, dpr: 1, visible: true });
-    handle(scene({ calm: true, text: { x: 16, y: 100, w: 368, h: 300 } }));
+    handle(scene({ calm: true, text: { block: { x: 16, y: 100, w: 368, h: 300 }, lines: [{ x: 16, y: 100, w: 300, h: 20 }] } }));
+    handle({ type: 'reading', level: 'vivid' });
     handle({ type: 'activity', activity: 'thinking' });
     handle({ type: 'pulse', kind: 'touch', x: 100, y: 500 });
     handle({ type: 'pointer', p: { x: 1, y: 2 } });
-    handle({ type: 'text', rect: null });
+    handle({ type: 'text', layout: null });
     handle({ type: 'resize', w: 300, h: 500, dpr: 1.5 });
     tick(30);
     expect(out.filter((m) => m.type === 'error')).toEqual([]);

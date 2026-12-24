@@ -40,6 +40,8 @@ export interface World {
   events?: SceneEvent[]; // app events from the last EVENT_LIFE seconds, oldest first
   pointer?: { x: number; y: number } | null; // the mouse over the panel (CSS px); null when it's elsewhere
   text?: Rect | null; // where the messages are on screen while you read (animals keep out of it)
+  lines?: Rect[] | null; // the text itself, line by line (the fade covers these); null: fade the whole block
+  reading?: ReadingLevel; // how much of the scene shows while you read
   still?: boolean; // a single still frame (reduced motion, or animation turned off): no flashes or ripples
 }
 
@@ -128,14 +130,60 @@ export interface Runner {
   pulse(kind: SceneEventKind, at: { x: number; y: number }): void;
   /** The mouse over the panel (CSS px), or null when it left. */
   setPointer(p: { x: number; y: number } | null): void;
-  /** Where the messages are, asked each frame while reading (null: nowhere). */
-  setTextArea(get: (() => Rect | null) | null): void;
+  /** Where the messages are, asked each frame while reading (null: nowhere): a block, or the text's layout. */
+  setTextArea(get: (() => Rect | TextLayout | null) | null): void;
+  /** How much of the scene shows while you read. */
+  setReading(level: ReadingLevel): void;
 }
 
 export const CALM_ALPHA = 0.55; // the scene's strength away from the text while you read
 export const UNDER_TEXT = 0.08; // ... and behind the text (worst-case contrast measured: muted text stays ≥ 4.5:1)
+
+/** How much of the scene shows while you read: away from the text, and behind it. Balanced keeps all text at WCAG
+ *  AA (measured, worst frame); Vivid shows twice as much behind the text, and secondary text may fall below AA. */
+export type ReadingLevel = 'subtle' | 'balanced' | 'vivid';
+export const READING: Record<ReadingLevel, { outside: number; under: number }> = {
+  subtle: { outside: 0.38, under: 0.04 },
+  balanced: { outside: CALM_ALPHA, under: UNDER_TEXT },
+  vivid: { outside: 0.75, under: 0.16 },
+};
+
+/** Where the messages are: the block (and, when known, the lines of text in it). A plain rectangle means a block. */
+export interface TextLayout {
+  block: Rect;
+  lines: Rect[] | null;
+}
+const asLayout = (t: Rect | TextLayout | null | undefined): TextLayout | null =>
+  !t ? null : 'block' in t ? t : { block: t, lines: null };
 const FEATHER = 28; // px: the soft edge of the faded area around the text
 const CLEAR = 10; // px: fully faded this far beyond the text, before the soft edge
+const LINE_CLEAR = 4; // px: around each line of text, fully faded this far beyond it
+const LINE_FEATHER = 10; // px: ... then a soft edge this wide (the art comes back between paragraphs, beside lines)
+
+/** The fade's shape for a set of lines (white, fully opaque where faded), drawn once and kept while the lines stay
+ *  the same: each frame then costs one image copy, however many lines there are. */
+const masks = new WeakMap<object, { key: number; made: NonNullable<ReturnType<typeof makeCanvas>> }>();
+function linesKey(lines: Rect[], dpr: number, w: number, h: number): number {
+  let k = Math.imul(Math.round(dpr * 100), 31) ^ Math.imul(w, 17) ^ Math.imul(h, 13);
+  for (const r of lines) k = Math.imul(k ^ (Math.round(r.x) * 3 + Math.round(r.y) * 7 + Math.round(r.w) * 11 + Math.round(r.h) * 13), 0x01000193);
+  return k ^ lines.length;
+}
+function lineMask(owner: object, lines: Rect[], world: World, width: number, height: number) {
+  const key = linesKey(lines, world.dpr, width, height);
+  const kept = masks.get(owner);
+  if (kept && kept.key === key) return kept.made.canvas;
+  const made = kept && kept.made.canvas.width === width && kept.made.canvas.height === height ? kept.made : makeCanvas(width, height);
+  if (!made) return null;
+  const m = made.ctx;
+  m.setTransform(1, 0, 0, 1, 0, 0);
+  m.clearRect(0, 0, width, height);
+  m.setTransform(world.dpr, 0, 0, world.dpr, 0, 0);
+  for (const r of lines) {
+    featherRect(m, { x: r.x - LINE_CLEAR, y: r.y - LINE_CLEAR, w: r.w + 2 * LINE_CLEAR, h: r.h + 2 * LINE_CLEAR }, LINE_FEATHER, 1);
+  }
+  masks.set(owner, { key, made });
+  return made.canvas;
+}
 const MOOD: Record<Activity, number> = { idle: 0, thinking: 1, answering: 0.55 };
 const IDLE_AFTER_MS = 60_000; // no pointer, typing or answers for a minute: half the frame rate (battery)
 const IDLE_FPS = 15;
@@ -190,8 +238,9 @@ export function step(world: World, actors: Actor[], dt: number, targets: { calm:
 /** Draw a frame: the backdrop on ctx, the actors on `layer` (faded behind the text while reading), then the layer
  *  over the backdrop. Without a layer (tests) the actors are drawn straight onto ctx at the calm strength. */
 export function paint(ctx: CanvasRenderingContext2D, layer: CanvasRenderingContext2D | null, scene: Scene, world: World, actors: Actor[]): void {
-  const strength = scene.alpha * (1 - (1 - CALM_ALPHA) * world.calm);
-  const veil = world.calm * (1 - UNDER_TEXT / CALM_ALPHA);
+  const level = READING[world.reading ?? 'balanced'];
+  const strength = scene.alpha * (1 - (1 - level.outside) * world.calm);
+  const veil = world.calm * (1 - level.under / level.outside);
   ctx.clearRect(0, 0, world.w, world.h);
   scene.backdrop(ctx, world);
   // the layer only when part of it is to be faded (reading, with text on screen): otherwise straight onto the canvas,
@@ -209,9 +258,17 @@ export function paint(ctx: CanvasRenderingContext2D, layer: CanvasRenderingConte
   for (const a of actors) a.draw(layer, world);
   layer.save();
   layer.globalCompositeOperation = 'destination-out';
-  // fully faded a little beyond the text too (a line at the very edge of the messages has art right beside it)
-  const t = world.text;
-  featherRect(layer, { x: t.x - CLEAR, y: t.y - CLEAR, w: t.w + 2 * CLEAR, h: t.h + 2 * CLEAR }, FEATHER, veil);
+  const mask = world.lines ? lineMask(layer, world.lines, world, layer.canvas.width, layer.canvas.height) : null;
+  if (mask) {
+    // the fade follows the lines of text: one copy of the kept mask, at the fade's strength
+    layer.setTransform(1, 0, 0, 1, 0, 0);
+    layer.globalAlpha = veil;
+    layer.drawImage(mask, 0, 0);
+  } else {
+    // the whole block of messages (no lines known), fully faded a little beyond it too
+    const t = world.text;
+    featherRect(layer, { x: t.x - CLEAR, y: t.y - CLEAR, w: t.w + 2 * CLEAR, h: t.h + 2 * CLEAR }, FEATHER, veil);
+  }
   layer.restore();
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -237,7 +294,7 @@ export interface Loop extends Runner {
   /** The size or screen density changed: size the canvas again (and lay the scene out again if it changed). */
   resize(): void;
   /** Where the messages are, given rather than asked for (a worker can't measure the page). */
-  setText(r: Rect | null): void;
+  setText(r: Rect | TextLayout | null): void;
   /** A still frame: look at the text area again and redraw if it moved. */
   refresh(): void;
 }
@@ -249,6 +306,7 @@ const NOOP: Loop = {
   pulse() {},
   setPointer() {},
   setTextArea() {},
+  setReading() {},
   resize() {},
   setText() {},
   refresh() {},
@@ -260,8 +318,9 @@ export interface LoopOptions {
   animate: boolean; // false: a single still frame
   fps?: number;
   calm?: boolean; // start in the reading state (a theme switched mid-conversation starts faded behind the text)
-  text?: Rect | null; // where the messages are now (given)
-  textArea?: () => Rect | null; // ... or how to find out (asked each frame)
+  text?: Rect | TextLayout | null; // where the messages are now (given)
+  textArea?: () => Rect | TextLayout | null; // ... or how to find out (asked each frame)
+  reading?: ReadingLevel;
   onFirstFrame?: () => void;
 }
 
@@ -279,8 +338,9 @@ export function loop(
   const world: World = { w: 0, h: 0, t: 0, rand: seeded(7), dpr: 1, calm: 0, mood: 0, events: [], pointer: null, text: null, still: !opts.animate };
   const targets = { calm: opts.calm ? 1 : 0, mood: 0 };
   world.calm = targets.calm;
-  let textArea: (() => Rect | null) | null = opts.textArea ?? null;
-  let pushedText: Rect | null = opts.text ?? null;
+  let textArea: (() => Rect | TextLayout | null) | null = opts.textArea ?? null;
+  let pushedText: TextLayout | null = asLayout(opts.text);
+  world.reading = opts.reading ?? 'balanced';
   let actors: Actor[] = [];
   let raf = 0;
   let last = 0;
@@ -314,7 +374,9 @@ export function loop(
   };
 
   const readText = () => {
-    world.text = world.calm > 0.01 ? (textArea ? textArea() : pushedText) : null;
+    const t = world.calm > 0.01 ? (textArea ? asLayout(textArea()) : pushedText) : null;
+    world.text = t?.block ?? null;
+    world.lines = t?.lines ?? null;
   };
 
   const draw = () => {
@@ -395,18 +457,24 @@ export function loop(
       world.pointer = p;
       if (p) wake();
     },
-    setTextArea(get: (() => Rect | null) | null) {
+    setTextArea(get: (() => Rect | TextLayout | null) | null) {
       textArea = get;
       if (!opts.animate) redrawStill();
     },
-    setText(r: Rect | null) {
-      const moved = !sameRect(r, pushedText);
-      pushedText = r;
+    setReading(level: ReadingLevel) {
+      world.reading = level;
+      if (!opts.animate) redrawStill();
+    },
+    setText(r: Rect | TextLayout | null) {
+      const next = asLayout(r);
+      const moved = !sameRect(next?.block, pushedText?.block) || next?.lines !== pushedText?.lines;
+      pushedText = next;
       if (moved && !opts.animate && world.calm > 0.01) redrawStill();
     },
     refresh() {
       if (stopped || opts.animate || world.calm < 0.01 || !textArea) return;
-      if (!sameRect(textArea(), world.text)) redrawStill();
+      const t = asLayout(textArea());
+      if (!sameRect(t?.block, world.text) || (t?.lines ?? null) !== (world.lines ?? null)) redrawStill();
     },
   };
 }

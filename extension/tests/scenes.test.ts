@@ -1,12 +1,12 @@
 // The living background: reading state, app signals, jellies, the shallows (caustics, visitors, riders, schools).
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Actor, CALM_ALPHA, EVENT_LIFE, featherRect, paint, type Scene, seeded, step, UNDER_TEXT, type World } from '@/lib/scenes/engine';
 import { ALARM_TIME, Jelly, type JellyKind, stroke } from '@/lib/scenes/jellies';
 import { jellyfish, manta, shark, sharks, turtle } from '@/lib/scenes/mosaic';
 import { bladeGlyph, caustic, rippleAt, rippleRadius, RIPPLE_LIFE, smooth } from '@/lib/scenes/sea';
 import { messageArea, onSceneEvent, originOf, sceneEvent } from '@/lib/scenes/signals';
 import { freeGoal } from '@/lib/scenes/tiles';
-import { animationEnabled, setAnimationEnabled } from '@/lib/theme';
+import { animationEnabled, readingLevel, setAnimationEnabled, setReadingLevel } from '@/lib/theme';
 
 const world = (o: Partial<World> = {}): World => ({ w: 400, h: 760, t: 0, rand: seeded(3), dpr: 1, calm: 0, mood: 0, events: [], pointer: null, text: null, ...o });
 
@@ -506,5 +506,176 @@ describe('the animation setting', () => {
     expect(() => setAnimationEnabled(false)).not.toThrow();
     get.mockRestore();
     set.mockRestore();
+  });
+});
+
+describe('the fade follows the lines of text', () => {
+  let linesFor: (r: Range) => DOMRectList = () => [] as unknown as DOMRectList;
+  const proto = Range.prototype as unknown as { getClientRects?: () => DOMRectList };
+  beforeEach(() => {
+    proto.getClientRects = function (this: Range) {
+      return linesFor(this);
+    };
+  });
+  afterEach(() => {
+    document.body.innerHTML = '';
+    delete proto.getClientRects;
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+  const box = (left: number, top: number, w: number, h: number) =>
+    ({ left, top, right: left + w, bottom: top + h, width: w, height: h, x: left, y: top }) as DOMRect;
+
+  /** A message list: the viewport y 100..600, one message with two text nodes on one line, one on the next, a
+   *  code block (a whole box) and text inside the code (not measured as lines). */
+  function build() {
+    document.body.innerHTML = `<div data-slot="message-scroller-viewport"><div data-slot="message-scroller-content">
+      <div data-slot="message-scroller-item" id="m"><p id="p"><span id="a">Hello</span> <b id="b">world</b></p><p id="c">second line</p><pre id="code">x = 1</pre></div>
+    </div></div>`;
+    const set = (sel: string, r: DOMRect) => ((document.querySelector(sel) as HTMLElement).getBoundingClientRect = () => r);
+    set('[data-slot=message-scroller-viewport]', box(0, 100, 400, 500));
+    set('#m', box(16, 120, 368, 200));
+    set('#code', box(16, 260, 368, 40));
+    const lineOf: Record<string, DOMRect[]> = {
+      Hello: [box(16, 120, 40, 20)],
+      world: [box(60, 121, 44, 20)], // the same line, 4 px further on: merged with "Hello"
+      'second line': [box(16, 150, 90, 20), box(16, 172, 30, 20)], // wraps onto two lines
+      'x = 1': [box(20, 270, 40, 20)], // inside the code block: the block counts as a whole
+      ' ': [box(56, 120, 4, 20)], // blank: ignored
+    };
+    // jsdom has no layout: a text node's line boxes come from the table above
+    linesFor = (range) => (lineOf[range.startContainer.nodeValue ?? ''] ?? []) as unknown as DOMRectList;
+  }
+
+  it('measures each line, merges words on one line, keeps code blocks whole', async () => {
+    build();
+    const { textLayout } = await import('@/lib/scenes/signals');
+    const layout = textLayout()!;
+    expect(layout.block).toEqual({ x: 16, y: 120, w: 368, h: 200 });
+    const lines = layout.lines!.map((r) => [r.x, r.y, r.w, r.h]);
+    expect(lines).toContainEqual([16, 120, 88, 21]); // "Hello world", one box
+    expect(lines).toContainEqual([16, 150, 90, 20]);
+    expect(lines).toContainEqual([16, 172, 30, 20]);
+    expect(lines).toContainEqual([16, 260, 368, 40]); // the code block, whole
+    expect(lines.some(([, y]) => y === 270)).toBe(false); // nothing for the text inside it
+  });
+
+  it('only what is on screen, and the block alone when there are too many lines to follow', async () => {
+    build();
+    const { textLayout } = await import('@/lib/scenes/signals');
+    (document.querySelector('[data-slot=message-scroller-viewport]') as HTMLElement).getBoundingClientRect = () => box(0, 155, 400, 100);
+    const lines = textLayout()!.lines!;
+    for (const r of lines) {
+      expect(r.y).toBeGreaterThanOrEqual(155);
+      expect(r.y + r.h).toBeLessThanOrEqual(255);
+    }
+    // thousands of separate little boxes, all on screen (scattered, so none merge)
+    linesFor = () => Array.from({ length: 2000 }, (_, i) => box(16 + ((i * 37) % 340), 160 + ((i * 7) % 90), 8, 6)) as unknown as DOMRectList;
+    expect(textLayout()!.lines).toBeNull();
+  });
+
+  it('is measured again only after a scroll, a resize or a change to the messages', async () => {
+    build();
+    const { trackText } = await import('@/lib/scenes/signals');
+    let n = 0;
+    const t = trackText(() => {
+      n++;
+      return null;
+    });
+    expect(t.get().fresh).toBe(true);
+    expect(t.get().fresh).toBe(false);
+    expect(t.get().fresh).toBe(false);
+    expect(n).toBe(1);
+    document.querySelector('[data-slot=message-scroller-viewport]')!.dispatchEvent(new Event('scroll'));
+    expect(t.get().fresh).toBe(true);
+    window.dispatchEvent(new Event('resize'));
+    expect(t.get().fresh).toBe(true);
+    document.querySelector('#c')!.textContent = 'a new answer streaming in';
+    await new Promise((r) => setTimeout(r, 0)); // mutation records are delivered as a microtask
+    expect(t.get().fresh).toBe(true);
+    expect(n).toBe(4);
+    t.stop();
+    window.dispatchEvent(new Event('resize'));
+    expect(t.get().fresh).toBe(false); // stopped: no longer listening
+  });
+
+  it('the line mask is drawn once and reused while the lines stay the same', () => {
+    let maskDraws = 0;
+    class FakeOffscreen {
+      width: number;
+      height: number;
+      constructor(w: number, h: number) {
+        this.width = w;
+        this.height = h;
+      }
+      getContext() {
+        return new Proxy({} as Record<string, unknown>, {
+          get: (_t, k) => {
+            if (k === 'createLinearGradient' || k === 'createRadialGradient') return () => ({ addColorStop() {} });
+            if (k === 'canvas') return this;
+            return (...a: unknown[]) => {
+              if (k === 'fillRect') maskDraws++;
+              return a;
+            };
+          },
+          set: () => true,
+        });
+      }
+    }
+    vi.stubGlobal('OffscreenCanvas', FakeOffscreen);
+    const scene: Scene = { alpha: 1, backdrop() {}, populate: () => [] };
+    const lines = [
+      { x: 16, y: 120, w: 200, h: 20 },
+      { x: 16, y: 150, w: 120, h: 20 },
+    ];
+    const main = recorder();
+    const layer = recorder();
+    const w = world({ calm: 1, text: { x: 16, y: 120, w: 368, h: 60 }, lines });
+    paint(main.ctx, layer.ctx, scene, w, []);
+    const first = maskDraws;
+    expect(first).toBeGreaterThanOrEqual(18); // two soft-edged boxes (9 fills each)
+    paint(main.ctx, layer.ctx, scene, { ...w, lines: lines.map((r) => ({ ...r })) }, []); // the same lines, new objects
+    expect(maskDraws).toBe(first);
+    const cut = layer.calls.filter((c) => c.comp === 'destination-out' && c.op === 'drawImage');
+    expect(cut).toHaveLength(2); // one copy of the mask per frame
+    expect(cut[0]!.alpha).toBeCloseTo(1 - UNDER_TEXT / CALM_ALPHA);
+    paint(main.ctx, layer.ctx, scene, { ...w, lines: [{ x: 16, y: 200, w: 50, h: 20 }] }, []); // new text: drawn again
+    expect(maskDraws).toBeGreaterThan(first);
+  });
+
+  it('reading levels: Subtle shows less, Vivid more, away from the text and behind it', () => {
+    const scene: Scene = { alpha: 1, backdrop() {}, populate: () => [] };
+    const actor: Actor = { update() {}, draw: (c) => c.fillRect(0, 0, 10, 10) };
+    const strength = (reading: 'subtle' | 'balanced' | 'vivid') => {
+      const main = recorder();
+      const layer = recorder();
+      paint(main.ctx, layer.ctx, scene, world({ calm: 1, reading, text: { x: 0, y: 0, w: 10, h: 10 } }), [actor]);
+      const blit = main.calls.find((c) => c.op === 'drawImage')!;
+      const cut = layer.calls.find((c) => c.comp === 'destination-out' && c.op === 'fillRect')!;
+      const veil = Number(/rgba\(0,0,0,([\d.]+)\)/.exec(cut.style)![1]);
+      return { outside: blit.alpha, under: blit.alpha * (1 - veil) };
+    };
+    const s = strength('subtle');
+    const b = strength('balanced');
+    const v = strength('vivid');
+    expect(b.outside).toBeCloseTo(CALM_ALPHA);
+    expect(b.under).toBeCloseTo(UNDER_TEXT);
+    expect(s.outside).toBeLessThan(b.outside);
+    expect(s.under).toBeLessThan(b.under);
+    expect(v.outside).toBeGreaterThan(b.outside);
+    expect(v.under).toBeCloseTo(2 * b.under, 1);
+  });
+});
+
+describe('the reading setting', () => {
+  afterEach(() => localStorage.clear());
+  it('is Balanced by default, remembered otherwise, and ignores anything unknown', () => {
+    expect(readingLevel()).toBe('balanced');
+    setReadingLevel('vivid');
+    expect(readingLevel()).toBe('vivid');
+    setReadingLevel('balanced');
+    expect(localStorage.getItem('askthepage-reading')).toBeNull();
+    localStorage.setItem('askthepage-reading', 'loud');
+    expect(readingLevel()).toBe('balanced');
   });
 });

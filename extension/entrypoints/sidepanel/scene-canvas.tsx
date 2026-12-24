@@ -5,10 +5,10 @@
 // (lib/scenes/worker-core.ts): the panel's thread only sends it small messages, so the scene never takes time from
 // typing, scrolling or a streaming answer. Elsewhere, or if the worker fails, it's drawn on the page as before.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { type Activity, type Rect, type Runner, run } from '@/lib/scenes/engine';
-import { messageArea, onSceneEvent, sceneSwitching } from '@/lib/scenes/signals';
+import { type Activity, type Rect, type Runner, run, type TextLayout } from '@/lib/scenes/engine';
+import { onSceneEvent, sceneSwitching, textLayout, trackText } from '@/lib/scenes/signals';
 import type { FromWorker, ToWorker } from '@/lib/scenes/worker-core';
-import { type ThemeId, themeMeta, useBackgroundMotion } from '@/lib/theme';
+import { type ThemeId, themeMeta, useBackgroundMotion, useReadingLevel } from '@/lib/theme';
 
 interface Props {
   theme: ThemeId;
@@ -16,8 +16,8 @@ interface Props {
   calm?: boolean;
   /** what the assistant is doing: the animals react while it thinks */
   activity?: Activity;
-  /** where the messages are on screen (default: measured from the message list) */
-  textArea?: () => Rect | null;
+  /** where the messages are on screen (default: the text's layout, measured from the message list when it changes) */
+  textArea?: () => Rect | TextLayout | null;
   /** 'page': always draw on the page (tests, comparisons); default: a worker where possible */
   mode?: 'auto' | 'page';
 }
@@ -29,6 +29,10 @@ const workerPossible = () =>
   'transferControlToOffscreen' in HTMLCanvasElement.prototype;
 
 const CLASSES = 'pointer-events-none fixed inset-0 -z-20 size-full';
+
+const asLayout = (t: Rect | TextLayout | null): TextLayout | null => (!t ? null : 'block' in t ? t : { block: t, lines: null });
+/** The text's layout, measured again only when something changed (see trackText). */
+const tracker = (textArea?: () => Rect | TextLayout | null) => trackText(textArea ? () => asLayout(textArea()) : textLayout);
 
 // A canvas can be handed to a worker only once. React may unmount and mount an effect again at once (StrictMode
 // in development): the worker then stays with its canvas, and only a real unmount (nothing comes back within a
@@ -65,16 +69,18 @@ function attachPointer(onMove: (p: { x: number; y: number } | null) => void, onT
 }
 
 // ---------------------------------------------------------------- drawn on the page
-function PageScene({ theme, calm = false, activity = 'idle', textArea = messageArea }: Props) {
+function PageScene({ theme, calm = false, activity = 'idle', textArea }: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
   const runner = useRef<Runner | null>(null);
   const { moving } = useBackgroundMotion();
+  const [reading] = useReadingLevel();
   const make = themeMeta(theme).scene;
   // a layout effect: the new scene's first frame is drawn in the same commit as the theme change (the theme
   // reveal's snapshot is taken right after it)
   useLayoutEffect(() => {
     if (!ref.current || !make) return;
-    const r = run(ref.current, make(), { animate: moving, calm, textArea });
+    const text = tracker(textArea);
+    const r = run(ref.current, make(), { animate: moving, calm, reading, textArea: () => text.get().layout });
     r.setActivity(activity);
     runner.current = r;
     const off = onSceneEvent((kind, at) => r.pulse(kind, at));
@@ -85,6 +91,7 @@ function PageScene({ theme, calm = false, activity = 'idle', textArea = messageA
     return () => {
       off();
       detach();
+      text.stop();
       r.stop();
       runner.current = null;
     };
@@ -92,21 +99,23 @@ function PageScene({ theme, calm = false, activity = 'idle', textArea = messageA
   }, [make, moving]);
   useEffect(() => runner.current?.setCalm(calm), [calm]);
   useEffect(() => runner.current?.setActivity(activity), [activity]);
-  useEffect(() => runner.current?.setTextArea(textArea), [textArea]);
+  useEffect(() => runner.current?.setReading(reading), [reading]);
   if (!make) return null;
   return <canvas ref={ref} aria-hidden data-scene="page" className={CLASSES} />;
 }
 
 // ---------------------------------------------------------------- drawn in a worker
-function WorkerScene({ theme, calm = false, activity = 'idle', textArea = messageArea, onFail }: Props & { onFail: () => void }) {
+function WorkerScene({ theme, calm = false, activity = 'idle', textArea, onFail }: Props & { onFail: () => void }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const worker = useRef<Worker | null>(null);
   const seq = useRef(0);
   const waiting = useRef(new Map<number, () => void>()); // scene ids → resolve (the theme reveal waits for them)
   const { moving } = useBackgroundMotion();
+  const [reading] = useReadingLevel();
   const animated = !!themeMeta(theme).scene;
-  const live = useRef({ calm, activity, textArea });
-  live.current = { calm, activity, textArea };
+  const text = useRef<ReturnType<typeof tracker> | null>(null);
+  const live = useRef({ calm, activity, reading });
+  live.current = { calm, activity, reading };
   const send = (m: ToWorker) => worker.current?.postMessage(m);
 
   // once: start the worker and hand it the canvas (a canvas can be handed over only once: it stays for the panel's
@@ -202,36 +211,49 @@ function WorkerScene({ theme, calm = false, activity = 'idle', textArea = messag
   useLayoutEffect(() => {
     if (!worker.current) return;
     const id = ++seq.current;
-    const { calm: c, activity: a, textArea: t } = live.current;
+    const { calm: c, activity: a, reading: lv } = live.current;
     sceneSwitching(new Promise<void>((resolve) => waiting.current.set(id, resolve)));
-    send({ type: 'scene', id, theme: animated ? theme : null, animate: moving, calm: c, activity: a, text: c ? t() : null });
+    const layout = c ? (text.current?.get().layout ?? null) : null;
+    send({ type: 'scene', id, theme: animated ? theme : null, animate: moving, calm: c, activity: a, text: layout, reading: lv });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [theme, moving]);
 
   useEffect(() => void send({ type: 'calm', calm }), [calm]);
   useEffect(() => void send({ type: 'activity', activity }), [activity]);
+  useEffect(() => void send({ type: 'reading', level: reading }), [reading]);
 
-  // where the messages are: measured here (the worker can't see the page) while reading, sent when it changes
+  // where the text is: measured here (the worker can't see the page), only after a scroll, a resize or new text
+  // (trackText), and sent when it changed
   useEffect(() => {
     if (!calm || !animated) {
-      send({ type: 'text', rect: null });
+      send({ type: 'text', layout: null });
       return;
     }
+    const t = text.current ?? (text.current = tracker(textArea));
     let frame = 0;
-    let lastSent = '-';
+    let first = true;
     const measure = () => {
       frame = requestAnimationFrame(measure);
       if (document.visibilityState !== 'visible') return;
-      const r = live.current.textArea();
-      const key = r ? `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.w)},${Math.round(r.h)}` : '';
-      if (key === lastSent) return;
-      lastSent = key;
-      send({ type: 'text', rect: r });
+      const { layout, fresh } = t.get();
+      if (!fresh && !first) return;
+      first = false;
+      send({ type: 'text', layout });
     };
     measure();
     return () => cancelAnimationFrame(frame);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [calm, animated]);
+
+  // the tracker lives as long as the panel
+  useEffect(() => {
+    text.current ??= tracker(textArea);
+    return () => {
+      text.current?.stop();
+      text.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return <canvas ref={ref} aria-hidden data-scene="worker" className={CLASSES} />;
 }

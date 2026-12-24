@@ -2,7 +2,7 @@
 // Stored in localStorage so it's applied before the first paint (no flash of the wrong theme).
 import { useEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
-import type { Scene } from '@/lib/scenes/engine';
+import type { ReadingLevel, Scene } from '@/lib/scenes/engine';
 import { SCENES } from '@/lib/scenes/registry';
 import { sceneSettled } from '@/lib/scenes/signals';
 
@@ -21,7 +21,7 @@ export const THEMES: ThemeMeta[] = [
   { id: 'plain', name: 'Plain', description: 'Calm, no animation', dark: false, swatch: ['#f2f2f2', '#1f1f1f', '#2563eb'] },
   { id: 'sharks', name: 'Sharks', description: 'Sharks over sunlit shallows', dark: false, swatch: ['#f5f1e9', '#5c6676', '#4fa89a'], scene: SCENES.sharks },
   { id: 'koi', name: 'Koi', description: 'Koi weaving between lily pads', dark: false, swatch: ['#e8f1ec', '#ee6228', '#1e1e22'], scene: SCENES.koi },
-  { id: 'jellyfish', name: 'Jellyfish', description: 'Four kinds of glowing jelly in the dark', dark: true, swatch: ['#0d0c10', '#ffc478', '#ff7a59'], scene: SCENES.jellyfish },
+  { id: 'jellyfish', name: 'Jellyfish', description: 'Four glowing jellies in the dark', dark: true, swatch: ['#0d0c10', '#ffc478', '#ff7a59'], scene: SCENES.jellyfish },
   { id: 'abyss', name: 'Deep sea', description: 'Blue-green glow of the real deep', dark: true, swatch: ['#06111a', '#5ad1ff', '#3fe0c5'], scene: SCENES.abyss },
   { id: 'whales', name: 'Whales', description: 'Humpbacks in deep blue water', dark: true, swatch: ['#0b1a2e', '#466080', '#d6e2ec'], scene: SCENES.whales },
 ];
@@ -53,6 +53,48 @@ export function setAnimationEnabled(on: boolean): void {
     // storage blocked: still applies to this page
   }
   window.dispatchEvent(new CustomEvent(MOTION_EVENT, { detail: on }));
+}
+
+// How much of the scene shows while you read (lib/scenes/engine.ts READING): Balanced by default.
+const READING_KEY = 'askthepage-reading';
+const READING_EVENT = 'askthepage-reading-change';
+const LEVELS: ReadingLevel[] = ['subtle', 'balanced', 'vivid'];
+
+export function readingLevel(): ReadingLevel {
+  try {
+    const v = localStorage.getItem(READING_KEY) as ReadingLevel | null;
+    return v && LEVELS.includes(v) ? v : 'balanced';
+  } catch {
+    return 'balanced';
+  }
+}
+
+export function setReadingLevel(level: ReadingLevel): void {
+  try {
+    if (level === 'balanced') localStorage.removeItem(READING_KEY);
+    else localStorage.setItem(READING_KEY, level);
+  } catch {
+    // storage blocked: still applies to this page
+  }
+  window.dispatchEvent(new CustomEvent(READING_EVENT, { detail: level }));
+}
+
+/** The reading level, following changes here and in other windows of the extension. */
+export function useReadingLevel(): [ReadingLevel, (level: ReadingLevel) => void] {
+  const [level, setLevel] = useState(readingLevel);
+  useEffect(() => {
+    const onChange = (e: Event) => setLevel(e instanceof CustomEvent && LEVELS.includes(e.detail) ? e.detail : readingLevel());
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === READING_KEY || e.key === null) setLevel(readingLevel());
+    };
+    window.addEventListener(READING_EVENT, onChange);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(READING_EVENT, onChange);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+  return [level, setReadingLevel];
 }
 
 /** Whether the background moves: off under the OS's "reduce motion" or when turned off; follows both live (and
