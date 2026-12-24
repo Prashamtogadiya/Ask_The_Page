@@ -203,6 +203,8 @@ if (params.has('pose')) {
   for (let f = 0; f < at + (count - 1) * every + 1; f++) {
     for (const kind of ['send', 'done'] as const)
       if (eventAt(kind) === f) world.events = [...(world.events ?? []), { kind, x: pw / 2, y: ph - 70, t: world.t }];
+    // &touch=<frame>: a click in the middle of the panel
+    if (params.has('touch') && Number(params.get('touch')) === f) world.events = [...(world.events ?? []), { kind: 'touch', x: pw / 2, y: ph * 0.45, t: world.t }];
     step(world, actors, 1 / 30, targets);
     if (scene.spawn) actors = scene.spawn(world, actors);
     actors = actors.filter((a) => !a.dead);
@@ -285,7 +287,7 @@ function Panel() {
   return (
   <TooltipProvider>
     <main className="flex h-screen flex-col">
-      <SceneCanvas theme={theme} calm={!empty} />
+      <SceneCanvas theme={theme} calm={!empty} mode={params.has('pagecanvas') ? 'page' : 'auto'} />
       <Header backendOk canReset onNewChat={() => {}} theme={theme} onTheme={choose} />
       <PageChip title="Large language model" status={<span><span className="font-medium text-success">Ready</span> · 12,046 tokens · semantic search</span>} onRefresh={() => {}} />
       {/* the conversation, laid out as in App.tsx (&long: several turns; &scrolltop: scrolled up, so the jump button shows) */}
