@@ -6,9 +6,13 @@
 //   - while the assistant thinks, the sharks are hungry: they hunt;
 //   - while you read, the sharks keep out of the messages (their "clear centre", moved onto the text);
 //   - it draws onto the scene's layer, so the engine's fade behind the text applies, in the worker or on the page.
+// Around them, the rest of the sea (extras.ts, ours, drawn their way): sunlight on the seabed, rocks and seagrass at
+// the edges, specks, a shark far below, a manta or a turtle passing beneath, the sharks' shadows, V-wakes, remoras
+// and pilot fish with the biggest shark, bubbles.
 import { type Actor, MONO, type Scene, type World as SceneWorld } from '../engine';
 import { Ripples } from '../sea';
 import { stillBackdrop } from '../tiles';
+import { Bubbles, FarShark, Riders, Seabed, Specks, Sunlight, Visitors, VWakes } from './extras';
 import { useRandom } from './math';
 import { AsciiRenderer, paintStage, type Theme } from './renderer';
 import { type SharkSpec, World } from './world';
@@ -45,6 +49,7 @@ export class Ocean implements Actor {
   private lastDt = STEP;
   private sized = '';
   private heard = new Set<string>(); // app events already splashed (they stay in World.events for a few seconds)
+  private prepared = false; // this frame's cells are worked out (the shadows, drawn first, and the sharks share them)
 
   constructor(
     private theme: Theme,
@@ -54,6 +59,7 @@ export class Ocean implements Actor {
     this.world = new World(sharkCast(w.w, w.h), undefined, true, true);
     this.renderer = new AsciiRenderer(theme);
     this.renderer.setFontFamily(MONO);
+    this.renderer.shadowLift = { x: 0.07, y: 0.09 }; // a shadow on the seabed, the sun high in the upper left
     this.resize(w);
   }
 
@@ -103,10 +109,29 @@ export class Ocean implements Actor {
     // pile them up
     if (world.events.length > 64) world.events.splice(0, world.events.length - 64);
     this.lastDt = scaled || STEP;
+    this.prepared = false;
+  }
+
+  /** This frame's cells, worked out once (whoever draws first). */
+  prepare() {
+    if (this.prepared) return;
+    this.prepared = true;
+    this.renderer.prepare(this.world, this.lastDt);
   }
 
   draw(ctx: CanvasRenderingContext2D) {
-    this.renderer.render(this.world, this.lastDt, ctx);
+    this.prepare();
+    this.renderer.paint(this.world, ctx);
+  }
+}
+
+/** The sharks' shadows on the seabed: drawn before the fish, the visitors' bodies and the sharks. */
+class Shadows implements Actor {
+  constructor(private ocean: Ocean) {}
+  update() {}
+  draw(ctx: CanvasRenderingContext2D) {
+    this.ocean.prepare();
+    this.ocean.renderer.paintShadows(ctx);
   }
 }
 
@@ -116,6 +141,24 @@ export function oceanScene(theme: Theme = 'light'): Scene {
     alpha: 1,
     fps: 60, // their motion is drawn every frame: at 30 it steps visibly
     backdrop: stillBackdrop((ctx, w) => paintStage(ctx, w.w, w.h, w.dpr, theme)),
-    populate: (w) => [new Ocean(theme, w), new Ripples(theme === 'light' ? [40, 40, 40] : [110, 230, 255])],
+    populate: (w) => {
+      const ocean = new Ocean(theme, w);
+      const sharks = () => ocean.world.sharks;
+      // bottom to top: sunlight on the seabed, the seabed, specks in the water, a shark far below, a visitor passing
+      // beneath, the sharks' shadows, their V-wakes, the fish and the sharks, the riders and bubbles, ripples
+      return [
+        new Sunlight(theme),
+        new Seabed(theme, w),
+        new Specks(theme, w),
+        new FarShark(theme, w),
+        new Visitors(theme, w),
+        new Shadows(ocean),
+        new VWakes(theme, () => ocean.world),
+        ocean,
+        new Riders(theme, sharks, w),
+        new Bubbles(theme, sharks, w),
+        new Ripples(theme === 'light' ? [40, 40, 40] : [110, 230, 255]),
+      ];
+    },
   };
 }

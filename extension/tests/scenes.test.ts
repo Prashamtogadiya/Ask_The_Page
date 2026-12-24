@@ -4,6 +4,8 @@ import { type Actor, CALM_ALPHA, EVENT_LIFE, featherRect, paint, type Scene, see
 import { ALARM_TIME, Jelly, type JellyKind, stroke } from '@/lib/scenes/jellies';
 import { jellyfish } from '@/lib/scenes/mosaic';
 import { Ocean, oceanScene, sharkCast } from '@/lib/scenes/ocean';
+import { bladeGlyph, bodyPoint, Bubbles, caustic, FarShark, gridOf, Riders, Seabed, smooth, Visitor, Visitors, VWakes } from '@/lib/scenes/ocean/extras';
+import { SHARK_NODES } from '@/lib/scenes/ocean/world';
 import { freeBand, pushOut } from '@/lib/scenes/ocean/world';
 import { rippleAt, rippleRadius, RIPPLE_LIFE } from '@/lib/scenes/sea';
 import { messageArea, onSceneEvent, originOf, sceneEvent } from '@/lib/scenes/signals';
@@ -540,6 +542,242 @@ describe('the sharks (ascii-sharks, in our engine)', () => {
     run(o, w, 1);
     expect(o.world.width).toBe(900);
     expect(o.world.height).toBe(700);
+  });
+});
+
+describe("the sharks' sea: light, seabed, visitors, wakes, riders", () => {
+  const run = (actors: Actor[], w: World, seconds: number, each?: () => void) => {
+    for (let f = 0; f < seconds * 30; f++) {
+      w.t += 1 / 30;
+      for (const a of actors) a.update(1 / 30, w);
+      each?.();
+    }
+  };
+
+  it('is drawn bottom to top: light, seabed, specks, the far shark, a visitor, shadows, wakes, the sharks, riders, bubbles, ripples', () => {
+    const actors = oceanScene('light').populate(world());
+    expect(actors.map((a) => a.constructor.name)).toEqual([
+      'Sunlight',
+      'Seabed',
+      'Specks',
+      'FarShark',
+      'Visitors',
+      'Shadows',
+      'VWakes',
+      'Ocean',
+      'Riders',
+      'Bubbles',
+      'Ripples',
+    ]);
+  });
+
+  it('caustics: a thin web of light, the same for the same time', () => {
+    let lit = 0;
+    let n = 0;
+    for (let x = 0; x < 400; x += 6)
+      for (let y = 0; y < 760; y += 6) {
+        const v = smooth(0.2, 0.85, caustic(x, y, 4));
+        expect(v).toBeGreaterThanOrEqual(0);
+        expect(v).toBeLessThanOrEqual(1);
+        n++;
+        if (v > 0.5) lit++;
+      }
+    expect(lit / n).toBeGreaterThan(0.04);
+    expect(lit / n).toBeLessThan(0.25);
+    expect(caustic(123, 456, 7)).toBe(caustic(123, 456, 7));
+  });
+
+  it('line characters follow the direction', () => {
+    expect(bladeGlyph(0)).toBe('-');
+    expect(bladeGlyph(Math.PI / 4)).toBe('\\'); // down-right, y down
+    expect(bladeGlyph(Math.PI / 2)).toBe('|');
+    expect(bladeGlyph((3 * Math.PI) / 4)).toBe('/');
+    expect(bladeGlyph(-Math.PI / 4)).toBe('/');
+  });
+
+  it('the seabed keeps to the edges, out of the reading column (all but the sand ripples)', () => {
+    const w = world();
+    const bed = new Seabed('light', w);
+    const { ctx, calls } = recorder();
+    bed.update(1 / 30, w);
+    bed.draw(ctx, w);
+    // rocks are filled cells; grass is green characters: both within a quarter of the panel of an edge
+    const near = (x: number) => x < w.w * 0.25 || x > w.w * 0.75;
+    const rocks = calls.filter((c) => c.op === 'fillRect' && !c.style.startsWith('rgba(52,58,64')); // not their shadows
+    expect(rocks.length).toBeGreaterThan(20);
+    for (const c of rocks) expect(near(c.args[0] as number), `rock cell at x ${c.args[0]}`).toBe(true);
+    const grass = calls.filter((c) => c.op === 'fillText' && /rgba\((88|70|108|62),/.test(c.style));
+    expect(grass.length).toBeGreaterThan(20);
+    for (const c of grass) expect(near(c.args[1] as number)).toBe(true);
+  });
+
+  it('a visitor comes after 25-40 s, one at a time, a manta then a turtle, crosses and leaves; never on a still frame', () => {
+    const w = world();
+    const v = new Visitors('light', w);
+    run([v], w, 24);
+    expect(v.current).toBeNull();
+    run([v], w, 17);
+    expect(v.current?.kind).toBe('manta');
+    const first = v.current!;
+    let seen = false;
+    let gone = 0;
+    const kinds: string[] = [];
+    let last: unknown = null;
+    run([v], w, 400, () => {
+      if (v.current && v.current !== last) kinds.push(v.current.kind);
+      last = v.current;
+      if (v.current === first) {
+        const x = first.x;
+        const y = first.y;
+        if (x > 0 && x < w.w && y > 0 && y < w.h) seen = true;
+      } else if (!gone) gone = w.t;
+    });
+    expect(seen).toBe(true); // it crossed the panel
+    expect(gone).toBeGreaterThan(0); // and left
+    expect(kinds.slice(0, 3)).toEqual(['manta', 'turtle', 'manta']); // in turn, one at a time
+
+    const s = world({ still: true });
+    const sv = new Visitors('light', s);
+    run([sv], s, 60);
+    expect(sv.current).toBeNull();
+  }, 60_000);
+
+  it("a visitor's characters ride with its body: moved by whole cells, the same characters, moved", () => {
+    const w = world();
+    const g = gridOf(w);
+    const v = new Visitor('turtle', w, 1);
+    v.heading = 0;
+    const shot = (x: number, y: number) => {
+      v.x = x;
+      v.y = y;
+      const { ctx, calls } = recorder();
+      v.draw(ctx, w, 'light', g, 'rgba(0,0,0,0.1)');
+      return calls
+        .filter((c) => c.op === 'fillText')
+        .map((c) => `${Math.round(((c.args[1] as number) - x) * 10)},${Math.round(((c.args[2] as number) - y) * 10)}:${c.args[0]}`)
+        .sort();
+    };
+    const a = shot(200, 300);
+    expect(a.length).toBeGreaterThan(30);
+    expect(shot(200 + g.cw * 3, 300 + g.ch * 2)).toEqual(a);
+  });
+
+  it("points along a shark's body: on the spine, ahead of the snout, and to its left", () => {
+    const w = world();
+    const o = new Ocean('light', w);
+    const sh = o.world.sharks[0]!;
+    const n = sh.nodes;
+    expect(bodyPoint(sh, 0, 0).x).toBeCloseTo(n[0]!, 5);
+    expect(bodyPoint(sh, 1, 0).y).toBeCloseTo(n[(SHARK_NODES - 1) * 2 + 1]!, 5);
+    const ahead = bodyPoint(sh, -0.1, 0);
+    expect(Math.hypot(ahead.x - n[0]!, ahead.y - n[1]!)).toBeCloseTo(sh.length * 0.1, 3);
+    // to its left (y down): a quarter turn counter-clockwise from the way it swims
+    const p = bodyPoint(sh, 0.3, 10);
+    const c = bodyPoint(sh, 0.3, 0);
+    const cross = Math.cos(c.angle) * (p.y - c.y) - Math.sin(c.angle) * (p.x - c.x);
+    expect(cross).toBeCloseTo(-10, 3);
+  });
+
+  it('V-wakes: only from a shark on the move, spreading out from its path, gone after 1.8 s, none on a still frame', () => {
+    const w = world();
+    const o = new Ocean('light', w);
+    const wakes = new VWakes('light', () => o.world);
+    for (const sh of o.world.sharks) sh.speed = 10;
+    wakes.update(1 / 30, w);
+    expect(wakes.marks).toHaveLength(0);
+    run([o, wakes], w, 3);
+    expect(wakes.marks.length).toBeGreaterThan(10);
+    const t = o.world.time;
+    for (const m of wakes.marks) expect(t - m.born).toBeLessThan(1.8);
+    // the marks just left: a pair per shark, spreading sideways, away from the path (perpendicular to the way it
+    // swims), each to its own side, at the Kelvin rate
+    wakes.marks = [];
+    (wakes as unknown as { last: Map<number, number> }).last.clear();
+    for (const sh of o.world.sharks) sh.speed = 60;
+    wakes.update(1 / 30, w);
+    expect(wakes.marks).toHaveLength(o.world.sharks.length * 2);
+    o.world.sharks.forEach((sh, i) => {
+      const at = bodyPoint(sh, 0.3, 0);
+      const [l, r] = [wakes.marks[i * 2]!, wakes.marks[i * 2 + 1]!];
+      for (const m of [l, r]) {
+        const along = (m.vx * Math.cos(at.angle) + m.vy * Math.sin(at.angle)) / Math.hypot(m.vx, m.vy);
+        expect(Math.abs(along)).toBeLessThan(1e-6);
+        expect(Math.hypot(m.vx, m.vy)).toBeCloseTo(60 * Math.tan((19.47 * Math.PI) / 180), 3);
+        // moving away from the spine
+        const out = (m.x - at.x) * m.vx + (m.y - at.y) * m.vy;
+        expect(out).toBeGreaterThan(0);
+      }
+    });
+    const s = world({ still: true });
+    const so = new Ocean('light', s);
+    const sw = new VWakes('light', () => so.world);
+    run([so, sw], s, 3);
+    expect(sw.marks).toHaveLength(0);
+  });
+
+  it('remoras and pilot fish keep with the biggest shark', () => {
+    const w = world();
+    const o = new Ocean('light', w);
+    const riders = new Riders('light', () => o.world.sharks, w);
+    let far = 0;
+    let n = 0;
+    run([o, riders], w, 20, () => {
+      const big = o.world.sharks.reduce((a, b) => (b.length > a.length ? b : a));
+      for (const r of (riders as unknown as { riders: { x: number; y: number }[] }).riders) {
+        n++;
+        const head = { x: big.nodes[0]!, y: big.nodes[1]! };
+        if (Math.hypot(r.x - head.x, r.y - head.y) > big.length * 0.8) far++;
+      }
+    });
+    expect(far / n).toBeLessThan(0.02);
+  });
+
+  it('bubbles now and then, which pop; none on a still frame', () => {
+    const w = world();
+    const o = new Ocean('light', w);
+    const b = new Bubbles('light', () => o.world.sharks, w);
+    let most = 0;
+    run([o, b], w, 30, () => (most = Math.max(most, b.bubbles.length)));
+    expect(most).toBeGreaterThan(1);
+    for (const x of b.bubbles) expect(x.age).toBeLessThan(x.life);
+    const s = world({ still: true });
+    const sb = new Bubbles('light', () => o.world.sharks, s);
+    run([sb], s, 30);
+    expect(sb.bubbles).toHaveLength(0);
+  });
+
+  it("the sharks' shadows: cells beside them on the seabed, faint; none without a lift", () => {
+    const w = world();
+    const o = new Ocean('light', w);
+    run([o], w, 1);
+    const shadows = (lift: { x: number; y: number } | null) => {
+      o.renderer.shadowLift = lift;
+      o.renderer.prepare(o.world, 1 / 60);
+      const { ctx, calls } = recorder();
+      o.renderer.paintShadows(ctx);
+      return calls.filter((c) => c.op === 'fillRect');
+    };
+    const cells = shadows({ x: 0.07, y: 0.09 });
+    expect(cells.length).toBeGreaterThan(20);
+    expect(new Set(cells.map((c) => c.style))).toEqual(new Set(['rgba(52,58,64,0.075)']));
+    expect(shadows(null)).toHaveLength(0);
+  });
+
+  it('the far shark is faint, slower, and keeps out of the text while you read', () => {
+    const w = world();
+    const far = new FarShark('light', w);
+    const near = new Ocean('light', w);
+    run([far, near], w, 2);
+    expect(far.world.time).toBeLessThan(near.world.time * 0.7);
+    const { ctx, calls } = recorder();
+    far.draw(ctx);
+    const drawn = calls.filter((c) => c.op === 'fillRect' || c.op === 'fillText');
+    expect(drawn.length).toBeGreaterThan(0);
+    for (const c of drawn) expect(c.alpha).toBeLessThanOrEqual(0.16);
+    w.calm = 1;
+    w.text = { x: 10, y: 10, w: 380, h: 300 };
+    far.update(1 / 30, w);
+    expect(far.world.avoid).toEqual(w.text);
   });
 });
 
