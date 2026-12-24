@@ -23,14 +23,18 @@ const MAX_STEPS = 8; // a long frame (a busy machine) catches up at most this fa
 /** Who's in the water: five sharks, first is biggest. One cast for every panel size: seven sharks in a wide panel
  *  (their full-window cast) overlapped in 77% of frames at 800×900, five in 38%; with sizes capped (MAX_LENGTH), less
  *  again. The arguments stay for callers that pass the panel size. */
-export function sharkCast(_width?: number, _height?: number): SharkSpec[] {
-  return [
+export function sharkCast(width = 400, _height?: number): SharkSpec[] {
+  const cast: SharkSpec[] = [
     { kind: 'whale', size: 1.0 },
     { kind: 'greathammer', size: 0.92 },
     { kind: 'thresher', size: 0.84 },
     { kind: 'hammerhead', size: 0.82 },
     { kind: 'tiger', size: 0.76 },
   ];
+  // a narrow panel (the side panel) has room for four: with five, two bodies overlapped in 29% of frames while the
+  // assistant answered (hunting) beside an open conversation, 22% with four (8% → 3% swimming free). The thresher
+  // goes: its long tail sweeps the widest.
+  return width < 560 ? cast.filter((c) => c.kind !== 'thresher') : cast;
 }
 
 /** The longest base length (px): theirs grows with the panel to 430 px, so in an 800 px panel each shark was ~350 px

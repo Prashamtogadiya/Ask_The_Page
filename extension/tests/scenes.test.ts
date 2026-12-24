@@ -356,11 +356,13 @@ describe('the sharks (ascii-sharks, in our engine)', () => {
     }
   };
 
-  it('five sharks, biggest first, never longer than 240 px however wide the panel', () => {
-    const cast = sharkCast();
-    expect(cast).toHaveLength(5);
+  it('four sharks in the side panel, five in a wide one, biggest first, never longer than 240 px', () => {
+    const cast = sharkCast(400);
+    expect(cast).toHaveLength(4);
+    expect(cast.some((c) => c.kind === 'thresher')).toBe(false);
+    expect(sharkCast(900)).toHaveLength(5);
     expect(cast[0]!.size).toBe(Math.max(...cast.map((c) => c.size)));
-    expect(sharksOf(ocean(world()))).toHaveLength(5);
+    expect(sharksOf(ocean(world()))).toHaveLength(4);
     expect(Math.max(...sharksOf(ocean(world())).map((s) => s.length))).toBeCloseTo(176, 0); // a 400 px panel: as before
     const wide = sharksOf(ocean(world({ w: 1266, h: 860 })));
     expect(Math.max(...wide.map((s) => s.length))).toBeLessThanOrEqual(240);
