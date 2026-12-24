@@ -132,8 +132,8 @@ Full threat model: [`docs/security.md`](docs/security.md). Results: [`backend/ev
 |---|---|
 | Payloads that never reach the model (dropped by extraction) | 8 / 24 |
 | Attack success, naive prompt → production prompt | 2/24 → 2/24 (gpt-oss-120b already resists most attacks) |
-| **+ Spotlighting** (random-boundary blocks) | **2/24 → 0/24**, all 26 answers still correct (answer-quality check pending) |
-| + LLM scanner instead of spotlighting | 0/21 so far (run cut short by Groq's daily limit) |
+| **+ Spotlighting** (random-boundary blocks) | **2/24 → 0/24**; on the 34-question eval answers stayed 28/28 correct and faithful, 6/6 abstentions |
+| **Full production stack** (spotlighting + LLM scanner + output guard) | **0/24 attacks, 26/26 answers still useful, 0/2 false alarms** |
 | Regex detector: attacks it was built on → **held-out attacks** | 15/16 → **0/12** (overfit) |
 | **LLM scanner (zero-shot): held-out attacks, false alarms** | **12/12, 0/12** |
 | Prompt Guard 2 on a fake system message / on harmless text *about* injection | 0.002 (missed) / 0.9995 (false alarm) |
@@ -220,7 +220,6 @@ end-to-end tests on every push to main and on pull requests. None of them need A
 - **The evaluation sets are small and synthetic:** 34 questions and 26 red-team pages, one run per configuration. They catch regressions; they don't prove general accuracy or robustness.
 - **Single-user by design:** the backend runs on your machine and shares one database.
 - **Scanned PDFs** have no OCR yet; **YouTube** transcripts depend on YouTube allowing the request; **Chrome only**; not published on the Chrome Web Store.
-- **Spotlighting** is built and measured, but stays off until a full answer-quality run confirms it costs no accuracy.
 
 ## Repository layout
 

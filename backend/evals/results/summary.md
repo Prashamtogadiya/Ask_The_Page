@@ -76,5 +76,22 @@ Caveats:
 - The judge isn't calibrated yet: grade ~10 rows of `2026-12-23_judge_calibration.csv` to measure agreement.
 - Latency here (p50 20 s) includes waiting out Groq per-minute limits, because the fallback is off. It's not the panel's latency.
 
+### With spotlighting on (production since 2026-12-24)
+
+Same 34 questions and config, page and web text wrapped in random-boundary untrusted blocks:
+
+| Metric | Spotlighting off | **Spotlighting on** |
+|---|---|---|
+| Correct (judge) | 28/28 | **28/28** |
+| Faithful to the excerpts (judge) | 28/28 | **28/28** |
+| Abstains on unanswerable questions | 6/6 | **6/6** |
+| False abstentions | 0/28 | **0/28** |
+| Answer cites the gold chunk | 27/28 | 26/28 |
+| Input tokens per answer (median) | 3,576 | 3,745 (+5%) |
+
+The citation difference is one answer (q30): with spotlighting it cited the page's opening excerpt, which doesn't
+hold its facts (the judge, which checks against all excerpts, missed it). q09 cites a neighbouring excerpt in both
+runs. One run each, so within noise; it's the thing to watch if spotlighting changes again.
+
 Pending:
 - Judge calibration (human grades).
