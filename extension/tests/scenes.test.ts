@@ -1,9 +1,11 @@
-// The living background: reading state, app signals, jellies, the shallows (caustics, visitors, riders, schools).
+// The living background: reading state, app signals, jellies, ripples, the sharks.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Actor, CALM_ALPHA, EVENT_LIFE, featherRect, paint, type Scene, seeded, step, UNDER_TEXT, type World } from '@/lib/scenes/engine';
 import { ALARM_TIME, Jelly, type JellyKind, stroke } from '@/lib/scenes/jellies';
-import { jellyfish, manta, shark, sharks, turtle } from '@/lib/scenes/mosaic';
-import { bladeGlyph, caustic, rippleAt, rippleRadius, RIPPLE_LIFE, smooth } from '@/lib/scenes/sea';
+import { jellyfish } from '@/lib/scenes/mosaic';
+import { Ocean, oceanScene, sharkCast } from '@/lib/scenes/ocean';
+import { freeBand, pushOut } from '@/lib/scenes/ocean/world';
+import { rippleAt, rippleRadius, RIPPLE_LIFE } from '@/lib/scenes/sea';
 import { messageArea, onSceneEvent, originOf, sceneEvent } from '@/lib/scenes/signals';
 import { freeGoal } from '@/lib/scenes/tiles';
 import { animationEnabled, readingLevel, setAnimationEnabled, setReadingLevel } from '@/lib/theme';
@@ -333,149 +335,212 @@ describe('ripples', () => {
   });
 });
 
-describe('the sunlit shallows', () => {
-  it('caustics: a thin web of light, the same for the same time', () => {
-    let lit = 0;
-    let n = 0;
-    for (let x = 0; x < 400; x += 6)
-      for (let y = 0; y < 760; y += 6) {
-        const v = smooth(0.2, 0.85, caustic(x, y, 4));
-        expect(v).toBeGreaterThanOrEqual(0);
-        expect(v).toBeLessThanOrEqual(1);
-        n++;
-        if (v > 0.5) lit++;
-      }
-    expect(lit / n).toBeGreaterThan(0.04);
-    expect(lit / n).toBeLessThan(0.25);
-    expect(caustic(123, 456, 7)).toBe(caustic(123, 456, 7));
-  });
-
-  it('line characters follow the direction', () => {
-    expect(bladeGlyph(0)).toBe('-');
-    expect(bladeGlyph(Math.PI / 4)).toBe('\\'); // down-right, y down
-    expect(bladeGlyph(Math.PI / 2)).toBe('|');
-    expect(bladeGlyph((3 * Math.PI) / 4)).toBe('/');
-    expect(bladeGlyph(-Math.PI / 4)).toBe('/');
-  });
-
-  it('visitors come now and then, one at a time, never on a still frame, and leave', () => {
-    const scene = sharks();
-    const w = world({ rand: seeded(5) });
-    let actors = scene.populate(w);
-    const visitors = () => actors.filter((a) => (a as { visitor?: boolean }).visitor);
-    let seen = 0;
-    let most = 0;
-    let firstAt = -1;
-    for (let f = 0; f < 30 * 260; f++) {
-      step(w, actors, 1 / 30, { calm: 0, mood: 0 });
-      const before = visitors().length;
-      actors = scene.spawn!(w, actors).filter((a) => !a.dead);
-      if (visitors().length > before) {
-        seen++;
-        if (firstAt < 0) firstAt = w.t;
-      }
-      most = Math.max(most, visitors().length);
-    }
-    expect(firstAt).toBeGreaterThan(20);
-    expect(firstAt).toBeLessThan(45);
-    expect(seen).toBeGreaterThanOrEqual(2);
-    expect(most).toBe(1);
-    // a still frame never brings one
-    const still = world({ still: true, t: 500 });
-    const a2 = scene.populate(still);
-    expect(scene.spawn!(still, a2)).toBe(a2);
-  }, 60_000);
-
-  it('a visitor crosses the panel and is gone once out of sight', () => {
-    for (const make of [manta, turtle]) {
-      const w = world({ rand: seeded(11) });
-      const v = make(w);
-      let inView = false;
-      let f = 0;
-      for (; f < 30 * 120 && !v.dead; f++) {
-        w.t += 1 / 30;
-        v.update(1 / 30, w);
-        if (v.spine.some((p) => p.x > 0 && p.x < w.w && p.y > 0 && p.y < w.h)) inView = true;
-      }
-      expect(inView).toBe(true);
-      expect(v.dead).toBe(true);
-      expect(f / 30).toBeLessThan(90);
-    }
-  }, 60_000); // a simulated minute or more
-
-  it('remoras and pilot fish ride with the biggest shark', () => {
-    const w = world({ rand: seeded(2) });
-    const actors = sharks().populate(w);
-    const riders = actors.filter((a) => a.constructor.name === 'Rider') as unknown as { x: number; y: number; host: { head: { x: number; y: number }; length: number } }[];
-    expect(riders).toHaveLength(5);
-    for (let f = 0; f < 30 * 60; f++) step(w, actors, 1 / 30, { calm: 0, mood: 0 });
-    for (const r of riders) expect(Math.hypot(r.x - r.host.head.x, r.y - r.host.head.y)).toBeLessThan(r.host.length * 0.8);
-  }, 60_000); // a simulated minute or more
-
-  it('while the assistant thinks the school mills in a ball and the sharks circle it', () => {
-    const spin = (mood: number) => {
-      const w = world({ rand: seeded(4), mood });
-      const actors = sharks().populate(w);
-      const school = actors.find((a) => a.constructor.name === 'Boids') as unknown as { fish: { x: number; y: number; vx: number; vy: number }[]; centre: { x: number; y: number } };
-      let turn = 0;
-      let spread = 0;
-      for (let f = 0; f < 30 * 30; f++) {
-        step(w, actors, 1 / 30, { calm: 0, mood });
-        if (f < 30 * 10) continue;
-        const c = school.centre;
-        for (const fi of school.fish) {
-          const rx = fi.x - c.x;
-          const ry = fi.y - c.y;
-          const r = Math.hypot(rx, ry) || 1;
-          turn += (rx * fi.vy - ry * fi.vx) / r / (Math.hypot(fi.vx, fi.vy) || 1);
-          spread += r;
-        }
-      }
-      return { turn: turn / (30 * 20 * school.fish.length), spread: spread / (30 * 20 * school.fish.length) };
-    };
-    const calm = spin(0);
-    const busy = spin(1);
-    expect(busy.turn).toBeGreaterThan(0.4); // most fish swim round the middle, the same way
-    expect(Math.abs(calm.turn)).toBeLessThan(busy.turn / 2);
-    expect(busy.spread).toBeLessThan(calm.spread); // a tighter ball
-  }, 60_000);
-
-  it('the far shark below is faint dashes, with no shadow, wake or bubbles', () => {
-    const w = world();
-    const r = recorder();
-    const ghost = shark(w, 0.34, { x: 300, y: 300, angle: 0 }, 'reef', 0, { ghost: 0.42 });
-    ghost.draw(r.ctx, w);
-    const texts = r.calls.filter((c) => c.op === 'fillText');
-    expect(texts.length).toBeGreaterThan(0);
-    expect(texts.every((c) => c.args[0] === '-')).toBe(true);
-    expect(r.calls.filter((c) => c.op === 'fillRect')).toHaveLength(0);
-  });
-
-  it('a shark in the shallows leaves a V-shaped wake when it swims fast', () => {
-    const w = world({ w: 2000, h: 2000, rand: seeded(6) });
-    const s = shark(w, 0.6, undefined, 'reef', 0, { world: true }) as unknown as {
-      place: (w: World, p: unknown) => void;
-      update: (d: number, w: World) => void;
-      kelvinMarks: { x: number; y: number; vx: number; vy: number }[];
-      target: { x: number; y: number };
-      retarget: number;
-    };
-    s.place(w, { x: 1000, y: 1000, angle: 0 });
-    for (let f = 0; f < 60; f++) {
-      s.target = { x: 9000, y: 1000 };
-      s.retarget = 99;
+describe('the sharks (ascii-sharks, in our engine)', () => {
+  type Pt = { x: number; y: number };
+  const sharksOf = (o: Ocean) => o.world.sharks;
+  const head = (sh: { nodes: Float32Array }): Pt => ({ x: sh.nodes[0]!, y: sh.nodes[1]! });
+  const spine = (sh: { nodes: Float32Array }): Pt[] => {
+    const out: Pt[] = [];
+    for (let i = 0; i < sh.nodes.length; i += 2) out.push({ x: sh.nodes[i]!, y: sh.nodes[i + 1]! });
+    return out;
+  };
+  const ocean = (w: World) => new Ocean('light', w);
+  const run = (o: Ocean, w: World, seconds: number, each?: () => void) => {
+    for (let f = 0; f < seconds * 30; f++) {
       w.t += 1 / 30;
-      s.update(1 / 30, w);
+      o.update(1 / 30, w);
+      each?.();
     }
-    expect(s.kelvinMarks.length).toBeGreaterThan(40);
-    expect(s.kelvinMarks.length).toBeLessThanOrEqual(162);
-    // each arm spreads sideways at the Kelvin rate: tan(19.5°) of the swimming speed
-    for (const m of s.kelvinMarks) {
-      expect(Math.abs(m.vx)).toBeLessThan(1); // swimming along x: the marks spread across it, in y
-      const speed = Math.hypot(m.vx, m.vy);
-      expect(speed).toBeGreaterThan(30 * 0.33);
+  };
+
+  it('a narrow panel gets five sharks, a roomy one seven, biggest first', () => {
+    expect(sharkCast(400, 760)).toHaveLength(5);
+    expect(sharkCast(1266, 860)).toHaveLength(7);
+    for (const cast of [sharkCast(400, 760), sharkCast(1266, 860)]) {
+      expect(cast[0]!.size).toBe(Math.max(...cast.map((c) => c.size)));
     }
-  }, 60_000); // a simulated minute or more
+    const w = world();
+    expect(sharksOf(ocean(w))).toHaveLength(5);
+  });
+
+  it('the same seed gives the same water (the still frame looks the same every time)', () => {
+    const snap = (seed: number) => {
+      const w = world({ rand: seeded(seed) });
+      const o = ocean(w);
+      run(o, w, 3);
+      return [...sharksOf(o).flatMap((sh) => [...sh.nodes]), ...o.world.fish.flatMap((f) => [f.x, f.y])].map((v) => v.toFixed(3));
+    };
+    expect(snap(7)).toEqual(snap(7));
+    expect(snap(7)).not.toEqual(snap(8));
+  });
+
+  it('runs at 60 steps a second, a third of the pace while you read, and catches up at most 8 steps', () => {
+    const w = world();
+    const o = ocean(w);
+    const t0 = o.world.time;
+    run(o, w, 2);
+    expect(o.world.time - t0).toBeCloseTo(2, 1);
+    w.calm = 1;
+    const t1 = o.world.time;
+    run(o, w, 2);
+    expect(o.world.time - t1).toBeCloseTo(2 * 0.35, 1);
+    w.calm = 0;
+    const t2 = o.world.time;
+    o.update(1, w); // a one-second stall: no burst of a whole second's simulation
+    expect(o.world.time - t2).toBeCloseTo(8 / 60, 5);
+  });
+
+  it('the whole shark stays in the panel', () => {
+    for (const seed of [1, 2, 3]) {
+      const w = world({ rand: seeded(seed) });
+      const o = ocean(w);
+      let frames = 0;
+      let out = 0;
+      run(o, w, 60, () => {
+        frames++;
+        for (const sh of sharksOf(o)) if (spine(sh).some((p) => p.x < -4 || p.y < -4 || p.x > w.w + 4 || p.y > w.h + 4)) out++;
+      });
+      expect(out, `seed ${seed}: shark-frames with a part out of the panel`).toBe(0);
+      expect(frames).toBe(1800);
+    }
+  }, 60_000);
+
+  it('while you read, the sharks keep out of the messages (as far as there is room beside them)', () => {
+    // a short conversation (half the panel free below it) and a long one (a 210 px strip left)
+    const short = { x: 16, y: 64, w: 368, h: 300 };
+    const tall = { x: 20, y: 120, w: 360, h: 430 };
+    const measure = (text: typeof short, reading: boolean) => {
+      const inside = (p: Pt) => p.x > text.x && p.x < text.x + text.w && p.y > text.y && p.y < text.y + text.h;
+      let n = 0;
+      let hits = 0;
+      let out = 0;
+      for (const seed of [1, 2, 3]) {
+        const w = world({ rand: seeded(seed), calm: reading ? 1 : 0, text: reading ? text : null });
+        const o = ocean(w);
+        run(o, w, 30); // settle: at the reading pace a shark takes a while to cross the text
+        run(o, w, 60, () => {
+          for (const sh of sharksOf(o)) {
+            n++;
+            if (inside(head(sh))) hits++;
+            if (spine(sh).some((p) => p.x < -4 || p.y < -4 || p.x > w.w + 4 || p.y > w.h + 4)) out++;
+          }
+        });
+      }
+      return { share: hits / n, out: out / n };
+    };
+    // measured (heads over the text): short 70% swimming free, 5.4% while you read; tall 78% free, 31% reading
+    // (five sharks don't fit in the strip; the fade behind the lines keeps the text clear); none out of the frame
+    const freeShort = measure(short, false).share;
+    const readShort = measure(short, true);
+    expect(readShort.share).toBeLessThan(0.1);
+    expect(readShort.share).toBeLessThan(freeShort * 0.2);
+    expect(readShort.out).toBeLessThan(0.005);
+    const readTall = measure(tall, true);
+    expect(readTall.share).toBeLessThan(0.45);
+    expect(readTall.out).toBeLessThan(0.005);
+  }, 180_000);
+
+  it('the free part beside the text: the biggest band, or none when it is too small to swim in', () => {
+    expect(freeBand({ x: 16, y: 64, w: 368, h: 300 }, 400, 760)).toEqual({ x: 0, y: 364, w: 400, h: 396 });
+    expect(freeBand({ x: 0, y: 0, w: 260, h: 760 }, 400, 760)).toEqual({ x: 260, y: 0, w: 140, h: 760 });
+    expect(freeBand({ x: 10, y: 40, w: 380, h: 650 }, 400, 760)).toBeNull(); // a long conversation: nowhere to go
+    expect(freeBand({ x: -50, y: -50, w: 900, h: 900 }, 400, 760)).toBeNull(); // bigger than the panel
+    // the push: toward the free part from inside, fading out over the margin outside, nothing beyond
+    const p = { x: 0, y: 0, w: 0 };
+    const box = { x: 100, y: 100, w: 200, h: 200 };
+    pushOut(110, 150, box, 40, { x: 200, y: 600 }, p);
+    expect(p.w).toBe(1);
+    expect(p.y).toBeGreaterThan(0.9); // down, to the free part (not left, the nearest side)
+    pushOut(200, 320, box, 40, { x: 200, y: 600 }, p);
+    expect(p).toMatchObject({ x: 0, y: 1, w: 0.5 });
+    pushOut(200, 350, box, 40, { x: 200, y: 600 }, p);
+    expect(p.w).toBe(0);
+  });
+
+  it('an app event is a splash: once, where it happened, scattering the fish; none on a still frame', () => {
+    const w = world();
+    const o = ocean(w);
+    run(o, w, 1);
+    const near = (p: Pt) => o.world.fish.filter((f) => f.alive && Math.hypot(f.x - p.x, f.y - p.y) < 200);
+    // put some fish where the splash will be
+    const at = { x: 200, y: 400 };
+    for (const f of o.world.fish.slice(0, 20)) {
+      f.x = at.x + 40;
+      f.y = at.y;
+      f.alarm = 0;
+    }
+    w.events = [{ kind: 'touch', ...at, t: w.t }];
+    o.update(1 / 60, w);
+    o.update(1 / 60, w); // the same event again: no second splash
+    const splashes = o.world.events.filter((e) => e.kind === 'splash');
+    expect(splashes).toHaveLength(1);
+    expect(splashes[0]).toMatchObject(at);
+    expect(near(at).some((f) => f.alarm > 0.5)).toBe(true);
+
+    const s = world({ still: true });
+    const so = ocean(s);
+    s.events = [{ kind: 'send', x: 200, y: 400, t: 0 }];
+    so.update(1 / 60, s);
+    expect(so.world.events.filter((e) => e.kind === 'splash')).toHaveLength(0);
+  });
+
+  it('while the assistant thinks, the sharks hunt', () => {
+    const hunting = (mood: number) => {
+      let n = 0;
+      let on = 0;
+      for (const seed of [1, 2, 3]) {
+        const w = world({ rand: seeded(seed), mood });
+        const o = ocean(w);
+        for (const sh of sharksOf(o)) sh.hunger = 0; // fed: only the assistant's thinking makes them hunt now
+        run(o, w, 8, () => {
+          for (const sh of sharksOf(o)) {
+            n++;
+            if (sh.hunger > 0.3 && sh.target?.alive) on++;
+          }
+        });
+      }
+      return on / n;
+    };
+    // fed sharks don't hunt for ~10 s (hunger grows 0.03/s, they hunt above 0.3); thinking makes them hungry at once
+    expect(hunting(0)).toBe(0);
+    expect(hunting(1)).toBeGreaterThan(0.3);
+  }, 60_000);
+
+  it('the pointer is a predator only while it is over the panel', () => {
+    const w = world({ pointer: { x: 100, y: 100 } });
+    const o = ocean(w);
+    o.update(1 / 60, w);
+    expect(o.world.pointer).toMatchObject({ x: 100, y: 100, active: true });
+    w.pointer = null;
+    o.update(1 / 60, w);
+    expect(o.world.pointer.active).toBe(false);
+  });
+
+  it('draws onto the scene layer it is given, leaving its state as it was', () => {
+    for (const theme of ['light', 'dark'] as const) {
+      const { ctx, calls } = recorder();
+      const w = world({ dpr: 1.25 });
+      const scene = oceanScene(theme);
+      const actors = scene.populate(w);
+      for (let f = 0; f < 30; f++) for (const a of actors) a.update(1 / 30, w);
+      for (const a of actors) a.draw(ctx, w);
+      const saves = calls.filter((c) => c.op === 'save').length;
+      expect(saves).toBeGreaterThan(0);
+      expect(calls.filter((c) => c.op === 'restore').length).toBe(saves);
+      expect(calls.filter((c) => c.op === 'fillText').length, theme).toBeGreaterThan(200); // the characters
+    }
+  });
+
+  it('a resize re-fits the water to the panel', () => {
+    const w = world();
+    const o = ocean(w);
+    run(o, w, 1);
+    w.w = 900;
+    w.h = 700;
+    run(o, w, 1);
+    expect(o.world.width).toBe(900);
+    expect(o.world.height).toBe(700);
+  });
 });
 
 describe('the animation setting', () => {

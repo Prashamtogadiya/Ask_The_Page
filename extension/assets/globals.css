@@ -95,12 +95,12 @@
   --flow-size: 200% 100%;
   --flow-move: flow 7s linear infinite;
   --flow-glow: 0.35;
-  --halo: #f5f1e9; /* soft glow behind text, so it stays crisp over the moving art */
+  --halo: #f7f6f3; /* soft glow behind text, so it stays crisp over the moving art */
   /* a shade darker than Plain's: secondary text stays at AA (4.5:1) over the faint art behind the messages */
   --muted-foreground: oklch(0.45 0.008 80);
   /* near-monochrome like the mosaic: Plain's neutral tokens on warm, sunlit sand; the grid is the texture */
-  --backdrop: #f5f1e9;
-  --background: #f5f1e9;
+  --backdrop: #f7f6f3;
+  --background: #f7f6f3;
   --grain-opacity: 0;
   /* frosted: a faintly grey, see-through fill, a hairline grey edge (a white edge vanishes on white), a light
      inner top highlight, and a wide soft shadow so the surface floats above the art */
