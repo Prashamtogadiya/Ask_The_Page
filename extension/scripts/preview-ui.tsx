@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { TooltipProvider } from '../components/ui/tooltip';
-import { AssistantMessage, EmptyState, Header, IndexCard, PageChip, UserMessage } from '../entrypoints/sidepanel/components';
+import { AssistantMessage, EmptyState, Header, IndexCard, PageButton, UserMessage } from '../entrypoints/sidepanel/components';
 import { Composer, type ComposerContext } from '../entrypoints/sidepanel/composer';
 import { starters } from '../lib/starters';
 
@@ -21,8 +21,8 @@ const answer = `The war ended with a ceasefire on **17 December 1971** [\u200bc5
 - Signed by **Lt Gen Jagjit Singh Aurora** and **Lt Gen A. A. K. Niazi** [c54].`;
 const html = renderToStaticMarkup(
   <TooltipProvider><main className="flex flex-col">
-    <Header backendOk={true} canReset={true} onNewChat={() => {}} theme="sharks" onTheme={() => {}} />
-    <PageChip favicon="https://en.wikipedia.org/static/favicon/wikipedia.ico" title="India–Pakistan war of 1971 - Wikipedia" status={<span><span className="ok-text">Ready</span> · 71,730 tokens · semantic search · Gemini 2</span>} onRefresh={() => {}} />
+    <Header backendOk={true} canReset={true} onNewChat={() => {}} theme="sharks" onTheme={() => {}}
+      page={<PageButton favicon="https://en.wikipedia.org/static/favicon/wikipedia.ico" title="India–Pakistan war of 1971 - Wikipedia" url="https://en.wikipedia.org/wiki/India%E2%80%93Pakistan_war_of_1971" status={<span><span className="ok-text">Ready</span> · 71,730 tokens · semantic search · Gemini 2</span>} statusText="Ready, 71,730 tokens" tone="ready" onRefresh={() => {}} />} />
     <section className="flex flex-col gap-5 px-4 py-4">
       <EmptyState suggestions={starters('page', ['History', 'Training cost'])} disabled={false} onPick={() => {}} />
       <UserMessage text="When did the war end and who signed the surrender? Put it in a table." />

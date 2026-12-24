@@ -66,7 +66,8 @@ import {
   MODEL_NAMES,
   type Msg,
   Notice,
-  PageChip,
+  PageButton,
+  type PageTone,
   type SelectionView,
   TokenSetup,
   UserMessage,
@@ -832,6 +833,19 @@ export default function App() {
       )}
       <SceneCanvas theme={theme} calm={messages.length > 0} activity={activity} />
       <Header
+        page={
+          tab ? (
+            <PageButton
+              title={pageTitle}
+              favicon={tab.favIconUrl}
+              url={tab.url}
+              status={<PageStatus page={page} />}
+              statusText={pageStatusText(page)}
+              tone={pageTone(page)}
+              onRefresh={page.kind === 'ready' || page.kind === 'error' ? refresh : undefined}
+            />
+          ) : undefined
+        }
         theme={theme}
         onTheme={chooseTheme}
         backendOk={backendOk}
@@ -891,14 +905,6 @@ export default function App() {
         </Banner>
       )}
 
-      {tab && (
-        <PageChip
-          title={pageTitle}
-          favicon={tab.favIconUrl}
-          onRefresh={page.kind === 'ready' || page.kind === 'error' ? refresh : undefined}
-          status={<PageStatus page={page} />}
-        />
-      )}
 
 
       {/* Message Scroller (shadcn AI Elements): follows a streaming answer, stops following when the user
@@ -1040,6 +1046,44 @@ export default function App() {
       />
     </main>
   );
+}
+
+/** How the page stands, as the page button's dot: ready, working on it, waiting for you, or failed. */
+function pageTone(page: PageState): PageTone {
+  switch (page.kind) {
+    case 'ready':
+      return 'ready';
+    case 'loading':
+      return 'busy';
+    case 'error':
+      return 'error';
+    case 'idle':
+      return 'none';
+    default:
+      return 'attention'; // a choice or a permission is needed, or the page can't be read here
+  }
+}
+
+/** The page's status in words (for screen readers; the button shows PageStatus). */
+function pageStatusText(page: PageState): string {
+  switch (page.kind) {
+    case 'idle':
+      return 'No page';
+    case 'loading':
+      return page.step;
+    case 'restricted':
+      return page.reason;
+    case 'needs_permission':
+      return 'Permission needed';
+    case 'needs_file_access':
+      return 'Local file: one setting needed';
+    case 'needs_index':
+      return 'Not sent yet: choose below';
+    case 'error':
+      return "Couldn't read this page";
+    case 'ready':
+      return `Ready, ${page.nTokens.toLocaleString()} tokens`;
+  }
 }
 
 function PageStatus({ page }: { page: PageState }) {

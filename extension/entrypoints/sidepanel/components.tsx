@@ -37,6 +37,8 @@ export function fmtDuration(s: number): string {
 }
 
 // ---------------------------------------------------------------- header
+/** The top bar: the app's mark, what you're asking about (the page button: a second row of the panel no longer),
+ *  and the panel's few tools. One compact bar, as chat apps do: the context in the bar, details in its popover. */
 export function Header(props: {
   backendOk: boolean | null;
   canReset: boolean;
@@ -44,18 +46,18 @@ export function Header(props: {
   onForget?: () => void; // set when the open page (or selection) is stored on the server
   theme: ThemeId;
   onTheme: (id: ThemeId, from?: { x: number; y: number }) => void;
+  /** the page button (PageButton); without it, the app's name */
+  page?: React.ReactNode;
 }) {
   const { backendOk } = props;
   const label = backendOk ? 'Backend connected' : backendOk === false ? 'Backend offline' : 'Checking backend…';
   return (
-    <header className="glass-bar flex h-12 shrink-0 items-center justify-between px-4">
-      <div className="flex items-center gap-2">
-        <span className="grid size-6 place-items-center rounded-md bg-foreground text-background">
-          <Sparkles className="size-3.5" />
-        </span>
-        <span className="text-[15px] font-semibold tracking-tight">AskThePage</span>
-      </div>
-      <div className="flex items-center gap-1">
+    <header className="glass-bar flex h-12 shrink-0 items-center gap-2 pr-3 pl-3">
+      <span className="grid size-6 shrink-0 place-items-center rounded-md bg-foreground text-background" title="AskThePage">
+        <Sparkles className="size-3.5" />
+      </span>
+      {props.page ?? <span className="flex-1 text-[15px] font-semibold tracking-tight">AskThePage</span>}
+      <div className="flex shrink-0 items-center gap-1">
         <ThemePicker theme={props.theme} onTheme={props.onTheme} />
         <DataPopover onForget={props.onForget} />
         <Tooltip>
@@ -294,31 +296,85 @@ function DataPopover(props: { onForget?: () => void }) {
 }
 
 // ---------------------------------------------------------------- page context
-export function PageChip(props: { title: string; favicon?: string; status: React.ReactNode; onRefresh?: () => void }) {
+export type PageTone = 'ready' | 'busy' | 'attention' | 'error' | 'none';
+
+const TONE_DOT: Record<PageTone, string> = {
+  ready: 'bg-success',
+  busy: 'bg-brand motion-safe:animate-pulse',
+  attention: 'bg-[oklch(0.78_0.15_75)]',
+  error: 'bg-destructive',
+  none: 'bg-muted-foreground/40',
+};
+
+/** The page you're asking about, in the top bar: its icon (with a status dot), its title, and its status in small
+ *  type below. It opens to the full title, the address, the status and Re-read. */
+export function PageButton(props: {
+  title: string;
+  favicon?: string;
+  url?: string;
+  status: React.ReactNode;
+  statusText: string; // the status in words, for screen readers
+  tone: PageTone;
+  onRefresh?: () => void;
+}) {
+  const title = props.title || 'Untitled page';
+  let host = '';
+  try {
+    host = props.url ? new URL(props.url).host || props.url : '';
+  } catch {
+    host = props.url ?? '';
+  }
+  const icon = (size: string) =>
+    props.favicon ? (
+      <img className={cn(size, 'shrink-0 rounded-sm')} src={props.favicon} alt="" />
+    ) : (
+      <span className={cn(size, 'shrink-0 rounded-sm bg-muted')} />
+    );
   return (
-    <div className={cn(glass, 'reading-column mt-3 flex items-center gap-3 rounded-xl px-3 py-2.5')}>
-      {props.favicon ? (
-        <img className="size-[18px] shrink-0 rounded-sm" src={props.favicon} alt="" />
-      ) : (
-        <span className="size-[18px] shrink-0 rounded-sm bg-muted" />
-      )}
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-medium" title={props.title}>
-          {props.title || 'Untitled page'}
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label={`Page: ${title}. ${props.statusText}`}
+          className="group flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 text-left transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-accent"
+        >
+          <span className="relative shrink-0">
+            {icon('size-4')}
+            <span className={cn('absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-background', TONE_DOT[props.tone])} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[13px] leading-4 font-medium">{title}</span>
+            <span className="block truncate text-[11px] leading-4 text-muted-foreground">{props.status}</span>
+          </span>
+          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-80 p-0">
+        <div className="flex gap-3 p-3">
+          {icon('mt-0.5 size-5')}
+          <div className="min-w-0 flex-1">
+            <div className="line-clamp-2 text-sm leading-5 font-medium">{title}</div>
+            {host && <div className="truncate text-xs text-muted-foreground" title={props.url}>{host}</div>}
+          </div>
         </div>
-        <div className="truncate text-xs text-muted-foreground">{props.status}</div>
-      </div>
-      {props.onRefresh && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon-sm" onClick={props.onRefresh} aria-label="Re-read this page">
-              <RotateCw />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Re-read this page</TooltipContent>
-        </Tooltip>
-      )}
-    </div>
+        <div className="flex items-center gap-2 border-t px-3 py-2.5 text-xs">
+          <span className={cn('size-2 shrink-0 rounded-full', TONE_DOT[props.tone])} />
+          <span className="min-w-0 flex-1">{props.status}</span>
+        </div>
+        {props.onRefresh && (
+          <div className="border-t p-1.5">
+            <button
+              type="button"
+              onClick={props.onRefresh}
+              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
+            >
+              <RotateCw className="size-4 text-muted-foreground" />
+              Re-read this page
+            </button>
+          </div>
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }
 
