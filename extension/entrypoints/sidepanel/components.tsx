@@ -662,9 +662,14 @@ function strategyLabel(d: DoneInfo): string {
   if (d.context.strategy === 'web') return d.route === 'link' ? 'linked page' : 'web search';
   if (d.context.strategy === 'stuff') return 'whole page';
   if (d.context.strategy === 'none') return 'no page lookup';
-  const [base, reranked] = d.context.strategy.split('+');
-  return `${n} excerpt${n === 1 ? '' : 's'} · ${kind[base ?? ''] ?? base}${reranked ? ' + rerank' : ''}`;
+  // e.g. "hybrid+symbols+rerank+explore": the search, then what was added to it, in order
+  const [base, ...extras] = d.context.strategy.split('+');
+  const extraLabel: Record<string, string> = { symbols: 'symbol match', rerank: 'rerank', explore: 'looked up code' };
+  const added = extras.map((x) => extraLabel[x] ?? x).map((x) => ` + ${x}`).join('');
+  return `${n} excerpt${n === 1 ? '' : 's'} · ${kind[base ?? ''] ?? base}${added}`;
 }
+
+export { strategyLabel as _strategyLabelForTests };
 
 function verdictLabel(d: DoneInfo): string | null {
   if (d.verdict === 'supported') return d.attempts > 0 ? 'checked ✓ (after a wider search)' : 'checked ✓';
