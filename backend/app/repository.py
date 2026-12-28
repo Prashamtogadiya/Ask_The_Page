@@ -255,7 +255,7 @@ class PgRepository:
                     """SELECT chunk_no, heading_path, content, token_count, meta,
                               1 - (embedding <=> %(q)s) AS score
                        FROM chunks
-                       WHERE page_id = %(p)s AND embedding IS NOT NULL AND NOT flagged
+                       WHERE page_id = %(p)s AND embedding IS NOT NULL
                          AND EXISTS (SELECT 1 FROM pages WHERE pages.id = %(p)s AND pages.owner_id = %(o)s)
                        ORDER BY embedding <=> %(q)s
                        LIMIT %(k)s""",
