@@ -42,6 +42,7 @@ services:
       # the extension's pinned ID (extension/wxt.config.ts); empty = accept any chrome-extension:// origin
       EXTENSION_ORIGIN: ${EXTENSION_ORIGIN:-chrome-extension://nnkgigimiomkacioionclchigpjmhoki}
       TRACING_ENABLED: ${TRACING_ENABLED:-true}
+      LOG_FORMAT: json
     volumes:
       - backend-data:/data # this installation's access token
     ports:

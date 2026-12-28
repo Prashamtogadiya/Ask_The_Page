@@ -235,6 +235,16 @@ Then load the extension:
 
 On Windows, start the backend with `run.py`. psycopg's async mode needs a selector event loop, and `run.py` sets one up.
 
+### Operations
+
+- `GET /v1/live` (the process answers) and `GET /v1/ready` (the database answers and every migration is applied).
+- `GET /metrics`: Prometheus metrics (latency by route, provider calls/errors/latency, tokens, circuit breakers,
+  jobs, caches). Hosted: only with `METRICS_TOKEN` (`Authorization: Bearer …`).
+- Logs: `LOG_FORMAT=json` for one JSON object per line, each with its request id (`X-Request-ID` in and out).
+- Long work (indexing a repository) runs as a background job in Postgres: it survives restarts, is retried with
+  backoff, can be cancelled, and a crashed instance's job is taken over. An hourly job removes old rows.
+- Each provider has a circuit breaker: during an outage answers go to the backup model at once.
+
 ### Tests and evals
 
 ```bash
