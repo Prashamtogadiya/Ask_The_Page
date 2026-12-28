@@ -17,6 +17,7 @@ import zipfile
 from dataclasses import dataclass, field
 
 from app.code.files import MAX_FILE_BYTES, MAX_FILES, attribute_patterns, decide
+from app.code.languages import language_for_path
 from app.code.secrets import redact
 
 MAX_ARCHIVE_ENTRIES = 50_000  # members looked at, kept or not
@@ -34,6 +35,7 @@ class RepoFile:
     text: str
     kind: str  # code | doc | config
     secrets_redacted: int = 0
+    language: str | None = None
 
 
 @dataclass
@@ -45,13 +47,22 @@ class RepoArchive:
 
 
 def _safe_path(name: str) -> str | None:
-    """The member's path inside the repository (without the archive's top folder), or None when unsafe."""
+    """The member's path, normalized, or None when unsafe (absolute, a drive letter, backslashes, `..`)."""
     if name.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", name) or "\\" in name:
         return None
     parts = [p for p in name.split("/") if p not in ("", ".")]
     if not parts or ".." in parts:
         return None
-    return "/".join(parts[1:]) if len(parts) > 1 else None  # GitHub/GitLab archives: one top folder (repo-<ref>/)
+    return "/".join(parts)
+
+
+def _strip_top_folder(raw: list[tuple[str, bytes, int]]) -> list[tuple[str, bytes, int]]:
+    """GitHub and GitLab archives put everything in one top folder (`repo-<ref>/`); `git archive` doesn't. Strip it
+    only when every file shares it."""
+    tops = {path.split("/", 1)[0] for path, _, _ in raw}
+    if len(tops) == 1 and all("/" in path for path, _, _ in raw):
+        return [(path.split("/", 1)[1], content, size) for path, content, size in raw]
+    return raw
 
 
 def read_archive(data: bytes) -> RepoArchive:
@@ -62,7 +73,9 @@ def read_archive(data: bytes) -> RepoArchive:
     raise ArchiveError("That isn't a .tar.gz or .zip archive.")
 
 
-def _collect(out: RepoArchive, raw: list[tuple[str, bytes, int]], gitattributes: str) -> RepoArchive:
+def _collect(out: RepoArchive, raw: list[tuple[str, bytes, int]]) -> RepoArchive:
+    raw = _strip_top_folder(raw)
+    gitattributes = next((c.decode("utf-8", "replace") for p, c, _ in raw if p == ".gitattributes"), "")
     patterns = attribute_patterns(gitattributes)
     total = 0
     for path, content, size in raw:
@@ -81,7 +94,7 @@ def _collect(out: RepoArchive, raw: list[tuple[str, bytes, int]], gitattributes:
             continue
         text, found = redact(text)
         total += len(content)
-        out.files.append(RepoFile(path, text, decision.kind, found))
+        out.files.append(RepoFile(path, text, decision.kind, found, language_for_path(path)))
     out.files.sort(key=lambda f: f.path)
     return out
 
@@ -93,7 +106,6 @@ def _read_tar(data: bytes) -> RepoArchive:
         raise ArchiveError("The archive can't be read (damaged or not a tar.gz).") from e
     commit = None
     raw: list[tuple[str, bytes, int]] = []
-    gitattributes = ""
     entries = 0
     truncated = False
     read_bytes = 0
@@ -121,14 +133,12 @@ def _read_tar(data: bytes) -> RepoArchive:
                 if read_bytes > MAX_TOTAL_BYTES * 3:  # far more than we'd keep: stop
                     truncated = True
                     break
-                if path == ".gitattributes":
-                    gitattributes = content.decode("utf-8", "replace")
                 raw.append((path, content, size))
         except (tarfile.TarError, OSError, EOFError) as e:
             if not raw:
                 raise ArchiveError("The archive can't be read (damaged or not a tar.gz).") from e
             truncated = True  # a damaged tail: keep what was read
-    out = _collect(RepoArchive(commit), raw, gitattributes)
+    out = _collect(RepoArchive(commit), raw)
     out.truncated = out.truncated or truncated
     return out
 
@@ -140,7 +150,6 @@ def _read_zip(data: bytes) -> RepoArchive:
         raise ArchiveError("The archive can't be read (damaged or not a zip).") from e
     commit = _commit_from(z.comment.decode("utf-8", "replace"))
     raw: list[tuple[str, bytes, int]] = []
-    gitattributes = ""
     truncated = False
     read_bytes = 0
     with z:
@@ -159,10 +168,8 @@ def _read_zip(data: bytes) -> RepoArchive:
             if read_bytes > MAX_TOTAL_BYTES * 3:
                 truncated = True
                 break
-            if path == ".gitattributes":
-                gitattributes = content.decode("utf-8", "replace")
             raw.append((path, content, info.file_size))
-    out = _collect(RepoArchive(commit), raw, gitattributes)
+    out = _collect(RepoArchive(commit), raw)
     out.truncated = out.truncated or truncated
     return out
 

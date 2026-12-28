@@ -111,3 +111,12 @@ def test_gitattributes_generated_paths_are_skipped():
         tar_gz({"r/.gitattributes": b"gen/** linguist-generated\n", "r/gen/api.py": b"x=1\n", "r/src/a.py": b"y=2\n"})
     )
     assert [f.path for f in a.files] == ["src/a.py"]
+
+
+def test_archives_without_a_top_folder_keep_their_paths():
+    # `git archive` output has no top folder: nothing may be stripped (a README in a subfolder must not collide
+    # with the root one, and root files must not be dropped)
+    a = read_archive(
+        tar_gz({"README.md": b"# Root\n", "backend/README.md": b"# Backend\n", "backend/app.py": b"x=1\n"})
+    )
+    assert [f.path for f in a.files] == ["README.md", "backend/README.md", "backend/app.py"]
