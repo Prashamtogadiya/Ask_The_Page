@@ -102,6 +102,9 @@ def isolated_backend(monkeypatch):
     from app.resilience import reset_all
 
     reset_all()  # no circuit-breaker memory between tests
+    from app.jobs import MemoryJobStore, set_store
+
+    set_store(MemoryJobStore())  # background jobs in memory (no worker runs unless a test starts one)
     # Hermetic keys: every provider has a fake installation key, so tests never depend on (or use) backend/.env.
     # Nothing reaches a provider: models, embedder, scanner, reranker and search are all faked.
     from pydantic import SecretStr

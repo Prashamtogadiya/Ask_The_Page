@@ -97,6 +97,7 @@ class Settings(BaseSettings):
     log_format: Literal["text", "json"] = "text"  # json in Docker / hosted: one object per line
     log_level: str = "INFO"
     metrics_token: SecretStr | None = None  # protects /metrics; hosted without one: /metrics is off
+    job_workers: int = 2  # background jobs run at once in this process (repository indexing, maintenance)
 
     def configured(self) -> dict[str, bool]:
         """Which secrets are present (booleans only — safe to expose)."""

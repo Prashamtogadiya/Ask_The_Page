@@ -1,5 +1,6 @@
 """FastAPI entry point. Start with:  uv run python run.py   (or: uv run python run.py --reload)"""
 
+import asyncio
 import logging
 import secrets
 from contextlib import asynccontextmanager
@@ -10,11 +11,13 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app import observability
 from app.agent.graph import init_graph
-from app.api import account, chat, keys, pages
+from app.api import account, chat, jobs, keys, pages
 from app.config import get_settings
 from app.credentials import HEADER_NAMES, ROLES, Credentials, CredentialsMiddleware, as_free_tier
 from app.db import close_pool, get_pool, open_checkpointer, open_pool, pool_open
 from app.hardening import HardeningMiddleware, validate_settings
+from app.jobs import Worker, get_store
+from app.maintenance import schedule_loop
 from app.telemetry import RequestContextMiddleware, configure_logging, metrics_response
 
 settings = get_settings()
@@ -28,9 +31,16 @@ async def lifespan(_app: FastAPI):
     validate_settings(settings)  # refuse to start with a broken configuration (§25.1)
     await open_pool()
     init_graph(await open_checkpointer())  # conversation memory in Postgres
+    worker = Worker(get_store(), concurrency=settings.job_workers)  # background jobs (§25.1)
+    worker.start()
+    scheduler = asyncio.create_task(schedule_loop())
     try:
         yield
     finally:
+        # graceful shutdown: uvicorn has stopped taking requests and drained streams; running jobs go back to the
+        # queue for another instance (or the next start), then the pools close
+        scheduler.cancel()
+        await worker.stop()
         observability.shutdown()
         await close_pool()
 
@@ -42,6 +52,7 @@ def create_app(*, with_db: bool = True) -> FastAPI:
     app.include_router(keys.router)
     app.include_router(account.public)
     app.include_router(account.router)
+    app.include_router(jobs.router)
 
     # The user's own provider keys and model choices, for each request only (PROJECT_PLAN.md §24.2). Added before
     # CORS so CORS wraps it (the last added middleware is the outermost): a 400 for a malformed key header still
