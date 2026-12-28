@@ -14,6 +14,7 @@ from app.api import account, chat, keys, pages
 from app.config import get_settings
 from app.credentials import HEADER_NAMES, ROLES, Credentials, CredentialsMiddleware, as_free_tier
 from app.db import close_pool, get_pool, open_checkpointer, open_pool, pool_open
+from app.hardening import HardeningMiddleware, validate_settings
 from app.telemetry import RequestContextMiddleware, configure_logging, metrics_response
 
 settings = get_settings()
@@ -24,6 +25,7 @@ MIGRATIONS = Path(__file__).resolve().parent.parent / "db" / "migrations"
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    validate_settings(settings)  # refuse to start with a broken configuration (§25.1)
     await open_pool()
     init_graph(await open_checkpointer())  # conversation memory in Postgres
     try:
@@ -45,7 +47,9 @@ def create_app(*, with_db: bool = True) -> FastAPI:
     # CORS so CORS wraps it (the last added middleware is the outermost): a 400 for a malformed key header still
     # carries CORS headers the panel can read.
     app.add_middleware(CredentialsMiddleware)
-    # request id, latency and status metrics (§25.1): outside the credentials check, so its 400s are counted too
+    # size limits and security headers; then request id, latency and status metrics (§25.1), outside the others so
+    # their 400s and 413s are counted and carry a request id too
+    app.add_middleware(HardeningMiddleware, hsts=settings.deployment == "hosted")
     app.add_middleware(RequestContextMiddleware)
 
     # Only the extension may call us from a browser context. Until the extension ID is
