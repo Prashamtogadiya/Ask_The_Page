@@ -26,6 +26,7 @@ private happens.
 | **Prompt-injection defenses** | Measured with a red-team suite; an injection scanner, an output guard, SSRF-safe link reading (see [Security](#security)) |
 | **Privacy controls** | Nothing is sent before you choose to use a page; a "Where your data goes" panel; "Forget this page"; traces masked before they leave the machine |
 | **A living background** | Optional animated themes drawn in ASCII on a canvas: sharks hunting schools of fish (the simulation and renderer of [ascii-sharks](https://github.com/stackedlol/ascii-sharks), MIT, running in this engine, with a sea of ours around them, drawn their way: caustic sunlight, rocks and seagrass, shadows, V-wakes, remoras, a passing manta or turtle; while you read, the sharks dive: they become soft blue shadows of their real shapes and move to the free part of the panel), and four real kinds of glowing jelly (amber, or the blue-green of real deep-sea light). While you read, the messages sit on frosted glass: the scene behind them is blurred and faint, and fainter still right behind each line (every theme measured at WCAG AA in the worst frame; a Subtle / Balanced / Vivid choice); they react while the assistant thinks and ripple when an answer lands or wherever you click. The scene is drawn in a Web Worker (OffscreenCanvas), so the panel's thread stays free: ~10× less main-thread time. A switch turns it off; "reduce motion" gives a still frame |
+| **Your own keys and models** | Paste your own keys in the panel (Groq, Gemini, OpenRouter, OpenAI, Anthropic, Jina, Tavily): each is checked live with its provider, shown masked, and kept in the extension only, optionally encrypted with a password (PBKDF2 → AES-GCM). They travel to your backend in headers with each request and are used for that request only: never stored, logged or traced (tested with a planted key). Pick the model for each job (answers, helper, images, backup, search, reranking, web), with recommended defaults. A guided first run shows each provider's own steps to get a key |
 | **Built for free tiers** | Answer cache, Gemini fallback when Groq is rate-limited, an embedding fallback chain, quota tracking with live countdowns |
 
 ## Architecture
@@ -166,15 +167,20 @@ What runs in production:
 **You need:**
 - Python 3.12 with [uv](https://docs.astral.sh/uv/), Node 20+ with pnpm, and Chrome.
 - A Postgres database with pgvector: a free [Neon](https://neon.tech) project, or a local install.
-- Free API keys: [Groq](https://console.groq.com/keys), [Google AI Studio](https://aistudio.google.com/apikey),
-  [Jina](https://jina.ai/api-dashboard/).
+- An account with at least one AI provider. Free tiers: [Groq](https://console.groq.com/keys),
+  [Google AI Studio](https://aistudio.google.com/apikey), [OpenRouter](https://openrouter.ai/keys) (`:free` models).
+  Paid: [OpenAI](https://platform.openai.com/api-keys), [Anthropic](https://platform.claude.com/keys/api-keys).
+  For long pages, an embedding key too (Gemini, [Jina](https://jina.ai/api-dashboard/) or OpenAI).
 - Optional keys: [Tavily](https://app.tavily.com) for web search, [Langfuse](https://cloud.langfuse.com) for tracing.
+
+Provider keys can go in the panel (recommended: the first run walks you through it) or in `backend/.env` as this
+backend's own defaults. A key pasted in the panel always wins.
 
 ```bash
 # backend
 cd backend
 uv sync
-cp .env.example .env            # then fill in your keys, DATABASE_URL and a long random API_TOKEN
+cp .env.example .env            # then fill in DATABASE_URL and a long random API_TOKEN (provider keys: optional)
 uv run python scripts/db_setup.py   # creates the database if needed and enables pgvector
 uv run python scripts/migrate.py    # creates the tables
 uv run python scripts/smoke_test.py # optional: one small call to every service
@@ -192,7 +198,8 @@ Then load the extension:
 1. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and choose `extension/.output/chrome-mv3`.
 2. Click the toolbar icon, or press **Alt+Shift+A**, to open the side panel (change the shortcut at `chrome://extensions/shortcuts`).
 3. Paste your `API_TOKEN`.
-4. Press **Allow reading pages**.
+4. Choose your AI provider, follow its steps to get a key, and paste it (or skip, if `backend/.env` has keys).
+5. Press **Allow reading pages**.
 
 On Windows, start the backend with `run.py`. psycopg's async mode needs a selector event loop, and `run.py` sets one up.
 
