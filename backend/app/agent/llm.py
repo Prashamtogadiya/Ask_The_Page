@@ -59,6 +59,8 @@ def fallback_choice() -> ModelChoice | None:
     """The backup model for rate limits: the request's choice, else this installation's (backend/.env), if its
     provider has a key and it isn't the answer model itself. Whether it is used at all: fallback_available()."""
     creds = current()
+    if "fallback" in creds.models and creds.models["fallback"] is None:
+        return None  # the user turned the backup off
     choice = creds.models.get("fallback") or ModelChoice("gemini", get_settings().fallback_model)
     if not creds.has_key(choice.provider) or choice == creds.model("answer"):
         return None

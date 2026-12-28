@@ -10,7 +10,7 @@ from app import observability
 from app.agent.graph import init_graph
 from app.api import chat, keys, pages
 from app.config import get_settings
-from app.credentials import HEADER_NAMES, CredentialsMiddleware
+from app.credentials import HEADER_NAMES, ROLES, Credentials, CredentialsMiddleware
 from app.db import close_pool, open_checkpointer, open_pool
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -57,6 +57,8 @@ def create_app(*, with_db: bool = True) -> FastAPI:
             "version": app.version,
             "configured": settings.configured(),  # this installation's own keys (backend/.env)
             "accepts_user_keys": True,  # the panel may send the user's keys and model choices with each request
+            # which jobs this installation can do with its own keys and defaults (no keys from the panel)
+            "installation_roles": {r: Credentials().usable(r) is not None for r in ROLES},
             "models": {
                 "answer": settings.answer_model,
                 "small": settings.small_model,

@@ -285,6 +285,8 @@ def chain() -> list[str]:
     """Embedding models to try, in order. The user's choice first, then the other models their keys allow;
     without a choice, this installation's chain. Only models whose provider has a key."""
     creds = current()
+    if "embed" in creds.models and creds.models["embed"] is None:
+        return []  # the user turned embeddings off: keyword search only
     chosen = creds.models.get("embed")
     if chosen is not None:
         order = [chosen.model, *[m for m in REGISTRY if m != chosen.model]]

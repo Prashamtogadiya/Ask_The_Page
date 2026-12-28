@@ -382,3 +382,29 @@ def test_provider_error_messages_name_the_provider():
     e = ProviderError("openrouter", "rate_limit", 429, 30.0, "answer")
     assert "OpenRouter" in e.message() and str(e) == "openrouter rate_limit (HTTP 429)"
     hash(e)  # exceptions must stay hashable
+
+
+def test_optional_roles_can_be_turned_off_but_required_ones_cannot(client, auth):
+    c = parse_headers({"X-Model-Web": "off", "X-Model-Embed": "OFF", "X-Model-Fallback": "off"})
+    with use(c):
+        assert current().model("web") is None and current().usable("web") is None
+        assert current().usable("embed") is None and not llm_module.fallback_available()
+        from app.ingestion.embed import chain
+
+        assert chain() == []
+    for role in ("Answer", "Helper"):
+        with pytest.raises(CredentialsError):
+            parse_headers({f"X-Model-{role}": "off"})
+    # embeddings off: a long page is offered keyword search only, like a missing key
+    est = client.post("/v1/pages/check", json=big_page(), headers={**auth, "X-Model-Embed": "off"}).json()["estimate"]
+    assert est["planned_model"] is None and est["no_embed_key"] is True
+
+
+def test_health_says_which_jobs_this_installation_can_do(client, monkeypatch):
+    from app.config import get_settings
+
+    roles = client.get("/v1/health").json()["installation_roles"]
+    assert roles["answer"] is True and roles["helper"] is True  # conftest's fake installation Groq key
+    monkeypatch.setattr(get_settings(), "groq_api_key", None)
+    roles = client.get("/v1/health").json()["installation_roles"]
+    assert roles["answer"] is False and roles["helper"] is False  # → the panel shows first-run setup

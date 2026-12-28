@@ -3,6 +3,8 @@
 The side panel sends, with each request that needs them:
     X-Provider-Key-<Provider>: <key>            e.g. X-Provider-Key-Groq: gsk_…
     X-Model-<Role>: <provider>:<model id>       e.g. X-Model-Answer: groq:openai/gpt-oss-120b
+    X-Model-<Role>: off                         an optional role the user turned off (vision, fallback, embed,
+                                                rerank, web): this installation's default is not used either
 
 `CredentialsMiddleware` reads them into a context variable for the duration of the request (streamed answers
 included: the response body is sent inside the same `await`, and LangGraph's tasks copy the context). Nothing
@@ -43,6 +45,7 @@ ROLE_PROVIDERS: dict[str, tuple[str, ...]] = {
     "web": ("tavily",),
 }
 ROLES = tuple(ROLE_PROVIDERS)
+REQUIRED_ROLES = ("answer", "helper")
 
 KEY_HEADER = "x-provider-key-"
 MODEL_HEADER = "x-model-"
@@ -114,7 +117,7 @@ class Credentials:
     """Keys and model choices for one request. repr/str never show a key."""
 
     keys: Mapping[str, SecretStr] = field(default_factory=dict)  # from the request only
-    models: Mapping[str, ModelChoice] = field(default_factory=dict)  # from the request only
+    models: Mapping[str, ModelChoice | None] = field(default_factory=dict)  # from the request; None = turned off
 
     def __repr__(self) -> str:
         return f"Credentials(keys={sorted(self.keys)}, models={ {r: str(m) for r, m in self.models.items()} })"
@@ -144,7 +147,9 @@ class Credentials:
 
     def model(self, role: str) -> ModelChoice | None:
         """The request's choice for a role, else this installation's default (None: the role is off)."""
-        return self.models.get(role) or installation_model(role)
+        if role in self.models:
+            return self.models[role]
+        return installation_model(role)
 
     def usable(self, role: str) -> ModelChoice | None:
         """The role's model if its provider has a key; None otherwise (optional roles then switch off)."""
@@ -155,7 +160,7 @@ class Credentials:
 def parse_headers(headers: Mapping[str, str]) -> Credentials:
     """Read X-Provider-Key-* and X-Model-* headers (names case-insensitive). Raises CredentialsError."""
     keys: dict[str, SecretStr] = {}
-    models: dict[str, ModelChoice] = {}
+    models: dict[str, ModelChoice | None] = {}
     for raw_name, raw_value in headers.items():
         name = raw_name.lower()
         if name.startswith(KEY_HEADER):
@@ -172,8 +177,13 @@ def parse_headers(headers: Mapping[str, str]) -> Credentials:
             role = name.removeprefix(MODEL_HEADER)
             if role not in ROLE_PROVIDERS:
                 raise CredentialsError(f"unknown role in {raw_name}")
-            if raw_value.strip():
-                models[role] = ModelChoice.parse(raw_value, role)
+            value = raw_value.strip()
+            if value.lower() == "off":
+                if role in REQUIRED_ROLES:
+                    raise CredentialsError(f"{role} can't be turned off")
+                models[role] = None
+            elif value:
+                models[role] = ModelChoice.parse(value, role)
     return Credentials(keys=keys, models=models)
 
 
