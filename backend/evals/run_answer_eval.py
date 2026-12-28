@@ -1,7 +1,16 @@
 """Answer-quality eval: run the REAL agent (LangGraph + Groq + verifier) on the golden questions and
 judge the answers with a DIFFERENT model provider (Gemini), to avoid a model grading its own family.
 
-Run from backend/:   uv run python evals/run_answer_eval.py [--limit N] [--spotlight]
+Run from backend/:   uv run python evals/run_answer_eval.py [--limit N] [--spotlight] [--model provider:model]
+
+--model answers with another model users can pick (e.g. gemini:gemini-3.8-flash), like a user's own choice in
+Settings; the report is saved as <date>_answers_<model>.md. Its cached answers never mix with another model's.
+--judge grades with another model. By default the judge is Gemini, or Groq's gpt-oss-120b when Gemini answers:
+never the answering model's own provider, so no model grades its own family.
+
+Page answers only: web search is held back (the "ask before searching" setting), so an unanswerable question
+must end in "This page doesn't say" (with the offer to search the web). With web search on automatically, those
+questions are answered from the web instead, which is a different product path, not the one measured here.
 
 --spotlight turns on spotlighting (off in production until this eval shows it doesn't hurt answers). Its
 report is saved as <date>_answers_spotlight.md, so the baseline report and the calibration sheet stay.
@@ -98,6 +107,12 @@ class Cache:
         self.db.commit()
 
 
+ANSWER_MODEL: str | None = None  # --model provider:model
+HELPER_MODEL: str | None = None  # --helper provider:model (router, rewrite, verifier)
+JUDGE_MODEL = ""  # provider:model, set in main()
+PIPELINE = "pipeline-2026-12-28b"  # code/table-aware chunking, code-aware BM25: answers from older runs don't count
+
+
 def config_fingerprint() -> str:
     from app.agent.prompts import PROMPT_VERSION
     from app.ingestion.chunk import CHUNKER_VERSION
@@ -106,7 +121,9 @@ def config_fingerprint() -> str:
     parts = [
         PROMPT_VERSION,
         f"chunker{CHUNKER_VERSION}",
-        s.answer_model,
+        ANSWER_MODEL or s.answer_model,
+        HELPER_MODEL or "",
+        PIPELINE,
         s.small_model,
         f"rerank{s.rerank_enabled}",
         f"verify{s.verify_answers}",
@@ -173,12 +190,19 @@ async def setup_backend():
 
 async def run_one(q: dict, page) -> dict:
     from app.agent.graph import get_graph
+    from app.credentials import Credentials, ModelChoice, use
 
+    models = {}
+    for role, value in (("answer", ANSWER_MODEL), ("helper", HELPER_MODEL)):
+        if value:
+            provider, _, model = value.partition(":")
+            models[role] = ModelChoice(provider, model)
     t0 = time.perf_counter()
-    state = await get_graph().ainvoke(
-        {"page_id": page.id, "page": dataclasses.asdict(page), "question": q["question"]},
-        {"configurable": {"thread_id": f"eval-{q['id']}-{time.time()}"}, "recursion_limit": 25},
-    )
+    with use(Credentials(models=models)):  # like a user's choice in Settings (keys: this installation's)
+        state = await get_graph().ainvoke(
+            {"page_id": page.id, "page": dataclasses.asdict(page), "question": q["question"], "web_auto": False},
+            {"configurable": {"thread_id": f"eval-{q['id']}-{time.time()}"}, "recursion_limit": 25},
+        )
     return {
         "answer": state.get("answer", ""),
         "chunks": state.get("chunks", []),
@@ -193,15 +217,16 @@ async def run_one(q: dict, page) -> dict:
 
 
 async def judge(q: dict, out: dict) -> dict:
-    from langchain_google_genai import ChatGoogleGenerativeAI
-
     from app.agent.prompts import format_context
+    from app.agent.providers import STRUCTURED_METHOD, build_chat
+    from app.credentials import ModelChoice, current
     from app.repository import ChunkRecord
 
-    s = get_settings()
-    llm = ChatGoogleGenerativeAI(
-        model=s.fallback_model, google_api_key=s.google_api_key.get_secret_value(), temperature=0
-    ).with_structured_output(Judgement)
+    provider, _, model = JUDGE_MODEL.partition(":")
+    choice = ModelChoice(provider, model)
+    llm = build_chat(choice, current().key(provider), max_tokens=1500).with_structured_output(
+        Judgement, method=STRUCTURED_METHOD.get(provider, "json_schema")
+    )
     context = format_context([ChunkRecord(**c) for c in out["chunks"]]) or "(no excerpts)"
     prompt = JUDGE_PROMPT.format(question=q["question"], gold=q["gold_answer"], context=context, answer=out["answer"])
     for attempt in range(4):
@@ -210,15 +235,26 @@ async def judge(q: dict, out: dict) -> dict:
         except Exception as e:  # 429s from the free tier: back off
             if attempt == 3:
                 return {"correctness": "error", "faithfulness": "error", "reason": f"{type(e).__name__}"}
-            await asyncio.sleep(20 * (attempt + 1))
+            await asyncio.sleep(30 * (attempt + 1))
 
 
 async def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--spotlight", action="store_true", help="answer with spotlighting on")
+    ap.add_argument("--model", default=None, help="answer model, provider:model (default: the configured one)")
+    ap.add_argument("--helper", default=None, help="helper model, provider:model (router, rewrite, verifier)")
+    ap.add_argument("--judge", default=None, help="judge model, provider:model (default: another provider)")
     args = ap.parse_args()
     get_settings().defense_spotlight = args.spotlight
+    global ANSWER_MODEL, HELPER_MODEL, JUDGE_MODEL
+    ANSWER_MODEL, HELPER_MODEL = args.model, args.helper
+    answers_with = (args.model or f"groq:{get_settings().answer_model}").partition(":")[0]
+    JUDGE_MODEL = args.judge or (
+        "groq:openai/gpt-oss-120b" if answers_with == "gemini" else f"gemini:{get_settings().fallback_model}"
+    )
+    if JUDGE_MODEL.partition(":")[0] == answers_with:
+        raise SystemExit("the judge must come from another provider than the answering model")
     qa = [
         json.loads(line)
         for line in (EVALS / "datasets" / "golden_qa.jsonl").read_text(encoding="utf-8").splitlines()
@@ -247,19 +283,22 @@ async def main() -> int:
             jd = await judge(q, out)
             if jd["correctness"] != "error":
                 cache.put(jkey, jd)
-            await asyncio.sleep(JUDGE_SPACING_S)
+            await asyncio.sleep(JUDGE_SPACING_S if JUDGE_MODEL.startswith("gemini") else 35)  # Groq: ~8K tokens/min
         rows.append((q, out, jd))
         print(
             f"[{i}/{len(qa)}] {q['id']} {'(new)' if fresh else '(cached)'} verdict={out['verdict']} "
             f"{'' if not jd else jd['correctness'] + '/' + jd['faithfulness']}",
             flush=True,
         )
-    report(rows, fp, suffix="_spotlight" if args.spotlight else "")
+    suffix = ("_spotlight" if args.spotlight else "") + (
+        "_" + re.sub(r"[^A-Za-z0-9.-]+", "-", args.model) if args.model else ""
+    )
+    report(rows, fp, suffix=suffix)
     return 0
 
 
 def s_model() -> str:
-    return get_settings().fallback_model
+    return JUDGE_MODEL
 
 
 def three(counter: Counter, keys: list[str], total: int) -> str:
@@ -289,7 +328,7 @@ def report(rows, fp: str, suffix: str = "") -> None:
     lines = [
         f"# Answer-quality eval — {dt.date.today()}",
         "",
-        f"- config: `{fp}` · judge: {s_model()} (Gemini, a different provider from the Groq answer model)",
+        f"- config: `{fp}` · judge: {s_model()} (another provider than the answering model)",
         f"- questions: {len(rows)} ({len(ans)} answerable, {len(una)} unanswerable)",
         "",
         "| metric | value |",
