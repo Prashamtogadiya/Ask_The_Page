@@ -35,7 +35,8 @@ from app.agent.graph import (
 )
 from app.agent.llm import chunk_text
 from app.agent.prompts import PROMPT_VERSION
-from app.api.deps import verify_token
+from app.agent.providers import ProviderError
+from app.api.deps import provider_error_body, verify_token
 from app.config import get_settings
 from app.ingestion.embed import QuotaExhaustedError
 from app.repository import get_repository
@@ -184,10 +185,15 @@ async def _run_graph(
                     elif isinstance(update, dict):
                         this_run.update({k: v for k, v in update.items() if k != "messages"})
     except RateLimitedError as e:
-        yield _error("rate_limited", "Groq's free usage limit is reached.", retry_after_s=e.retry_after)
+        err = ProviderError(e.provider, "rate_limit", 429, e.retry_after, "answer")
+        yield _error("rate_limited", err.message(), retry_after_s=e.retry_after, provider=e.provider)
         return
-    except RequestTooLargeError:
-        yield _error("too_large", "That's too much for the free model at once. Try fewer images, or a new chat.")
+    except RequestTooLargeError as e:
+        yield _error("too_large", ProviderError(e.provider, "too_large").message(), provider=e.provider)
+        return
+    except ProviderError as e:  # a missing or rejected key, no credit, an unknown model…: say which and how to fix
+        body = provider_error_body(e)
+        yield _error(body.pop("code"), body.pop("message"), **body)
         return
     except QuotaExhaustedError as e:
         yield _error("embedding_quota", str(e))

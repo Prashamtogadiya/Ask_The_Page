@@ -12,6 +12,7 @@ import re
 
 from app.agent.prompts import PROMPT_VERSION
 from app.config import get_settings
+from app.credentials import current
 from app.ingestion.chunk import CHUNKER_VERSION
 from app.repository import PageRecord
 
@@ -25,14 +26,15 @@ def normalize_question(q: str) -> str:
 
 def cache_key(page: PageRecord, question: str) -> str:
     s = get_settings()
+    creds = current()
     parts = [
         page.content_hash,
         normalize_question(question),
-        s.answer_model,
+        str(creds.model("answer")),  # provider:model (the user's choice, or this installation's default)
         PROMPT_VERSION,
         f"chunker{CHUNKER_VERSION}",
         f"budget{s.context_budget_tokens}",
-        f"rerank{s.rerank_enabled}",
+        f"rerank{creds.usable('rerank')}",
         f"defenses:{s.defense_prompt}{s.defense_spotlight}{s.defense_guard}{s.defense_output}",
     ]
     return hashlib.sha256("|".join(parts).encode()).hexdigest()
@@ -46,8 +48,13 @@ def cacheable(state: dict) -> bool:
         and not _ABSTAIN.search(answer)
         and not state.get("web_results")
         and state.get("verdict") in ("supported", "skipped")
-        and state.get("model") == get_settings().answer_model  # don't pin a fallback-model answer for a week
+        and state.get("model") == _answer_model_id()  # don't pin a fallback-model answer for a week
     )
+
+
+def _answer_model_id() -> str | None:
+    choice = current().model("answer")
+    return choice.model if choice else None
 
 
 def entry(state: dict) -> dict:

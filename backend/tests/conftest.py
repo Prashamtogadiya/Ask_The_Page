@@ -98,7 +98,15 @@ def isolated_backend(monkeypatch):
     monkeypatch.setattr(scanner_module, "scan_impl", scanner_unavailable)
     import app.agent.graph as graph_module
 
-    monkeypatch.setattr(graph_module, "_groq_skip_until", 0.0)  # no Groq rate-limit memory between tests
+    monkeypatch.setattr(graph_module, "_skip_until", {})  # no rate-limit memory between tests
+    # Hermetic keys: every provider has a fake installation key, so tests never depend on (or use) backend/.env.
+    # Nothing reaches a provider: models, embedder, scanner, reranker and search are all faked.
+    from pydantic import SecretStr
+
+    for attr in ("groq_api_key", "google_api_key", "jina_api_key", "tavily_api_key"):
+        monkeypatch.setattr(get_settings(), attr, SecretStr(f"test-{attr.replace('_', '-')}-0000"))
+    for attr in ("openai_api_key", "anthropic_api_key", "openrouter_api_key"):
+        monkeypatch.setattr(get_settings(), attr, None, raising=False)
     yield repo, emb
     set_repository(None)
     set_embedder(None)
@@ -134,7 +142,7 @@ def fake_llm(monkeypatch):
 
     calls = Spy()
 
-    def factory(model=None):
+    def factory(model=None, *_a):
         text = calls.answers.pop(0) if calls.answers else calls.answer
         fake = GenericFakeChatModel(messages=iter([AIMessage(content=text)]))
         orig = fake.astream

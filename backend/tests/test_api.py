@@ -365,7 +365,7 @@ def test_groq_limit_falls_back_to_gemini(client, auth, monkeypatch):
     # Groq said "retry in 1565 s": the next question goes straight to the fallback, without asking Groq
     import app.agent.graph as graph_module
 
-    assert graph_module.groq_skip_remaining() > 1500
+    assert graph_module.answer_skip_remaining() > 1500
     groq_calls = {"n": 0}
 
     class CountingGroq:

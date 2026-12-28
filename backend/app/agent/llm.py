@@ -1,8 +1,10 @@
 """Model factory + small-model helpers (router, follow-up rewrite, answer verifier).
 
-All model IDs come from settings. Tests swap `chat_model_factory` and the helper functions.
-The small model (gpt-oss-20b) has its own Groq quota (100 requests/day), so helpers are only
-called when rules can't decide.
+Models are asked for by role ("answer", "helper", "vision", "fallback"); the provider, model and key come from
+the request's credentials (the user's own, PROJECT_PLAN.md §24.2) or this installation's defaults. Tests swap
+`chat_model_factory` / `fallback_model_factory` (called with a ModelChoice) and the helper functions.
+The helper model often has a small free quota (Groq: 100 requests/day), so helpers are only called when rules
+can't decide.
 """
 
 import json
@@ -10,66 +12,71 @@ import logging
 from collections.abc import Callable
 from typing import Literal
 
-import groq
 from langchain_core.exceptions import OutputParserException
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
-from langchain_google_genai import ChatGoogleGenerativeAI  # imported at startup: ~1.5 s on first use (week 5)
-from langchain_groq import ChatGroq
 from pydantic import BaseModel, Field
 
+from app.agent.providers import STRUCTURED_METHOD, ProviderError, build_chat, classify
 from app.config import get_settings
+from app.credentials import ModelChoice, current
 
 log = logging.getLogger("askthepage.llm")
 
 
-def _groq_chat(model: str | None = None, max_tokens: int | None = None) -> BaseChatModel:
-    s = get_settings()
-    extra = {}
-    if (model or s.answer_model) == s.vision_model:
-        # Qwen thinks out loud in the answer text unless told otherwise; gpt-oss rejects this parameter
-        extra["reasoning_format"] = "hidden"
-    return ChatGroq(
-        model=model or s.answer_model,
-        api_key=s.groq_api_key.get_secret_value() if s.groq_api_key else None,
-        reasoning_effort="low",  # reasoning tokens count toward the 8K tokens/minute budget
-        max_tokens=max_tokens or s.max_output_tokens,
-        max_retries=0,  # 429s are handled by the caller, which tells the user it is waiting
-        timeout=60,
-        **extra,
-    )
+def role_choice(role: str) -> ModelChoice:
+    """The provider + model for a role in this request. Raises ProviderError(missing_key) when the role has no
+    model or its provider has no key, so the panel can say which key to add."""
+    creds = current()
+    choice = creds.model(role)
+    if choice is None:
+        raise ProviderError("groq", "missing_key", role=role)
+    if not creds.has_key(choice.provider):
+        raise ProviderError(choice.provider, "missing_key", role=role)
+    return choice
 
 
-# Swappable for tests: app.agent.llm.chat_model_factory = lambda model=None: FakeModel(...)
-chat_model_factory: Callable[..., BaseChatModel] = _groq_chat
+def _build(choice: ModelChoice, max_tokens: int | None = None) -> BaseChatModel:
+    key = current().key(choice.provider)
+    if not key:
+        raise ProviderError(choice.provider, "missing_key")
+    return build_chat(choice, key, max_tokens=max_tokens or get_settings().max_output_tokens)
 
 
-def get_chat_model(model: str | None = None) -> BaseChatModel:
-    return chat_model_factory(model)
+# Swappable for tests: app.agent.llm.chat_model_factory = lambda choice=None, *a: FakeModel(...)
+chat_model_factory: Callable[..., BaseChatModel] = _build
 
 
-def _gemini_chat(model: str | None = None) -> BaseChatModel:
-    s = get_settings()
-    return ChatGoogleGenerativeAI(
-        model=model or s.fallback_model,
-        google_api_key=s.google_api_key.get_secret_value() if s.google_api_key else None,
-        max_output_tokens=s.max_output_tokens,
-        max_retries=0,
-        timeout=60,
-    )
+def get_chat_model(role: str = "answer") -> BaseChatModel:
+    return chat_model_factory(role_choice(role))
 
 
 # Swappable for tests, like chat_model_factory.
-fallback_model_factory: Callable[..., BaseChatModel] = _gemini_chat
+fallback_model_factory: Callable[..., BaseChatModel] = _build
+
+
+def fallback_choice() -> ModelChoice | None:
+    """The backup model for rate limits: the request's choice, else this installation's (backend/.env), if its
+    provider has a key and it isn't the answer model itself. Whether it is used at all: fallback_available()."""
+    creds = current()
+    choice = creds.models.get("fallback") or ModelChoice("gemini", get_settings().fallback_model)
+    if not creds.has_key(choice.provider) or choice == creds.model("answer"):
+        return None
+    return choice
 
 
 def fallback_available() -> bool:
-    s = get_settings()
-    return s.fallback_enabled and bool(s.google_api_key and s.google_api_key.get_secret_value())
+    """On when the user chose a backup model, or this installation enables its own (fallback_enabled)."""
+    if "fallback" not in current().models and not get_settings().fallback_enabled:
+        return False
+    return fallback_choice() is not None
 
 
 def get_fallback_model() -> BaseChatModel:
-    return fallback_model_factory()
+    choice = fallback_choice()
+    if choice is None:
+        raise ProviderError("gemini", "missing_key", role="fallback")
+    return fallback_model_factory(choice)
 
 
 def chunk_text(content) -> str:
@@ -94,10 +101,11 @@ def add_usage(total: dict, chunk_usage: dict | None) -> dict:
     return total
 
 
-def _small() -> BaseChatModel:
+def _small() -> tuple[BaseChatModel, ModelChoice]:
     # Hidden reasoning tokens count toward max_tokens; with ~3K tokens of excerpts the verifier's JSON
     # was sometimes cut off at 1,000 (OutputParserException, seen week 3). 2,048 fits Groq's 8K/min.
-    return _groq_chat(get_settings().small_model, max_tokens=2048)
+    choice = role_choice("helper")
+    return chat_model_factory(choice, 2048), choice
 
 
 def salvage(schema: type[BaseModel], text: str) -> BaseModel | None:
@@ -116,17 +124,24 @@ def salvage(schema: type[BaseModel], text: str) -> BaseModel | None:
 
 
 async def _structured(schema: type[BaseModel], messages: list[BaseMessage]):
-    """Structured output from the small model: salvage schema-echo replies, retry once on a bad parse."""
-    llm = _small().with_structured_output(schema, method="json_schema", include_raw=True)
+    """Structured output from the helper model: salvage schema-echo replies, retry once on a bad parse."""
+    model, choice = _small()
+    method = STRUCTURED_METHOD.get(choice.provider, "json_schema")
+    llm = model.with_structured_output(schema, method=method, include_raw=True)
     for attempt in range(2):
         try:
             out = await llm.ainvoke(messages)
-        except groq.BadRequestError as e:
+        except Exception as e:
+            err = classify(e, choice.provider, "helper")
+            if err is None:
+                raise
+            if err.kind != "bad_request":
+                raise err from e
             # Groq validates the JSON against the schema server-side and sometimes rejects a generation
             # (intermittent 400, seen week 4); retry once, but never for other bad requests.
             if attempt == 1 or ("json_validate_failed" not in str(e) and "failed_generation" not in str(e)):
-                raise
-            log.warning("Groq rejected the generated JSON (%s); retrying once", str(e)[:120])
+                raise err from e
+            log.warning("%s rejected the generated JSON; retrying once", choice.provider)
             continue
         if out["parsed"] is not None:
             return out["parsed"]
@@ -134,7 +149,7 @@ async def _structured(schema: type[BaseModel], messages: list[BaseMessage]):
             log.info("recovered %s from a schema-echo reply", schema.__name__)
             return fixed
         log.warning("structured output unparsable (%s)", str(out.get("parsing_error"))[:120])
-    raise OutputParserException(f"could not get a valid {schema.__name__} from the small model")
+    raise OutputParserException(f"could not get a valid {schema.__name__} from the helper model")
 
 
 def _history_text(history: list[BaseMessage], max_chars: int = 1500, last: int | None = 4) -> str:
@@ -196,7 +211,14 @@ async def summarize_history(previous: str, turns: list[BaseMessage]) -> str:
             f"New turns:\n{_history_text(turns, max_chars=6000, last=None)}\n\nWrite the merged summary."
         ),
     ]
-    out = await _small().ainvoke(msgs)
+    model, choice = _small()
+    try:
+        out = await model.ainvoke(msgs)
+    except Exception as e:
+        err = classify(e, choice.provider, "helper")
+        if err is None:
+            raise
+        raise err from e
     text = chunk_text(out.content).strip()
     if not text:
         raise ValueError("the summary came back empty")

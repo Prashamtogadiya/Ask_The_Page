@@ -17,6 +17,11 @@ class Settings(BaseSettings):
     google_api_key: SecretStr | None = None
     jina_api_key: SecretStr | None = None
     tavily_api_key: SecretStr | None = None
+    # Optional: providers the panel can also use with the user's own keys (PROJECT_PLAN.md §24). Keys pasted in the
+    # panel always win; these are only the defaults of whoever runs this backend.
+    openai_api_key: SecretStr | None = None
+    anthropic_api_key: SecretStr | None = None
+    openrouter_api_key: SecretStr | None = None
     langfuse_public_key: str | None = None
     langfuse_secret_key: SecretStr | None = None
     langfuse_base_url: str = "https://cloud.langfuse.com"

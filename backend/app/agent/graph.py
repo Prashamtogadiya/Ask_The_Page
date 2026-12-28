@@ -24,7 +24,6 @@ import time
 from dataclasses import asdict
 from typing import Annotated, Any, TypedDict
 
-import groq
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.config import get_stream_writer
@@ -43,11 +42,13 @@ from app.agent.prompts import (
     format_context,
     format_web_results,
 )
+from app.agent.providers import PROVIDER_NAMES, classify
 from app.config import get_settings
+from app.credentials import ModelChoice, current
 from app.ingestion.chunk import chunk_markdown
 from app.repository import ChunkRecord, PageRecord
 from app.retrieval.context import bm25_rank, budget_fill, build_context
-from app.retrieval.rerank import rerank
+from app.retrieval.rerank import rerank, rerank_available
 from app.security.guards import output_guard, scrub
 from app.tools import fetch_link as fetch_module
 from app.tools.fetch_link import FetchError, check_public, first_url
@@ -59,13 +60,23 @@ MAX_RATE_LIMIT_WAITS = 2
 MAX_WAIT_S = 65.0
 QUICK_WAIT_S = 10.0  # Groq asks to wait longer than this → answer with the fallback model instead
 MAX_SKIP_S = 3600.0
-# While Groq has told us to wait, skip it and go straight to the fallback: asking again only to hear
-# "429, retry in 849 s" cost every question a round trip (week 5). Per process; the answer model only.
-_groq_skip_until = 0.0
+# While a model has told us to wait, skip it and go straight to the fallback: asking again only to hear
+# "429, retry in 849 s" cost every question a round trip (week 5). Per process, per model and key (each has its
+# own quota); only the answer role's waits are remembered.
+_skip_until: dict[str, float] = {}
 
 
-def groq_skip_remaining() -> float:
-    return max(0.0, _groq_skip_until - time.monotonic())
+def _skip_key(choice: ModelChoice) -> str:
+    return f"{choice}#{current().fingerprint(choice.provider)}"
+
+
+def answer_skip_remaining() -> float:
+    """Seconds the answer model (for this request's key) is still being skipped."""
+    try:
+        choice = llm_helpers.role_choice("answer")
+    except Exception:
+        return 0.0
+    return max(0.0, _skip_until.get(_skip_key(choice), 0.0) - time.monotonic())
 
 
 # Images sent with a question, by thread id, for the duration of that run only. Kept out of the graph state on
@@ -88,14 +99,18 @@ def _attached(config: RunnableConfig) -> list[str]:
 
 
 class RateLimitedError(RuntimeError):
-    def __init__(self, retry_after: float) -> None:
-        super().__init__(f"Groq rate limit; retry after {retry_after:.0f}s")
-        self.retry_after = retry_after
+    def __init__(self, retry_after: float, provider: str = "groq") -> None:
+        super().__init__(f"{provider} rate limit; retry after {retry_after:.0f}s")
+        self.retry_after, self.provider = retry_after, provider
 
 
 class RequestTooLargeError(RuntimeError):
-    """Groq refused the request as too large for the model's per-minute token limit (HTTP 413), e.g. a question
-    with three images and a long conversation, and no fallback model could answer it instead."""
+    """The provider refused the request as too large for the model's per-minute token limit (Groq: HTTP 413), e.g.
+    a question with three images and a long conversation, and no fallback model could answer it instead."""
+
+    def __init__(self, message: str = "", provider: str = "groq") -> None:
+        super().__init__(message)
+        self.provider = provider
 
 
 class AgentState(TypedDict, total=False):
@@ -201,63 +216,74 @@ async def _consume(model, messages, config: RunnableConfig) -> tuple[str, dict]:
     return text, usage
 
 
-async def _stream_llm(
-    model, messages, config: RunnableConfig, node: str, model_name: str | None = None
-) -> tuple[str, dict, str]:
-    """Stream one answer (tokens reach the client via the graph's 'messages' stream) → (text, usage, model).
-    A Groq 429 before any token: a short wait is waited out; a longer one (or a repeat) switches to the
-    fallback model (Gemini) so the user isn't stuck; without a fallback, wait (bounded) or give up.
-    model_name: the Groq model behind `model` (default: the answer model). Only the answer model's waits are
-    remembered: each Groq model has its own quota, so the vision model being limited says nothing about it."""
-    global _groq_skip_until
-    s = get_settings()
-    name = model_name or s.answer_model
-    remember = name == s.answer_model
-    if remember and groq_skip_remaining() > 0 and llm_helpers.fallback_available():
-        return await _stream_fallback(messages, config, node, groq_skip_remaining(), None)
+def _name(choice: ModelChoice) -> str:
+    return PROVIDER_NAMES.get(choice.provider, choice.provider)
+
+
+async def _stream_llm(role: str, messages, config: RunnableConfig, node: str) -> tuple[str, dict, str]:
+    """Stream one answer from the role's model (tokens reach the client via the graph's 'messages' stream) →
+    (text, usage, model id). A 429 before any token: a short wait is waited out; a longer one (or a repeat) switches
+    to the fallback model so the user isn't stuck; without a fallback, wait (bounded) or give up. Works the same for
+    every provider (errors are read by providers.classify). Only the answer role's waits are remembered: each model
+    has its own quota, so the vision model being limited says nothing about the answer model."""
+    choice = llm_helpers.role_choice(role)
+    model = llm_helpers.chat_model_factory(choice)
+    remember = role == "answer"
+    skip_key = _skip_key(choice)
+    if remember and answer_skip_remaining() > 0 and llm_helpers.fallback_available():
+        return await _stream_fallback(messages, config, node, choice, answer_skip_remaining(), None)
     for attempt in range(MAX_RATE_LIMIT_WAITS + 1):
         try:
             text, usage = await _consume(model, messages, config)
-            return text, usage, name
-        except groq.APIStatusError as e:
-            if e.status_code == 413:  # too large for the per-minute limit at any time: waiting can't help
-                if llm_helpers.fallback_available():
-                    return await _stream_fallback(messages, config, node, 0.0, e, too_large=True)
-                raise RequestTooLargeError(str(e)[:200]) from e
-            if not isinstance(e, groq.RateLimitError):
+            return text, usage, choice.model
+        except Exception as e:
+            err = classify(e, choice.provider, role)
+            if err is None:
                 raise
-            header = e.response.headers.get("retry-after") if e.response is not None else None
-            wait = float(header) if header else 10.0
+            if err.kind == "too_large":  # too large for the per-minute limit at any time: waiting can't help
+                if llm_helpers.fallback_available():
+                    return await _stream_fallback(messages, config, node, choice, 0.0, e, too_large=True)
+                raise RequestTooLargeError(str(err), choice.provider) from e
+            if err.kind != "rate_limit":
+                raise err from e
+            wait = err.retry_after if err.retry_after is not None else 10.0
             last = attempt == MAX_RATE_LIMIT_WAITS
             if (wait > QUICK_WAIT_S or last) and llm_helpers.fallback_available():
                 if remember:
-                    _groq_skip_until = time.monotonic() + min(wait, MAX_SKIP_S)
-                return await _stream_fallback(messages, config, node, wait, e)
+                    _skip_until[skip_key] = time.monotonic() + min(wait, MAX_SKIP_S)
+                return await _stream_fallback(messages, config, node, choice, wait, e)
             if last or wait > MAX_WAIT_S:
-                raise RateLimitedError(wait) from e
-            _status("Groq's free per-minute limit reached. Retrying automatically", node, wait_s=wait)
+                raise RateLimitedError(wait, choice.provider) from e
+            _status(f"{_name(choice)}'s per-minute limit reached. Retrying automatically", node, wait_s=wait)
             await asyncio.sleep(wait + 0.5)
     raise RuntimeError("unreachable")
 
 
 async def _stream_fallback(
-    messages, config: RunnableConfig, node: str, groq_wait: float, cause: Exception | None, too_large: bool = False
+    messages,
+    config: RunnableConfig,
+    node: str,
+    primary: ModelChoice,
+    wait: float,
+    cause: Exception | None,
+    too_large: bool = False,
 ):
-    s = get_settings()
+    backup = llm_helpers.fallback_choice()
+    who = _name(backup) if backup and backup.provider != primary.provider else (backup.model if backup else "")
     if too_large:
-        log.warning("request too large for Groq's per-minute limit → answering with %s", s.fallback_model)
-        _status("Too much for Groq's free limit at once, so Gemini is answering instead", node)
+        log.warning("request too large for %s's per-minute limit → answering with %s", primary, backup)
+        _status(f"Too much for {_name(primary)}'s limit at once, so {who} is answering instead", node)
     else:
-        log.warning("Groq rate-limited (retry after %.0fs) → answering with %s", groq_wait, s.fallback_model)
-        _status("Groq's free limit is reached, so Gemini is answering instead", node)
+        log.warning("%s rate-limited (retry after %.0fs) → answering with %s", primary, wait, backup)
+        _status(f"{_name(primary)}'s limit is reached, so {who} is answering instead", node)
     try:
         text, usage = await _consume(llm_helpers.get_fallback_model(), messages, config)
-    except Exception as e:  # Gemini's own free limit, network…: report Groq's refusal, as before
+    except Exception as e:  # the fallback's own limit, network…: report the first refusal, as before
         log.warning("fallback model failed too (%s: %s)", type(e).__name__, str(e)[:200])
         if too_large:
-            raise RequestTooLargeError(str(cause)[:200]) from cause
-        raise RateLimitedError(groq_wait) from cause
-    return text, usage, s.fallback_model
+            raise RequestTooLargeError(str(cause)[:200], primary.provider) from cause
+        raise RateLimitedError(wait, primary.provider) from cause
+    return text, usage, backup.model if backup else get_settings().fallback_model
 
 
 def _host_of(url: str) -> str:
@@ -440,16 +466,13 @@ async def answer(state: AgentState, config: RunnableConfig) -> dict:
         question=state["question"],
         history=_memory(state),
     )
-    text, usage, model = await _stream_llm(
-        llm_helpers.get_chat_model(get_settings().answer_model), msgs, config, "answer"
-    )
+    text, usage, model = await _stream_llm("answer", msgs, config, "answer")
     return {"answer": text, "usage": usage, "model": model}
 
 
 async def vision_answer(state: AgentState, config: RunnableConfig) -> dict:
     """Answer from the attached images plus a few page excerpts, with the vision model. Not verified afterwards:
     the checker reads text only, so it would call every fact taken from a picture unsupported."""
-    s = get_settings()
     page = _page(state)
     images = _attached(config)
     if not images:  # can't happen through the API (the route needs them); keep the node safe anyway
@@ -463,9 +486,7 @@ async def vision_answer(state: AgentState, config: RunnableConfig) -> dict:
         image_urls=images,
         history=_memory(state),
     )
-    text, usage, model = await _stream_llm(
-        llm_helpers.get_chat_model(s.vision_model), msgs, config, "vision_answer", model_name=s.vision_model
-    )
+    text, usage, model = await _stream_llm("vision", msgs, config, "vision_answer")
     return {"answer": text, "usage": usage, "model": model, "verdict": "skipped"}
 
 
@@ -499,9 +520,7 @@ async def verify(state: AgentState) -> dict:
 async def direct_reply(state: AgentState, config: RunnableConfig) -> dict:
     page = _page(state)
     msgs = build_chitchat_messages(title=page.title, question=state["question"], history=_memory(state))
-    text, usage, model = await _stream_llm(
-        llm_helpers.get_chat_model(get_settings().answer_model), msgs, config, "direct_reply"
-    )
+    text, usage, model = await _stream_llm("answer", msgs, config, "direct_reply")
     return {"answer": text, "usage": usage, "model": model, "strategy": "none", "chunks": [], "verdict": "skipped"}
 
 
@@ -605,7 +624,7 @@ async def read_link(state: AgentState) -> dict:
         return {"web_results": [], "answer": text, "model": "", "usage": {}}
     chunks = [ChunkRecord(c.chunk_no, c.heading_path, c.content, c.token_count) for c in chunk_markdown(page.markdown)]
     ranked = bm25_rank(chunks, state["question"], k=20)
-    if get_settings().rerank_enabled and len(ranked) > 1:
+    if rerank_available() and len(ranked) > 1:
         ranked = await rerank(state["question"], ranked)
     chosen = sorted(
         budget_fill(ranked, get_settings().context_budget_tokens, chunks[0] if chunks else None),
@@ -630,9 +649,7 @@ async def answer_web(state: AgentState, config: RunnableConfig) -> dict:
     msgs = build_web_messages(
         question=state["question"], query=state["web_query"], results=results, history=_memory(state)
     )
-    text, usage, model = await _stream_llm(
-        llm_helpers.get_chat_model(get_settings().answer_model), msgs, config, "answer_web"
-    )
+    text, usage, model = await _stream_llm("answer", msgs, config, "answer_web")
     return {"answer": text, "usage": usage, "model": model}
 
 

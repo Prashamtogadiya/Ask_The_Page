@@ -74,7 +74,8 @@ class FakeVisionModel(GenericFakeChatModel):
         return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
 
 
-def fake_chat(model=None):
+def fake_chat(choice=None, *_a):
+    model = getattr(choice, "model", choice)  # the factory gets a ModelChoice (provider + model)
     if model == get_settings().vision_model:
         return FakeVisionModel(messages=iter([]))
     return GenericFakeChatModel(messages=iter([AIMessage(content=ANSWER)]))
@@ -104,6 +105,10 @@ def configure() -> None:
     s.extension_origin = None  # any chrome-extension:// origin (the test build's ID)
     for off in ("tracing_enabled", "rerank_enabled", "fallback_enabled", "web_search_enabled", "defense_guard"):
         setattr(s, off, False)
+    # fake installation keys: nothing reaches a provider (every model and the embedder are faked), but roles need
+    # a key to be "usable", and this server must not depend on (or use) a real backend/.env
+    for attr in ("groq_api_key", "google_api_key", "jina_api_key", "tavily_api_key"):
+        setattr(s, attr, SecretStr(f"e2e-{attr.replace('_', '-')}-0000"))
     set_repository(InMemoryRepository())
     set_embedder(BagOfWordsEmbedder())
     init_graph(InMemorySaver())
