@@ -253,6 +253,38 @@ def test_without_tavily_nothing_is_offered(client, auth, fake_llm, monkeypatch):
     assert any(d["type"] == "web_unavailable" for n, d in ev if n == "warning") and "approval_required" not in names(ev)
 
 
+def _warnings(ev):
+    return [d for n, d in ev if n == "warning" and d["type"] == "web_unavailable"]
+
+
+def test_without_a_tavily_key_the_note_names_the_key_to_add(client, auth, fake_llm, monkeypatch):
+    monkeypatch.setattr(get_settings(), "tavily_api_key", None)
+    monkeypatch.setattr(get_settings(), "web_search_enabled", True)
+    fake_llm.answer = "This page doesn't say."
+    pid = page(client, auth)
+    body = {"page_id": pid, "question": "Who founded Acme?"}
+    tip = _warnings(parse_sse(client.post("/v1/chat", json=body, headers=auth).text))
+    assert [w["reason"] for w in tip] == ["no_key"] and "Tavily key" in tip[0]["message"]  # page didn't say: a tip
+    body["question"] = "search the web for acme founders"
+    note = _warnings(parse_sse(client.post("/v1/chat", json=body, headers=auth).text))
+    assert len(note) == 1 and note[0]["reason"] == "no_key"  # one note, not the note and the tip
+    assert note[0]["message"].startswith("Web search needs a Tavily key")
+    fake_llm.answer = "Acme was founded in 1999 [c0]."
+    body["question"] = "When was Acme founded?"
+    assert _warnings(parse_sse(client.post("/v1/chat", json=body, headers=auth).text)) == []  # answered: no tip
+
+
+def test_web_search_turned_off_by_the_user_says_so_and_never_nags(client, auth, fake_llm):
+    off = {**auth, "X-Model-Web": "off"}
+    fake_llm.answer = "This page doesn't say."
+    pid = page(client, auth)
+    body = {"page_id": pid, "question": "Who founded Acme?"}
+    assert _warnings(parse_sse(client.post("/v1/chat", json=body, headers=off).text)) == []  # their choice: no tip
+    body["question"] = "search the web for acme founders"
+    note = _warnings(parse_sse(client.post("/v1/chat", json=body, headers=off).text))
+    assert [w["reason"] for w in note] == ["off"] and "off in Settings" in note[0]["message"]
+
+
 # ---------------------------------------------------------------- Tavily client
 def test_tavily_result_parsing():
     from app.tools.web_search import _parse

@@ -45,6 +45,31 @@ def web_search_available() -> bool:
     return current().usable("web") is not None
 
 
+def web_unavailable_reason() -> str | None:
+    """Why web search can't run: "off" (the user turned it off in Settings) or "no_key" (no Tavily key here: the
+    user can add one). None: it can run."""
+    if web_search_available():
+        return None
+    creds = current()
+    return "off" if "web" in creds.models and creds.models["web"] is None else "no_key"
+
+
+def web_unavailable_warning(*, page_abstained: bool = False) -> dict | None:
+    """The note under an answer; the panel shows "Add a Tavily key" for reason no_key."""
+    reason = web_unavailable_reason()
+    if reason is None:
+        return None
+    if page_abstained:  # the page didn't answer: say what would have helped (only when the user can fix it)
+        if reason != "no_key":
+            return None
+        message = "With a free Tavily key, it can search the web when the page doesn't say."
+    elif reason == "off":
+        message = "Web search is off in Settings, so this answer uses the page only."
+    else:
+        message = "Web search needs a Tavily key (free), so this answer uses the page only."
+    return {"type": "web_unavailable", "reason": reason, "message": message}
+
+
 def clean_query(query: str) -> str:
     q = re.sub(r"\s+", " ", query or "").strip().strip('"“”')
     return q[:MAX_QUERY_CHARS].strip()

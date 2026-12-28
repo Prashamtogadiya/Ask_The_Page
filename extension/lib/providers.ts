@@ -69,6 +69,7 @@ export interface Prefs {
   off: Role[]; // optional roles the user turned off
   checks: Partial<Record<ProviderId, SavedCheck>>;
   askBeforeWeb?: boolean; // approve each web search / link read first (default: search straight away, shown step by step)
+  dismissed?: string[]; // one-time tips the user closed (e.g. "rerank-tip")
 }
 
 export type Keys = Partial<Record<ProviderId, string>>;
@@ -264,7 +265,8 @@ export async function forgetAllKeys(): Promise<void> {
 export async function loadPrefs(): Promise<Prefs> {
   const r = await browser.storage.local.get(PREFS_KEY);
   const p = (r[PREFS_KEY] ?? {}) as Partial<Prefs>;
-  return { models: p.models ?? {}, off: p.off ?? [], checks: p.checks ?? {}, askBeforeWeb: p.askBeforeWeb ?? false };
+  const dismissed = Array.isArray(p.dismissed) ? p.dismissed.filter((d): d is string => typeof d === 'string') : [];
+  return { models: p.models ?? {}, off: p.off ?? [], checks: p.checks ?? {}, askBeforeWeb: p.askBeforeWeb ?? false, dismissed };
 }
 
 export async function updatePrefs(change: (p: Prefs) => Prefs): Promise<Prefs> {

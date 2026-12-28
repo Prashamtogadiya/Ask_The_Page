@@ -8,6 +8,7 @@ import {
   keyProblem,
   loadKeys,
   loadPrefs,
+  PREFS_KEY,
   lockNow,
   LockedError,
   maskKey,
@@ -67,6 +68,17 @@ describe('saving keys', () => {
     await forgetAllKeys();
     expect((await loadKeys()).keys).toEqual({});
     expect((await loadPrefs()).models.answer).toBe('groq:openai/gpt-oss-20b');
+  });
+
+  it('keeps every preference it saves (a dismissed tip stays dismissed), and ignores junk in storage', async () => {
+    await updatePrefs((p) => ({ ...p, askBeforeWeb: true, dismissed: ['rerank-tip'] }));
+    const back = await loadPrefs();
+    expect(back.dismissed).toEqual(['rerank-tip']);
+    expect(back.askBeforeWeb).toBe(true);
+    await browser.storage.local.set({ [PREFS_KEY]: { dismissed: ['ok', 3, null] } });
+    expect((await loadPrefs()).dismissed).toEqual(['ok']);
+    await browser.storage.local.set({ [PREFS_KEY]: { dismissed: 'rerank-tip' } });
+    expect((await loadPrefs()).dismissed).toEqual([]);
   });
 });
 

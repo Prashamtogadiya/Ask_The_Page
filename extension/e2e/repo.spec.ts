@@ -12,6 +12,7 @@ const REPO_PAGE = 'http://127.0.0.1:8788/acme/demo/-/tree/main';
 
 declare const chrome: {
   tabs: { query(q: { url?: string }): Promise<{ id?: number; url?: string; pendingUrl?: string }[]> };
+  storage: { local: { get(k: null): Promise<Record<string, unknown>> } };
 };
 
 let context: BrowserContext;
@@ -66,4 +67,12 @@ test('index a repository and ask about its code, with citations that open the fi
   let found: string | undefined;
   await expect.poll(async () => (found = await fileTab()), { timeout: 10_000 }).toBeTruthy();
   expect(found).toMatch(/^https:\/\/127\.0\.0\.1:8788\/acme\/demo\/-\/blob\/e2e0{37}\/README\.md#L1-3$/);
+
+  // No reranker on this backend and no Jina key: a one-time tip under the answer, gone for good once dismissed
+  const tip = panel.getByRole('note').filter({ hasText: 'a free Jina key ranks' });
+  await expect(tip).toBeVisible();
+  await tip.getByRole('button', { name: 'Dismiss this tip' }).click();
+  await expect(tip).toHaveCount(0);
+  const prefs = await worker.evaluate(async () => (await chrome.storage.local.get(null)).providerPrefs as { dismissed?: string[] });
+  expect(prefs.dismissed).toContain('rerank-tip'); // saved, so it never shows again
 });

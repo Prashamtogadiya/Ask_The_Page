@@ -20,6 +20,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { useMessageScroller } from '@/components/ui/message-scroller';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { Citation, DoneInfo, Estimate, ModelUsage, PageBody } from '@/lib/api';
+import type { ProviderId } from '@/lib/providers';
 import { faviconUrl, hostOf as linkHost, isAllowedLink } from '@/lib/safe-links';
 import { type PendingSelection, wordCount } from '@/lib/selection';
 import { THEMES, type ThemeId, themeMeta, useBackgroundMotion, useReadingLevel } from '@/lib/theme';
@@ -619,7 +620,7 @@ export interface Msg {
   citations?: Citation[];
   note?: string;
   stopped?: boolean; // the user stopped this answer (nothing saved; it can be asked again)
-  warnings?: { type: string; message: string }[];
+  warnings?: { type: string; message: string; reason?: string }[];
   feedback?: 0 | 1;
   /** The agent proposed a web search and is waiting (or was waiting) for the user's decision. */
   approval?: {
@@ -670,6 +671,11 @@ function strategyLabel(d: DoneInfo): string {
 }
 
 export { strategyLabel as _strategyLabelForTests };
+
+/** The excerpts were found by searching the page (where a reranker would have helped), not the whole page or the web. */
+export function searched(strategy?: string): boolean {
+  return ['rag', 'hybrid', 'keyword'].includes((strategy ?? '').split('+')[0] ?? '');
+}
 
 function verdictLabel(d: DoneInfo): string | null {
   if (d.verdict === 'supported') return d.attempts > 0 ? 'checked ✓ (after a wider search)' : 'checked ✓';
@@ -1005,6 +1011,8 @@ export function AssistantMessage(props: {
   onDecide?: (action: 'approve' | 'reject', query: string) => void;
   pageUrl?: string; // links to this site (and to cited sources) stay clickable
   onSettings?: () => void; // open AI providers & keys (for errors about the user's keys)
+  onOpenSettings?: (focus: ProviderId | null) => void; // a note's "Add a … key": Settings, opened at that provider
+  rerankTip?: { onAdd: () => void; onDismiss: () => void }; // once: a free Jina key ranks the excerpts better
 }) {
   const { msg } = props;
   const allowedHosts = [linkHost(props.pageUrl), ...(msg.citations ?? []).map((c) => linkHost(c.url))];
@@ -1082,10 +1090,34 @@ export function AssistantMessage(props: {
           return (
             <div key={w.type + w.message} className={cn('mt-2 flex items-start gap-2 rounded-md border px-2.5 py-1.5 text-xs', style.className)}>
               <Icon className="mt-px size-3.5 shrink-0" />
-              {w.message}
+              <span className="flex-1">{w.message}</span>
+              {w.type === 'web_unavailable' && props.onOpenSettings && (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  className="-my-0.5 shrink-0 bg-background/70 text-foreground"
+                  onClick={() => props.onOpenSettings?.(w.reason === 'off' ? null : 'tavily')}
+                >
+                  <KeyRound />
+                  {w.reason === 'off' ? 'Open Settings' : 'Add a Tavily key'}
+                </Button>
+              )}
             </div>
           );
         })}
+      {props.rerankTip && (
+        <div className={cn('mt-2 flex items-start gap-2 rounded-md border px-2.5 py-1.5 text-xs', SKY)} role="note">
+          <Sparkles className="mt-px size-3.5 shrink-0" />
+          <span className="flex-1">Tip: a free Jina key ranks the page's excerpts before answering, for sharper answers on long pages.</span>
+          <Button size="xs" variant="outline" className="-my-0.5 shrink-0 bg-background/70 text-foreground" onClick={props.rerankTip.onAdd}>
+            <KeyRound />
+            Add a Jina key
+          </Button>
+          <Button size="icon-xs" variant="ghost" className="-my-0.5 -mr-1 shrink-0" aria-label="Dismiss this tip" onClick={props.rerankTip.onDismiss}>
+            <X />
+          </Button>
+        </div>
+      )}
       {msg.approval && <ApprovalCard approval={msg.approval} onDecide={props.onDecide} />}
       {msg.error && <ErrorAlert msg={msg} onRetry={props.onRetry} onSettings={props.onSettings} />}
       {msg.stopped ? (

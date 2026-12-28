@@ -136,3 +136,14 @@ test('changing the backend keeps the current connection until a new one is saved
   await panel.reload(); // and it survives a reopen of the panel
   await expect(panel.getByRole('button', { name: 'Use this page' })).toBeVisible();
 });
+
+test('web search without a Tavily key: the note says which key, and its button opens that provider', async () => {
+  const panel = await openPanel();
+  await panel.getByRole('button', { name: 'Use this page' }).click();
+  await expect(panel.getByText('Ready', { exact: true })).toBeVisible({ timeout: 15_000 });
+  await panel.getByLabel('Ask a question').fill('search the web for acme pricing');
+  await panel.getByLabel('Ask a question').press('Enter');
+  await expect(panel.getByText(/Web search needs a Tavily key/)).toBeVisible({ timeout: 20_000 });
+  await panel.getByRole('button', { name: 'Add a Tavily key' }).click();
+  await expect(panel.getByLabel('Tavily API key')).toBeVisible(); // Settings, opened at Tavily
+});

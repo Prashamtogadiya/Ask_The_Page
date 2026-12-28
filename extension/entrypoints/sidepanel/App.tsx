@@ -69,6 +69,7 @@ import {
   IndexCard,
   MODEL_NAMES,
   type Msg,
+  searched,
   Notice,
   PageButton,
   type PageTone,
@@ -83,7 +84,7 @@ import { canAnswer, SettingsView, SetupCard, UnlockCard, useProviders } from './
 import { ConnectScreen } from './connect';
 import { getConnection, type Mode } from '@/lib/connection';
 import { downloadArchive, originsFor, RepoDownloadError, repoFromUrl } from '@/lib/repo';
-import type { ProviderId } from '@/lib/providers';
+import { type ProviderId, updatePrefs } from '@/lib/providers';
 import { SceneCanvas } from './scene-canvas';
 
 type PageState =
@@ -521,6 +522,17 @@ export default function App() {
   // ---------- chat
   const lastQuestionId = [...messages].reverse().find((m) => m.role === 'user')?.id;
   const lastAnswerId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
+  // A one-time tip: no reranker anywhere (no Jina key of the user's, none on this backend) and not turned off on purpose
+  const rerankModel = providers.models.rerank;
+  const rerankTipDue =
+    providers.ready &&
+    health !== null &&
+    rerankModel !== 'off' &&
+    !rerankModel &&
+    health.installation_roles?.rerank !== true &&
+    !(providers.prefs.dismissed ?? []).includes('rerank-tip');
+  const dismissRerankTip = () =>
+    void updatePrefs((p) => ({ ...p, dismissed: [...new Set([...(p.dismissed ?? []), 'rerank-tip'])] })); // the storage listener re-reads it
 
   /** Retry a failed answer, or regenerate the last one: drop the question/answer pair and ask again. */
   const retry = (failed: Msg, regenerate = false) => {
@@ -1182,6 +1194,12 @@ export default function App() {
                 onDecide={!busy && m.approval?.status === 'pending' ? (a, q) => void decide(m, a, q) : undefined}
                 pageUrl={page.kind === 'ready' ? page.url : tab?.url}
                 onSettings={() => openSettings((m.errorProvider as ProviderId | undefined) ?? null)}
+                onOpenSettings={openSettings}
+                rerankTip={
+                  rerankTipDue && m.id === lastAnswerId && !m.error && !m.web && searched(m.done?.context.strategy)
+                    ? { onAdd: () => openSettings('jina'), onDismiss: dismissRerankTip }
+                    : undefined
+                }
               />
             )}
           </MessageScrollerItem>

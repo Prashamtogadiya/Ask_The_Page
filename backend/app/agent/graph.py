@@ -54,7 +54,13 @@ from app.security.guards import output_guard, scrub
 from app.telemetry import TOKENS, ProviderTimer
 from app.tools import fetch_link as fetch_module
 from app.tools.fetch_link import FetchError, check_public, first_url
-from app.tools.web_search import WebSearchError, clean_query, web_search, web_search_available
+from app.tools.web_search import (
+    WebSearchError,
+    clean_query,
+    web_search,
+    web_search_available,
+    web_unavailable_warning,
+)
 
 log = logging.getLogger("askthepage.graph")
 
@@ -433,14 +439,13 @@ async def route(state: AgentState, config: RunnableConfig) -> dict:
             decision, source = "page_qa", "fallback"
     if decision == "link" and _same_page(first_url(q) or "", _page(state).url):
         decision = "page_qa"
-    if decision == "web" and not web_search_available():
-        warnings.append(WEB_UNAVAILABLE)
+    if decision == "web" and (unavailable := web_unavailable_warning()):
+        warnings.append(unavailable)
         decision = "page_qa"
     return {"route": decision, "route_source": source, **({"warnings": warnings} if warnings else {})}
 
 
 IMAGES_UNUSED = {"type": "images_unused", "message": "Attached images aren't used for web searches or links."}
-WEB_UNAVAILABLE = {"type": "web_unavailable", "message": "Web search isn't set up, so this answer uses the page only."}
 
 
 def _same_page(a: str, b: str) -> bool:
@@ -583,6 +588,13 @@ async def finalize(state: AgentState) -> dict:
         cites = [asdict(c) for c in found]
         if invalid:
             warnings.append({"type": "invalid_citations", "message": f"Ignored unknown citations: {invalid}"})
+        if (
+            state["route"] == "page_qa"
+            and _ABSTAIN.search(text)
+            and not any(w["type"] == "web_unavailable" for w in warnings)  # one note is enough
+            and (tip := web_unavailable_warning(page_abstained=True))
+        ):
+            warnings.append(tip)
     answer_update = {}
     if get_settings().defense_output and state["route"] != "chitchat":
         text, out_warnings = output_guard(text, {_host_of(_page(state).url)})
