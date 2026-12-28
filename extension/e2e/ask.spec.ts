@@ -35,6 +35,7 @@ test.afterEach(async () => {
 
 /** First run: connect to the backend with the token, then choose to send the page (nothing is sent before). */
 async function connect(panel: Page) {
+  await panel.getByRole('button', { name: /My own backend/ }).click();
   await panel.getByPlaceholder('API_TOKEN').fill(TOKEN);
   await panel.getByRole('button', { name: 'Save' }).click();
   await expect(panel.getByText('Use this page?')).toBeVisible();

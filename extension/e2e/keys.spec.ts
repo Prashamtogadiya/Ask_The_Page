@@ -47,6 +47,7 @@ async function openPanel(): Promise<Page> {
   const tabId = await worker.evaluate(async (url) => (await chrome.tabs.query({ url }))[0]?.id, PAGE);
   const panel = await context.newPage();
   await panel.goto(`chrome-extension://${new URL(worker.url()).host}/sidepanel.html?tabId=${tabId}`);
+  await panel.getByRole('button', { name: /My own backend/ }).click();
   await panel.getByPlaceholder('API_TOKEN').fill(TOKEN);
   await panel.getByRole('button', { name: 'Save' }).click();
   return panel;

@@ -9,6 +9,9 @@ citations and guards. What's fake: the models (a fixed, cited answer; bag-of-wor
 Bring-your-own-keys: key checks are faked (a key starting "e2e-good" works, "e2e-bad" is rejected), an answer made
 with a key sent by the panel says so ("Your OpenRouter model says: …"), and POST /e2e/installation {"answer": false}
 takes this server's own answer key away, so the panel's first-run setup shows (tests only).
+
+    uv run python scripts/e2e_server.py --hosted  # AskThePage Cloud on http://127.0.0.1:8789: Google sign-in faked
+                                                  # ("good:<sub>:<nonce>"), 2 free questions a day
 """
 
 import hashlib
@@ -37,6 +40,7 @@ from app.main import create_app  # noqa: E402
 from app.repository import InMemoryRepository, set_repository  # noqa: E402
 
 HOST, PORT = "127.0.0.1", 8787
+HOSTED_PORT = 8789
 TOKEN = "e2e-test-token-0123456789"
 ANSWER = "The Pro plan costs $12 per month [c0]."
 
@@ -155,11 +159,35 @@ def add_test_routes(app) -> None:
         return {"answer": s.groq_api_key is not None}
 
 
+def configure_hosted() -> None:
+    """The hosted backend: sessions, free daily questions, users apart. Google's verification is faked."""
+    import app.auth as auth
+
+    s = get_settings()
+    s.deployment = "hosted"
+    s.session_secret = SecretStr("e2e-session-secret-" + "x" * 32)
+    s.google_client_ids = "e2e-client.apps.googleusercontent.com"
+    s.free_questions_per_day = 2
+    s.answer_cache_enabled = False
+
+    def fake_google(token: str) -> dict:
+        kind, _, rest = token.partition(":")
+        sub, _, nonce = rest.partition(":")
+        if kind != "good":
+            raise ValueError("bad signature")
+        return {"iss": "https://accounts.google.com", "aud": s.google_client_ids, "sub": sub, "nonce": nonce}
+
+    auth.google_verifier = fake_google
+
+
 def main() -> None:
+    hosted = "--hosted" in sys.argv
     configure()
+    if hosted:
+        configure_hosted()
     app = create_app(with_db=False)
     add_test_routes(app)
-    uvicorn.run(app, host=HOST, port=PORT, log_level="warning")
+    uvicorn.run(app, host=HOST, port=HOSTED_PORT if hosted else PORT, log_level="warning")
 
 
 if __name__ == "__main__":

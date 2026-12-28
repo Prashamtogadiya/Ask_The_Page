@@ -19,6 +19,14 @@ export default defineConfig({
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,
     },
+    {
+      // AskThePage Cloud: the same app in hosted mode (sign-in faked, 2 free questions a day)
+      command: `"${uv}" run python scripts/e2e_server.py --hosted`,
+      cwd: '../backend',
+      url: 'http://127.0.0.1:8789/v1/health',
+      reuseExistingServer: !process.env.CI,
+      timeout: 120_000,
+    },
     { command: 'node e2e/serve.mjs', url: 'http://127.0.0.1:8788/pricing.html', reuseExistingServer: !process.env.CI },
   ],
 });
