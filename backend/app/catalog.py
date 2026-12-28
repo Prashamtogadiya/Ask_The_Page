@@ -172,22 +172,35 @@ ROLE_INFO = {
         "about": "Small, fast jobs: understanding follow-ups, checking answers against the page, scanning pages for "
         "hidden instructions. A cheap model is best.",
     },
-    "vision": {"label": "Images", "required": False, "about": "Answers questions about images you attach."},
+    "vision": {
+        "label": "Images",
+        "required": False,
+        "about": "Answers questions about images you attach.",
+        "when_off": "Off: images can't be attached to questions.",
+    },
     "fallback": {
         "label": "Backup",
         "required": False,
         "about": "Answers when your answer model's limit is reached. Best from a different provider.",
+        "when_off": "Off: when your answer model hits its limit, you'll be told to wait instead.",
     },
     "embed": {
         "label": "Search (embeddings)",
         "required": False,
         "about": "Lets long pages be searched by meaning. Without it, long pages are searched by keywords only.",
+        "when_off": "Off: pages are searched by keywords only.",
     },
-    "rerank": {"label": "Reranking", "required": False, "about": "Puts the best page excerpts first (Jina)."},
+    "rerank": {
+        "label": "Reranking",
+        "required": False,
+        "about": "Puts the best page excerpts first (Jina).",
+        "when_off": "Off: excerpts are ordered by the search alone.",
+    },
     "web": {
         "label": "Web search",
         "required": False,
         "about": "Searches the web (Tavily) when you ask, or when the page doesn't have the answer.",
+        "when_off": "Off: answers use the page only; it never searches the web.",
     },
 }
 

@@ -4,7 +4,6 @@ import {
   AlertCircle,
   ArrowLeft,
   Check,
-  ChevronDown,
   ChevronRight,
   Eye,
   EyeOff,
@@ -16,13 +15,15 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { Switch } from '@/components/ui/switch';
 import { ApiError, checkKey, getCatalog, type Health, UnauthorizedError } from '@/lib/api';
 import {
   type Catalog,
@@ -137,7 +138,7 @@ const STATUS: Record<string, { label: string; className: string }> = {
 function KeyStatusBadge({ check }: { check?: SavedCheck }) {
   const s = STATUS[check?.status ?? 'unreachable']!;
   return (
-    <Badge variant="outline" className={cn('h-5 text-[11px]', s.className)}>
+    <Badge variant="outline" className={cn('h-5 text-xs', s.className)}>
       {s.label}
     </Badge>
   );
@@ -252,7 +253,7 @@ function KeyEntry(props: { provider: ProviderInfo; onSaved: () => void; autoFocu
           {phase.message}
         </p>
       )}
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         The key is checked with {provider.name} through your backend, then kept in this browser only. It goes nowhere else.
       </p>
     </form>
@@ -313,21 +314,20 @@ function ProviderCard(props: { provider: ProviderInfo; state: ProviderState; ope
   };
 
   return (
-    <div className={cn('rounded-xl border bg-background/60', props.open && 'border-brand/40')}>
-      <button
-        type="button"
-        onClick={props.onToggle}
-        aria-expanded={props.open}
-        className="flex w-full items-center gap-2 px-3 py-2.5 text-left"
-      >
-        {props.open ? <ChevronDown className="size-4 shrink-0 text-muted-foreground" /> : <ChevronRight className="size-4 shrink-0 text-muted-foreground" />}
+    <Collapsible
+      open={props.open}
+      onOpenChange={() => props.onToggle?.()}
+      className={cn('rounded-xl border bg-background/60 transition-colors', props.open && 'border-brand/40')}
+    >
+      <CollapsibleTrigger className="group flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+        <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-data-[state=open]:rotate-90 motion-reduce:transition-none" />
         <span className="flex-1 text-sm font-medium">{provider.name}</span>
         {key ? <KeyStatusBadge check={check} /> : <span className="text-xs text-muted-foreground">No key</span>}
-      </button>
+      </CollapsibleTrigger>
       {!props.open && key && used.length > 0 && (
-        <p className="-mt-1.5 px-9 pb-2.5 text-[11px] text-muted-foreground">Used for: {used.map((r) => state.catalog?.roles[r]?.label ?? r).join(', ')}</p>
+        <p className="-mt-1 px-9 pb-2 text-xs text-muted-foreground">Used for: {used.map((r) => state.catalog?.roles[r]?.label ?? r).join(', ')}</p>
       )}
-      {props.open && (
+      <CollapsibleContent className="overflow-hidden data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down motion-reduce:animate-none">
         <div className="flex flex-col gap-3 px-3 pb-3">
           {key && !replacing ? (
             <>
@@ -373,8 +373,8 @@ function ProviderCard(props: { provider: ProviderInfo; state: ProviderState; ope
             </>
           )}
         </div>
-      )}
-    </div>
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 
@@ -415,19 +415,14 @@ function RoleRow({ role, state, installation, cloud }: { role: Role; state: Prov
       <div className="flex items-center gap-2">
         <span className="flex-1 text-sm font-medium">{info.label}</span>
         {!required && (
-          <button
-            type="button"
-            role="switch"
-            aria-checked={!off}
-            aria-label={`${info.label} on`}
-            onClick={() => setOff(!off)}
-            className={cn('relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors', !off ? 'border-transparent bg-brand' : 'bg-muted')}
-          >
-            <span className={cn('absolute size-4 rounded-full bg-background shadow-sm transition-transform', !off ? 'translate-x-4' : 'translate-x-0.5')} />
-          </button>
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            {off ? 'Off' : 'On'}
+            <Switch checked={!off} onCheckedChange={(on) => setOff(!on)} aria-label={`${info.label} on`} className="data-[state=checked]:bg-brand" />
+          </label>
         )}
       </div>
-      <p className="text-[11px] leading-snug text-muted-foreground">{info.about}</p>
+      <p className="text-xs leading-snug text-muted-foreground">{info.about}</p>
+      {off && info.when_off && <p className="text-xs leading-snug font-medium text-foreground/80">{info.when_off}</p>}
       {role === 'web' && !off && (
         <label className="flex items-start gap-2 text-xs">
           <input
@@ -438,8 +433,8 @@ function RoleRow({ role, state, installation, cloud }: { role: Role; state: Prov
           />
           <span>
             Ask me before each search or link read
-            <span className="block text-[11px] text-muted-foreground">
-              Off: it searches when needed and shows each step as it goes.
+            <span className="block text-xs text-muted-foreground">
+              Unchecked: it searches when needed and shows each step as it goes.
             </span>
           </span>
         </label>
@@ -516,16 +511,16 @@ function RoleRow({ role, state, installation, cloud }: { role: Role; state: Prov
         </div>
       )}
       {!off && !prefs.models[role] && current && candidates.length > 0 && (
-        <p className="text-[11px] text-muted-foreground">Chosen automatically.</p>
+        <p className="text-xs text-muted-foreground">Chosen automatically.</p>
       )}
       {!off && role === 'fallback' && !current && candidates.length > 0 && (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           A backup works best from another provider (its limits are separate). Add one above, or pick{' '}
           {candidates.map((p) => p.name).join(' or ')} here to use another of its models.
         </p>
       )}
       {role === 'embed' && !off && (
-        <p className="text-[11px] text-muted-foreground">Pages keep the model they were indexed with; changing it applies to pages you index next.</p>
+        <p className="text-xs text-muted-foreground">Pages keep the model they were indexed with; changing it applies to pages you index next.</p>
       )}
     </div>
   );
@@ -578,7 +573,7 @@ function LockSection({ state }: { state: ProviderState }) {
           <Input type="password" autoComplete="new-password" placeholder={`New password (${MIN_PASSWORD}+ characters)`} value={pw} onChange={(e) => setPw(e.target.value)} className="h-8 text-xs" autoFocus />
           <Input type="password" autoComplete="new-password" placeholder="Repeat it" value={pw2} onChange={(e) => setPw2(e.target.value)} className="h-8 text-xs" />
           {error && <p className="text-xs text-destructive">{error}</p>}
-          <p className="text-[11px] text-muted-foreground">There's no way to recover it: if you forget it, you paste your keys again.</p>
+          <p className="text-xs text-muted-foreground">There's no way to recover it: if you forget it, you paste your keys again.</p>
           <div className="flex gap-2">
             <Button size="xs" type="submit" disabled={busy}>
               {busy ? <Loader2 className="animate-spin" /> : <Lock />}
@@ -651,15 +646,35 @@ export function SettingsView(props: {
   onSwitch?: () => void; // change where questions are answered, keeping the current connection until a new one is saved
   cloud?: boolean; // connected to AskThePage Cloud
 }) {
-  const { state } = props;
+  const { state, onClose } = props;
   const [open, setOpen] = useState<ProviderId | null>(props.focus ?? null);
   useEffect(() => setOpen(props.focus ?? null), [props.focus]);
   const catalog = state.catalog;
+  const back = useRef<HTMLButtonElement>(null);
+
+  // Focus moves in (unless a provider was opened for a key: its field takes focus). App.tsx puts it back on close.
+  useEffect(() => {
+    if (!props.focus) back.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on open
+  }, []);
 
   return (
-    <div className="absolute inset-0 z-40 flex flex-col bg-background/70 backdrop-blur-xl">
+    <div
+      data-settings
+      role="dialog"
+      aria-modal="true"
+      aria-label="Settings: AI providers and keys"
+      className="absolute inset-0 z-40 flex flex-col bg-background/70 backdrop-blur-xl"
+      onKeyDown={(e) => {
+        // Escape goes back to the chat, unless it's closing something inside first (a native select's list)
+        if (e.key === 'Escape' && !e.defaultPrevented && !(e.target instanceof HTMLSelectElement)) {
+          e.stopPropagation();
+          onClose();
+        }
+      }}
+    >
       <header className="glass-bar flex h-12 shrink-0 items-center gap-2 px-2">
-        <Button variant="ghost" size="icon-sm" onClick={props.onClose} aria-label="Back to the chat">
+        <Button ref={back} variant="ghost" size="icon-sm" onClick={onClose} aria-label="Back to the chat">
           <ArrowLeft />
         </Button>
         <span className="text-[15px] font-semibold tracking-tight">AI providers & keys</span>
@@ -793,9 +808,9 @@ export function SetupCard(props: { state: ProviderState; onOpenSettings: () => v
               >
                 <span className="flex-1">
                   <span className="block text-sm font-medium">{p.name}</span>
-                  <span className="block text-[11px] text-muted-foreground">{p.tagline || p.free_tier}</span>
+                  <span className="block text-xs text-muted-foreground">{p.tagline || p.free_tier}</span>
                 </span>
-                <Badge variant={free(p) ? 'secondary' : 'outline'} className="h-5 shrink-0 text-[11px]">
+                <Badge variant={free(p) ? 'secondary' : 'outline'} className="h-5 shrink-0 text-xs">
                   {free(p) ? 'Free tier' : 'Paid'}
                 </Badge>
               </button>
@@ -811,7 +826,7 @@ export function SetupCard(props: { state: ProviderState; onOpenSettings: () => v
             <KeyGuide provider={provider} />
             <KeyEntry provider={provider} autoFocus onSaved={() => undefined} />
             {!provider.roles.includes('embed') && (
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 Tip: {provider.name} has no embeddings. For long pages, also add a Gemini, Jina or OpenAI key in Settings to search them
                 by meaning (keyword search works without one).
               </p>

@@ -31,7 +31,7 @@ export interface ProviderInfo {
 
 export interface Catalog {
   providers: ProviderInfo[];
-  roles: Record<Role, { label: string; required: boolean; about: string }>;
+  roles: Record<Role, { label: string; required: boolean; about: string; when_off?: string }>;
   role_preference: Record<Role, ProviderId[]>;
   embed_models: Record<string, ProviderId>; // the only embedding models the database can store (768 dims)
 }

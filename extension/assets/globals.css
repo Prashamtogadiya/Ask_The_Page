@@ -411,3 +411,9 @@
 .ripple-css {
   animation: ripple-out 600ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
+
+/* Settings covers the chat (App.tsx): hide what's behind it, keeping the animated background. Hidden content can't
+   show through the glass, and can't be reached with Tab or by a screen reader. */
+main[data-settings-open] > :not([data-settings]):not(canvas) {
+  visibility: hidden;
+}

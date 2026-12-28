@@ -137,7 +137,27 @@ export default function App() {
   const providers = useProviders();
   // AI providers & keys: open (with a provider to show first), or closed
   const [settings, setSettings] = useState<{ focus: ProviderId | null } | null>(null);
-  const openSettings = useCallback((focus: ProviderId | null = null) => setSettings({ focus }), []);
+  // Where focus was when Settings opened (the chat behind is hidden meanwhile): it goes back there on close
+  const focusBeforeSettings = useRef<HTMLElement | null>(null);
+  const openSettings = useCallback((focus: ProviderId | null = null) => {
+    if (document.activeElement instanceof HTMLElement && !document.activeElement.closest('[data-settings]'))
+      focusBeforeSettings.current = document.activeElement;
+    setSettings({ focus });
+  }, []);
+  useEffect(() => {
+    if (settings) return;
+    const el = focusBeforeSettings.current;
+    focusBeforeSettings.current = null;
+    if (!el) return;
+    // Buttons animate every property (transition-all), the visibility they inherit too: the chat is visible again
+    // only after a frame or two, and a hidden button can't take focus. So try for a few frames until it does.
+    let tries = 0;
+    const timer = window.setInterval(() => {
+      if (el.isConnected) el.focus();
+      if (!el.isConnected || document.activeElement === el || ++tries > 20) window.clearInterval(timer);
+    }, 16);
+    return () => window.clearInterval(timer);
+  }, [settings]);
   const [hasToken, setHasToken] = useState<boolean | null>(null);
   const [switching, setSwitching] = useState(false); // Settings → "Change access token" / "Switch backend"
   const [tab, setTab] = useState<ActiveTab | null>(null);
@@ -578,6 +598,7 @@ export default function App() {
     if (!chatKey) return; // nothing to ask about yet (the input is disabled too)
     setImageNote(null);
     if (!files.length) return;
+    if (providers.models.vision === 'off') return setImageNote('Images are off in Settings (Models → Images): turn them on to ask about pictures.');
     const room = MAX_IMAGES - imagesRef.current.length;
     if (room <= 0) return setImageNote(`Up to ${MAX_IMAGES} images per question.`);
     const take = files.slice(0, room);
@@ -973,6 +994,8 @@ export default function App() {
   return (
     <main
       className="relative flex h-screen flex-col"
+      // Settings covers the chat: what's behind it is hidden (no edges through the glass, nothing reachable by Tab)
+      data-settings-open={settings ? '' : undefined}
       // drop images anywhere on the panel; other drops are refused (never opened in the panel)
       onDragEnter={(e) => {
         if (!e.dataTransfer.types.includes('Files')) return;
@@ -994,7 +1017,7 @@ export default function App() {
         e.preventDefault();
         dragDepth.current = 0;
         setDragging(false);
-        if (chatKey) addImages([...e.dataTransfer.files]);
+        if (chatKey && !settings) addImages([...e.dataTransfer.files]); // not into a hidden chat
       }}
     >
       {dragging && chatKey && (

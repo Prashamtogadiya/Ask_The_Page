@@ -299,6 +299,14 @@ def test_a_long_page_without_any_embedding_key_offers_keyword_search(client, aut
 
 
 # ---------------------------------------------------------------- catalog and key check
+def test_every_job_that_can_be_switched_off_says_what_off_means(client, auth):
+    roles = client.get("/v1/catalog", headers=auth).json()["roles"]
+    for name, info in roles.items():
+        assert bool(info.get("when_off")) == (not info["required"]), name
+        if not info["required"]:
+            assert info["when_off"].startswith("Off: ")
+
+
 def test_catalog_lists_providers_with_defaults_for_their_roles(client, auth):
     cat = client.get("/v1/catalog", headers=auth).json()
     ids = [p["id"] for p in cat["providers"]]

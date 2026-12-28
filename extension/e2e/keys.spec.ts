@@ -147,3 +147,27 @@ test('web search without a Tavily key: the note says which key, and its button o
   await panel.getByRole('button', { name: 'Add a Tavily key' }).click();
   await expect(panel.getByLabel('Tavily API key')).toBeVisible(); // Settings, opened at Tavily
 });
+
+test('Settings is a proper dialog: nothing behind it is reachable, Escape closes it, and focus goes back', async () => {
+  const panel = await openPanel();
+  const keysButton = panel.getByRole('button', { name: 'AI providers and keys' });
+  await keysButton.click();
+  const dialog = panel.getByRole('dialog', { name: /Settings/ });
+  await expect(dialog).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Back to the chat' })).toBeFocused();
+  // the chat behind is hidden: Tab never leaves Settings, and nothing of the chat is in the accessibility tree
+  for (let i = 0; i < 25; i++) {
+    await panel.keyboard.press('Tab');
+    expect(await panel.evaluate(() => Boolean(document.activeElement?.closest('[data-settings]')) || document.activeElement === document.body)).toBe(true);
+  }
+  await expect(panel.getByLabel('Ask a question')).toBeHidden();
+  // a switch says what "off" means
+  await panel.getByRole('switch', { name: 'Images on' }).click();
+  await expect(dialog.getByText("Off: images can't be attached to questions.")).toBeVisible();
+  await panel.getByRole('switch', { name: 'Images on' }).click();
+  await expect(dialog.getByText("Off: images can't be attached to questions.")).toHaveCount(0);
+  await panel.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(keysButton).toBeFocused();
+  await expect(panel.getByLabel('Ask a question')).toBeVisible();
+});
