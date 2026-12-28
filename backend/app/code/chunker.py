@@ -107,6 +107,7 @@ def chunk_source(path: str, text: str, lang: str, budget: int = MAX_NWS) -> tupl
     defs = _definitions(tree.root_node, lang, source, path)
     chunks = []
     for start, end in spans:
+        end = _last_text_row(lines, start, end)
         content = "\n".join(lines[start : end + 1]).rstrip()
         if not content.strip():
             continue
@@ -115,6 +116,13 @@ def chunk_source(path: str, text: str, lang: str, budget: int = MAX_NWS) -> tupl
         defines = [d.qualified for d in defs if s <= d.start_line <= e]
         chunks.append(CodeChunk(path, lang, s, e, content, scope, defines))
     return chunks, defs
+
+
+def _last_text_row(lines: list[str], start: int, end: int) -> int:
+    """A chunk ends on its last line with text: a citation must not point past the code (or the file's end)."""
+    while end > start and not lines[end].strip():
+        end -= 1
+    return end
 
 
 def _end_row(n: Node) -> int:
@@ -217,6 +225,7 @@ def line_chunks(path: str, text: str, lang: str | None, budget: int = MAX_NWS) -
     lines = text.split("\n")
     chunks = []
     for start, end in _line_spans(lines, 0, len(lines) - 1, budget):
+        end = _last_text_row(lines, start, end)
         content = "\n".join(lines[start : end + 1]).rstrip()
         if content.strip():
             chunks.append(CodeChunk(path, lang, start + 1, end + 1, content))

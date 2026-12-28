@@ -186,3 +186,10 @@ def test_gitattributes_mark_generated_and_vendored_files():
     patterns = attribute_patterns("*.pb.go linguist-generated\nthird/** linguist-vendored=true\n*.md text\n")
     assert patterns == ["*.pb.go", "third/**"]
     assert decide("api/x.pb.go", 10, b"package x", patterns).reason == "marked generated or vendored"
+
+
+def test_chunks_end_on_their_last_line_with_text():
+    chunks = line_chunks("README.md", "# Demo\n\nA tiny repository.\n\n\n", None)
+    assert [(c.start_line, c.end_line) for c in chunks] == [(1, 3)]
+    code, _ = chunk_code("a.py", "def f():\n    return 1\n\n\n")
+    assert code[0].end_line == 2
