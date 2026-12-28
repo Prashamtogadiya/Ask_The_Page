@@ -8,7 +8,14 @@ import app.tools.web_search as web_module
 from app.agent.graph import _WEB, get_graph, web_query_from
 from app.config import get_settings
 from app.tools.web_search import WebResult, WebSearchError
-from tests.test_api import SMALL, ask, parse_sse
+from tests.test_api import SMALL, parse_sse
+
+
+def ask(client, auth, page_id, q):
+    """These tests are about approving a search first: the user's "ask before searching the web" setting."""
+    body = {"page_id": page_id, "question": q, "ask_before_web": True}
+    return parse_sse(client.post("/v1/chat", json=body, headers=auth).text)
+
 
 RESULTS = [
     WebResult(
@@ -286,3 +293,68 @@ def test_helper_model_output_never_reaches_the_user(client, auth, fake_llm, web,
     ev = resume(client, auth, pid, tid, "approve")
     assert "".join(d["text"] for n, d in ev if n == "token") == "Released in 2025 [w1]."
     assert dict(ev)["done"]["verdict"] == "supported"
+
+
+# ---------------------------------------------------------------- searching without asking (the default)
+def auto_ask(client, auth, page_id, q):
+    return parse_sse(client.post("/v1/chat", json={"page_id": page_id, "question": q}, headers=auth).text)
+
+
+def test_by_default_it_searches_straight_away_and_shows_each_step(client, auth, fake_llm, web, small_model):
+    fake_llm.answer = "Version 0.8.0 came out in 2025 [w1]."
+    pid = page(client, auth)
+    events = auto_ask(client, auth, pid, "search the web for pgvector 0.8 release date")
+    assert "approval_required" not in names(events)
+    statuses = [d["message"] for n, d in events if n == "status"]
+    assert statuses[:2] == ["Planning the search…", "Searching the web for “pgvector 0.8 release date”…"]
+    assert any(s.startswith("Found 2 results (github.com, example.com)") for s in statuses)
+    done = dict(events)["done"]
+    assert done["web_decision"] == "auto" and done["route"] == "web" and not done["awaiting_approval"]
+    assert [c["id"] for c in dict(events)["citations"]] == ["w1"]
+
+
+def test_a_mixed_request_gets_clean_queries_and_the_page_too(client, auth, fake_llm, web, small_model):
+    from app.agent.llm import WebPlan
+
+    small_model.web_plan = WebPlan(queries=["India news 26 December 2026", "India current affairs December 2026"],
+                                   uses_page=True)  # fmt: skip
+    fake_llm.answer = "| Topic | Detail |\n|---|---|\n| Pro plan | $12 [c0] |\n| News | released [w1] |"
+    pid = page(client, auth)
+    events = auto_ask(
+        client,
+        auth,
+        pid,
+        "give me that in table format and what are current affairs in india last two days, do web search",
+    )
+    assert list(web) == ["India news 26 December 2026", "India current affairs December 2026"]  # not the sentence
+    searched = [d["message"] for n, d in events if n == "status" and d["message"].startswith("Searching")]
+    assert len(searched) == 2
+    prompt = fake_llm[0][-1].content
+    assert "Web results for" in prompt and "Excerpts of the page the user is reading" in prompt
+    assert "give me that in table format" in prompt  # the answer still sees the whole question (the table)
+    ids = sorted(c["id"] for c in dict(events)["citations"])
+    assert ids == ["c0", "w1"]  # page and web facts, each cited
+
+
+def test_duplicate_results_across_searches_are_merged(client, auth, fake_llm, web, small_model):
+    from app.agent.llm import WebPlan
+
+    small_model.web_plan = WebPlan(queries=["a query", "another query"], uses_page=False)
+    fake_llm.answer = "Released in 2025 [w1]."
+    pid = page(client, auth)
+    events = auto_ask(client, auth, pid, "search the web for both things")
+    found = next(d["message"] for n, d in events if n == "status" and d["message"].startswith("Found"))
+    assert found.startswith("Found 2 results")  # both searches returned the same 2 pages
+
+
+def test_when_planning_fails_the_question_itself_is_searched(client, auth, fake_llm, web, small_model, monkeypatch):
+    import app.agent.llm as llm_module
+
+    async def broken(*a, **k):
+        raise RuntimeError("helper down")
+
+    monkeypatch.setattr(llm_module, "plan_web_search", broken)
+    fake_llm.answer = "Released in 2025 [w1]."
+    pid = page(client, auth)
+    auto_ask(client, auth, pid, "search the web for pgvector 0.8 release date")
+    assert list(web) == ["pgvector 0.8 release date"]

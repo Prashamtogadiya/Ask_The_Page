@@ -390,7 +390,9 @@ export const streamChat = (
   },
   handlers: ChatHandlers,
   signal: AbortSignal,
-) => streamSse('/v1/chat', body, handlers, signal);
+) =>
+  // the user's setting: search the web straight away (default, each step shown) or approve each search first
+  loadPrefs().then((p) => streamSse('/v1/chat', { ...body, ask_before_web: p.askBeforeWeb ?? false }, handlers, signal));
 
 /** Answer a paused conversation's approval request: approve (optionally with an edited query) or reject. */
 export const resumeChat = (

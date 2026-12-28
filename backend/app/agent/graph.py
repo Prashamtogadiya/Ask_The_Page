@@ -149,6 +149,9 @@ class AgentState(TypedDict, total=False):
     web_kind: str  # web_search | fetch_link
     web_reason: str  # asked | page_doesnt_say
     web_query: str
+    web_queries: list[str]  # the searches planned for this question (1–3), web_query is them joined for display
+    web_uses_page: bool  # the question needs the page (or the conversation) as well as the web
+    web_auto: bool  # search without asking first (the user's setting; default)
     link_url: str
     web_decision: str  # approved | rejected
     web_results: list[dict]  # {id: "w1", title, url, content}
@@ -398,6 +401,8 @@ async def guard(state: AgentState) -> dict:
         "web_kind": "",
         "web_reason": "",
         "web_query": "",
+        "web_queries": [],
+        "web_uses_page": False,
         "link_url": "",
         "web_decision": "",
         "web_results": [],
@@ -603,18 +608,32 @@ async def plan_search(state: AgentState) -> dict:
             text = f"I can't read that link: {e.message}"
             _emit_text(text)
             return {"web_kind": "fetch_link", "link_url": url, "web_decision": "blocked", "answer": text}
-        return {"web_kind": "fetch_link", "web_reason": "asked", "link_url": url, "web_query": url}
-    if state["route"] == "web":
-        query = web_query_from(state["question"])
-        history = state.get("messages", [])
-        if history and (not query or needs_rewrite(query)):
-            try:  # "search the web for it" → a standalone query from the conversation
-                query = web_query_from(await llm_helpers.rewrite_query(state["question"], history))
-            except Exception as e:
-                log.warning("search query rewrite failed (%s); using the question", type(e).__name__)
-        return {"web_kind": "web_search", "web_reason": "asked", "web_query": query or clean_query(state["question"])}
-    query = clean_query(state.get("search_query") or state["question"])
-    return {"web_kind": "web_search", "web_reason": "page_doesnt_say", "web_query": query}
+        auto = {"web_decision": "auto"} if state.get("web_auto", True) else {}
+        return {"web_kind": "fetch_link", "web_reason": "asked", "link_url": url, "web_query": url, **auto}
+    reason = "asked" if state["route"] == "web" else "page_doesnt_say"
+    _status("Planning the search…", "plan_search")
+    try:  # what a careful researcher would type: keywords, real dates, one query per separate question
+        import datetime as _dt
+
+        today = _dt.date.today().strftime("%A, %d %B %Y")
+        plan = await llm_helpers.plan_web_search(
+            state["question"], state.get("messages", []), today, _page(state).title
+        )
+        queries = [q for q in (clean_query(q) for q in plan.queries) if q]
+        uses_page = plan.uses_page and reason == "asked"
+    except Exception as e:  # the helper is unavailable: the old way (strip "search the web for …")
+        log.warning("search planning failed (%s); using the question", type(e).__name__)
+        query = web_query_from(state["question"]) if reason == "asked" else ""
+        queries = [query or clean_query(state.get("search_query") or state["question"])]
+        uses_page = False
+    return {
+        "web_kind": "web_search",
+        "web_reason": reason,
+        "web_queries": queries,
+        "web_query": " · ".join(queries),
+        "web_uses_page": uses_page,
+        **({"web_decision": "auto"} if state.get("web_auto", True) else {}),
+    }
 
 
 async def offer_search(state: AgentState) -> dict:
@@ -629,8 +648,10 @@ async def offer_search(state: AgentState) -> dict:
         return {"web_decision": "rejected"}
     if state["web_kind"] == "fetch_link":
         return {"web_decision": "approved"}  # the URL itself is never edited
-    query = clean_query(str(decision.get("query") or "")) or state["web_query"]
-    return {"web_decision": "approved", "web_query": query}
+    edited = clean_query(str(decision.get("query") or ""))
+    if edited and edited != state["web_query"]:  # the user changed the query: search exactly that
+        return {"web_decision": "approved", "web_query": edited, "web_queries": [edited]}
+    return {"web_decision": "approved"}
 
 
 def _emit_text(text: str) -> None:
@@ -639,20 +660,38 @@ def _emit_text(text: str) -> None:
 
 
 async def search_web(state: AgentState) -> dict:
-    query = state["web_query"]
-    _status(f"Searching the web for “{query}”…", "search_web")
-    try:
-        results = await web_search(query, get_settings().web_max_results)
-    except WebSearchError as e:
-        log.warning("web search failed: %s (%s)", e.code, e.message)
-        text = f"I couldn't search the web: {e.message}"
+    """Run the planned searches in parallel, each shown as it starts (like a log), then merge their results:
+    unique pages, renumbered w1, w2, …"""
+    queries = state.get("web_queries") or [state["web_query"]]
+    per_query = max(3, get_settings().web_max_results if len(queries) == 1 else 8 // len(queries) + 1)
+    for q in queries:
+        _status(f"Searching the web for “{q}”…", "search_web")
+    outcomes = await asyncio.gather(*(web_search(q, per_query) for q in queries), return_exceptions=True)
+    merged, seen, errors = [], set(), []
+    for out in outcomes:
+        if isinstance(out, WebSearchError):
+            errors.append(out)
+            continue
+        if isinstance(out, BaseException):
+            raise out
+        for r in out:
+            if r.url not in seen:
+                seen.add(r.url)
+                merged.append(r)
+    if not merged:
+        if errors:
+            e = errors[0]
+            log.warning("web search failed: %s (%s)", e.code, e.message)
+            text = f"I couldn't search the web: {e.message}"
+        else:
+            text = f"The web search found nothing for “{state['web_query']}”."
         _emit_text(text)
         return {"web_results": [], "answer": text, "model": "", "usage": {}}
-    if not results:
-        text = f"The web search found nothing for “{query}”."
-        _emit_text(text)
-        return {"web_results": [], "answer": text, "model": "", "usage": {}}
-    guarded, guard = await _guard_chunks([asdict(r) for r in results])
+    merged = merged[:8]
+    results = [{**asdict(r), "id": f"w{i}"} for i, r in enumerate(merged, 1)]
+    sites = ", ".join(dict.fromkeys(_host_of(r["url"]) for r in results[:4]))
+    _status(f"Found {len(results)} results ({sites}{'…' if len(results) > 4 else ''}), reading them…", "search_web")
+    guarded, guard = await _guard_chunks(results)
     return {"web_results": guarded, **guard}
 
 
@@ -690,12 +729,23 @@ async def read_link(state: AgentState) -> dict:
 
 async def answer_web(state: AgentState, config: RunnableConfig) -> dict:
     results = state["web_results"]
-    _status(f"Answering from {len(results)} web result(s)…", "answer_web")
+    page_chunks: list[ChunkRecord] = []
+    if state.get("web_uses_page"):  # the question needs the page as well: its most relevant excerpts too
+        try:
+            ctx = await build_context(_page(state), state["question"], top_k=10)
+            page_chunks = ctx.chunks[:6]
+        except Exception as e:
+            log.info("page excerpts for a web answer unavailable (%s)", type(e).__name__)
+    _status(f"Answering from {len(results)} web result(s)" + (" and the page…" if page_chunks else "…"), "answer_web")
     msgs = build_web_messages(
-        question=state["question"], query=state["web_query"], results=results, history=_memory(state)
+        question=state["question"],
+        query=state["web_query"],
+        results=results,
+        history=_memory(state),
+        page_chunks=page_chunks or None,
     )
     text, usage, model = await _stream_llm("answer", msgs, config, "answer_web")
-    return {"answer": text, "usage": usage, "model": model}
+    return {"answer": text, "usage": usage, "model": model, "chunks": [asdict(c) for c in page_chunks]}
 
 
 async def verify_web(state: AgentState) -> dict:
@@ -730,6 +780,10 @@ async def finalize_web(state: AgentState) -> dict:
         warnings += out_warnings
         answer_update = {"answer": text}
     cites, invalid = extract_web_citations(text, state.get("web_results", []))
+    if state.get("web_uses_page") and state.get("chunks"):  # page facts in the same answer: their citations too
+        page_cites, _ = extract_citations(text, [ChunkRecord(**c) for c in state["chunks"]])
+        cites = [*cites, *(asdict(c) for c in page_cites)]
+        invalid = [i for i in invalid if not str(i).startswith("c")]
     if invalid:
         warnings.append({"type": "invalid_citations", "message": f"Ignored unknown citations: {invalid}"})
     memory = [AIMessage(strip_all_citations(text))]
@@ -761,7 +815,12 @@ def _after_route(state: AgentState) -> str:
 
 
 def _after_plan(state: AgentState) -> str:
-    return "finalize_web" if state.get("web_decision") == "blocked" else "offer_search"
+    """Searching is automatic by default (shown step by step); the user can ask to approve each one first."""
+    if state.get("web_decision") == "blocked":
+        return "finalize_web"
+    if state.get("web_auto", True):
+        return "read_link" if state.get("web_kind") == "fetch_link" else "search_web"
+    return "offer_search"
 
 
 def _after_finalize(state: AgentState) -> str:
@@ -808,11 +867,14 @@ async def explore(state: AgentState, config: RunnableConfig) -> dict:
     from app.repository import get_repository
 
     chunks = [ChunkRecord(**c) for c in state.get("chunks", [])]
+    if len({c.chunk_no for c in chunks if c.chunk_no < page.n_chunks}) >= page.n_chunks:
+        return {}  # a small repository: the excerpts already hold all of its code, there's nothing to look up
     explorer = Explorer(page, chunks)
     try:
         choice = llm_helpers.role_choice("helper")
         model = llm_helpers.chat_model_factory(choice, 2048).bind_tools(TOOLS)
         msgs = explore_messages(state["question"], chunks, await get_repository().page_text(page.id))
+        tried: set[str] = set()
         for _ in range(MAX_ROUNDS):
             async with guarded(choice.provider):
                 with ProviderTimer(choice.provider, "explore"):
@@ -820,12 +882,19 @@ async def explore(state: AgentState, config: RunnableConfig) -> dict:
             calls = (getattr(ai, "tool_calls", None) or [])[:MAX_CALLS_PER_ROUND]
             if not calls:
                 break
+            signature = describe_calls(calls)
+            if signature in tried:  # asking for the same thing again: it has what it can get
+                break
+            tried.add(signature)
             _status("Looking through the code…", "explore")
-            log.info("explore: %s", describe_calls(calls))
+            log.info("explore: %s", signature)
             msgs.append(ai)
+            before = len(explorer.found)
             for call in calls:
                 result = await explorer.run(call.get("name", ""), call.get("args") or {})
                 msgs.append(ToolMessage(result, tool_call_id=call.get("id") or "call"))
+            if len(explorer.found) == before:  # a round that found nothing new: stop, don't spend more calls
+                break
     except Exception as e:  # no tool calling with this model, a limit, an outage: answer from what was retrieved
         log.info("code exploration skipped (%s)", type(e).__name__)
     if not explorer.found:
@@ -873,7 +942,14 @@ def build_graph(checkpointer: Any):
     g.add_edge("direct_reply", "finalize")
     g.add_conditional_edges("finalize", _after_finalize, {"plan_search": "plan_search", "remember": "remember"})
     g.add_conditional_edges(
-        "plan_search", _after_plan, {"offer_search": "offer_search", "finalize_web": "finalize_web"}
+        "plan_search",
+        _after_plan,
+        {
+            "offer_search": "offer_search",
+            "search_web": "search_web",
+            "read_link": "read_link",
+            "finalize_web": "finalize_web",
+        },
     )
     g.add_conditional_edges(
         "offer_search", _after_offer, {"search_web": "search_web", "read_link": "read_link", END: END}

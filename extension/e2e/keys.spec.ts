@@ -96,7 +96,7 @@ test('lock the keys with a password and unlock them after a restart', async () =
   await panel.getByRole('button', { name: /^Groq/ }).click();
   await panel.getByLabel('Groq API key').fill(GOOD);
   await panel.getByRole('button', { name: 'Check & save' }).click();
-  await expect(panel.getByText('Works', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Works', { exact: true })).toBeVisible({ timeout: 15_000 }); // a real key check can take seconds
   await expect(panel.getByText('e2e-goo…6789').or(panel.getByText('…6789'))).toBeVisible(); // masked, never in full
 
   await panel.getByRole('button', { name: 'Lock with a password' }).click();
@@ -120,5 +120,5 @@ test('lock the keys with a password and unlock them after a restart', async () =
   await panel.getByRole('button', { name: 'Unlock' }).click();
   await expect(panel.getByText('Use this page?')).toBeVisible({ timeout: 15_000 }); // unlocked: back to the page
   await panel.getByRole('button', { name: 'AI providers and keys' }).click();
-  await expect(panel.getByText('Works', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Works', { exact: true })).toBeVisible({ timeout: 15_000 }); // a real key check can take seconds
 });

@@ -74,7 +74,7 @@ test('sign in, use the free questions, then continue with your own key', async (
   await panel.getByRole('button', { name: /^Groq/ }).click();
   await panel.getByLabel('Groq API key').fill('e2e-good-key-0123456789');
   await panel.getByRole('button', { name: 'Check & save' }).click();
-  await expect(panel.getByText('Works', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Works', { exact: true })).toBeVisible({ timeout: 15_000 }); // a real key check can take seconds
   await expect(panel.getByText(/Free questions today: 0 of 2 left/)).toBeVisible();
   await panel.getByRole('button', { name: 'Back to the chat' }).click();
   await ask(panel, 'One more?');

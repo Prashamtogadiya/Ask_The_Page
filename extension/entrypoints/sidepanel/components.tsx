@@ -117,7 +117,7 @@ const JOB_FLOWS: Record<string, string> = {
   fallback: 'Backup answers when your answer model is at its limit.',
   embed: 'Page chunks when you index with embeddings, and your questions about them.',
   rerank: 'Excerpts of long pages, with your question, to put the best first.',
-  web: 'Only a web-search query you approved.',
+  web: 'Web-search queries (written from your question), when you ask or the page has no answer.',
 };
 
 /** "Where your data goes", from the model each job uses ("groq:openai/gpt-oss-120b"); jobs whose provider is
@@ -136,7 +136,7 @@ export function dataFlows(models: Record<string, string | undefined>, mode: 'sel
   }
   return [
     ...[...byProvider.entries()].map(([who, texts]) => [who, texts.join(' ')] as [string, string]),
-    ['Linked sites', 'Only links you approved; never private or local addresses.'],
+    ['Linked sites', 'Links you ask about; never private or local addresses.'],
     ['Langfuse', 'Quality traces, if your backend has Langfuse keys. Emails, card and phone numbers and keys are masked first.'],
     mode === 'cloud'
       ? [

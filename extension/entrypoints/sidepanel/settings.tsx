@@ -428,6 +428,22 @@ function RoleRow({ role, state, installation, cloud }: { role: Role; state: Prov
         )}
       </div>
       <p className="text-[11px] leading-snug text-muted-foreground">{info.about}</p>
+      {role === 'web' && !off && (
+        <label className="flex items-start gap-2 text-xs">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={prefs.askBeforeWeb ?? false}
+            onChange={(e) => void updatePrefs((p) => ({ ...p, askBeforeWeb: e.target.checked }))}
+          />
+          <span>
+            Ask me before each search or link read
+            <span className="block text-[11px] text-muted-foreground">
+              Off: it searches when needed and shows each step as it goes.
+            </span>
+          </span>
+        </label>
+      )}
       {off ? null : candidates.length === 0 ? (
         <p className="text-xs text-muted-foreground">
           {current ? `Using ${describeChoice(catalog, current)}.` : installation ? `Uses ${builtIn}. Or add a key from: ` : 'Needs a key from: '}

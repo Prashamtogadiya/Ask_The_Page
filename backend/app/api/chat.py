@@ -80,6 +80,7 @@ class ChatRequest(BaseModel):
     thread_id: str | None = Field(default=None, max_length=128)  # conversation memory; new one if omitted
     fresh: bool = False  # skip the answer cache (the user asked for a fresh answer)
     regenerate: bool = False  # replace the conversation's last turn (branch from the checkpoint before it)
+    ask_before_web: bool = False  # the user's setting: approve each web search / link read before it runs
     # images the user attached (pasted, dropped or uploaded), as data URLs (week 7); at most `max_images`
     images: list[Annotated[str, Field(max_length=5_000_000)]] | None = Field(default=None, max_length=5)
 
@@ -315,7 +316,12 @@ async def chat(req: ChatRequest) -> AsyncIterable[ServerSentEvent]:
             body = e.body()
             yield _error(body.pop("code"), body.pop("message"), **body)
             return
-    graph_input = {"page_id": req.page_id, "page": dataclasses.asdict(page), "question": req.question}
+    graph_input = {
+        "page_id": req.page_id,
+        "page": dataclasses.asdict(page),
+        "question": req.question,
+        "web_auto": not req.ask_before_web,  # search the web without asking first, unless the user wants to approve
+    }
     run = _run(graph_input, config, thread_id, trace_id, cache, run_config, images=req.images)
     async for ev in _locked(thread_id, run):
         yield ev

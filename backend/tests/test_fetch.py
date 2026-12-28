@@ -8,7 +8,14 @@ import pytest
 
 import app.tools.fetch_link as fetch_module
 from app.tools.fetch_link import FetchedPage, FetchError, check_public, check_url, fetch_page, first_url, is_public_ip
-from tests.test_api import SMALL, ask, parse_sse
+from tests.test_api import SMALL, parse_sse
+
+
+def ask(client, auth, page_id, q):
+    """These tests are about approving a search first: the user's "ask before searching the web" setting."""
+    body = {"page_id": page_id, "question": q, "ask_before_web": True}
+    return parse_sse(client.post("/v1/chat", json=body, headers=auth).text)
+
 
 PUBLIC = "93.184.215.14"
 ARTICLE = (

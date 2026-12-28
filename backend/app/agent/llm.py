@@ -198,6 +198,38 @@ async def rewrite_query(question: str, history: list[BaseMessage]) -> str:
     return (await _structured(Rewrite, msgs)).query.strip() or question
 
 
+# ---------------------------------------------------------------- web search planning
+class WebPlan(BaseModel):
+    queries: list[str] = Field(
+        description="1 to 3 short web search queries (keywords, 2-10 words each), one per separate thing to look up. "
+        "Never include instructions about the answer's form (table, summary, bullet points) or words like "
+        "'search the web'. Replace relative dates with real ones from today's date.",
+        min_length=1,
+        max_length=3,
+    )
+    uses_page: bool = Field(
+        description="true if answering also needs the page the user is reading or the conversation so far (e.g. "
+        "'compare with this page', 'put that in a table and also find…'); false for a pure web question."
+    )
+
+
+async def plan_web_search(question: str, history: list[BaseMessage], today: str, page_title: str) -> WebPlan:
+    msgs = [
+        SystemMessage(
+            "You plan web searches for an assistant that answers questions about a web page and, when asked or "
+            f'needed, searches the web. Today is {today}. The user is reading: "{page_title[:120]}". Write the '
+            "search queries a careful researcher would type: specific, keyword-style, with real dates instead of "
+            "'today', 'last two days', 'this week'. Do not answer the question."
+        ),
+        HumanMessage(f"Conversation so far:\n{_history_text(history) or '(none)'}\n\nLatest message: {question}"),
+    ]
+    plan = await _structured(WebPlan, msgs)
+    plan.queries = [q.strip()[:200] for q in plan.queries if q.strip()][:3]
+    if not plan.queries:
+        raise ValueError("no search query")
+    return plan
+
+
 # ---------------------------------------------------------------- conversation summary
 SUMMARY_WORDS = 120
 

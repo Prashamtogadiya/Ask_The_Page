@@ -157,7 +157,7 @@ PROVIDERS: tuple[Provider, ...] = (
         roles=("web",),
         steps=("Sign up at app.tavily.com (no card needed).", "Copy your API key from the dashboard."),
         free_tier="1,000 searches a month free.",
-        notes=("Used only when you approve a web search.",),
+        notes=("Used when you ask for a web search, or when the page doesn't have the answer.",),
         defaults={"web": "search"},
     ),
 )
@@ -184,7 +184,11 @@ ROLE_INFO = {
         "about": "Lets long pages be searched by meaning. Without it, long pages are searched by keywords only.",
     },
     "rerank": {"label": "Reranking", "required": False, "about": "Puts the best page excerpts first (Jina)."},
-    "web": {"label": "Web search", "required": False, "about": "Searches the web when you approve it (Tavily)."},
+    "web": {
+        "label": "Web search",
+        "required": False,
+        "about": "Searches the web (Tavily) when you ask, or when the page doesn't have the answer.",
+    },
 }
 
 # Default provider per role when the user has keys for several (cheap and free first).

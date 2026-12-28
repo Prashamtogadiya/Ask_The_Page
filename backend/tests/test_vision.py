@@ -20,7 +20,7 @@ def ingest(client, auth, page=SMALL):
 
 def ask(client, auth, page_id, q, images=None, thread_id=None):
     """images: one data URL or a list of them."""
-    body = {"page_id": page_id, "question": q}
+    body = {"page_id": page_id, "question": q, "ask_before_web": True}
     if images is not None:
         body["images"] = images if isinstance(images, list) else [images]
     if thread_id:

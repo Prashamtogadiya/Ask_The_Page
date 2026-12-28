@@ -51,6 +51,7 @@ class SmallModelFakes:
         self.verdicts = ["supported"]  # consumed one per verify call; last one repeats
         self.calls: list[tuple[str, str]] = []
         self.summary_error: Exception | None = None
+        self.web_plan = None  # set a WebPlan to control the planned searches
 
     async def classify_route(self, question, history):
         self.calls.append(("route", question))
@@ -65,6 +66,17 @@ class SmallModelFakes:
         if self.summary_error:
             raise self.summary_error
         return f"summary of {len(turns)} turns" + (f" after: {previous}" if previous else "")
+
+    async def plan_web_search(self, question, history, today, page_title):
+        from app.agent.graph import _WEB, web_query_from
+        from app.agent.llm import WebPlan
+
+        self.calls.append(("plan_web", question))
+        if self.web_plan is not None:
+            return self.web_plan
+        # like the old path: "search the web for X" → X; otherwise the question as it is
+        query = web_query_from(question) if _WEB.search(question) else question
+        return WebPlan(queries=[query or question], uses_page=False)
 
     async def verify_answer(self, question, answer, context_text):
         from app.agent.llm import Verdict
@@ -125,6 +137,7 @@ def small_model(monkeypatch):
     monkeypatch.setattr(llm_module, "rewrite_query", fakes.rewrite_query)
     monkeypatch.setattr(llm_module, "verify_answer", fakes.verify_answer)
     monkeypatch.setattr(llm_module, "summarize_history", fakes.summarize_history)
+    monkeypatch.setattr(llm_module, "plan_web_search", fakes.plan_web_search)
     return fakes
 
 
