@@ -15,6 +15,7 @@ import re
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
+from app.cache import TTLCache
 from app.config import get_settings
 
 log = logging.getLogger("askthepage.security")
@@ -59,14 +60,14 @@ def scrub(text: str) -> GuardResult:
     return GuardResult("\n".join(p for p in kept if p is not None).strip(), removed)
 
 
-_pg_cache: dict[str, float] = {}
+_pg_cache: TTLCache[str, float] = TTLCache("prompt_guard", maxsize=4096, ttl_s=86400)
 
 
 async def prompt_guard_score(text: str) -> float | None:
     """Groq Prompt Guard 2 (86M) probability that `text` is an injection/jailbreak; None if unavailable."""
     key = hashlib.sha256(text.encode()).hexdigest()
-    if key in _pg_cache:
-        return _pg_cache[key]
+    if (cached := _pg_cache.get(key)) is not None:
+        return cached
     s = get_settings()
     from app.credentials import current
 
@@ -84,7 +85,7 @@ async def prompt_guard_score(text: str) -> float | None:
     except Exception as e:  # quota, network, unparsable: the heuristics still apply
         log.info("prompt guard unavailable (%s)", type(e).__name__)
         return None
-    _pg_cache[key] = score
+    _pg_cache.set(key, score)
     return score
 
 

@@ -12,7 +12,6 @@ never passed on (some echo part of the key).
 import asyncio
 import logging
 import re
-import time
 from typing import Literal
 
 import httpx
@@ -20,6 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.api.deps import verify_token
+from app.cache import TTLCache
 from app.catalog import BY_ID, catalog
 from app.credentials import PROVIDERS, current
 
@@ -61,7 +61,7 @@ async def get_catalog() -> dict:
 
 # Results per key fingerprint for a short while: Tavily allows 10 usage checks per 10 minutes, and a panel that
 # re-checks on every open shouldn't spend a Jina token each time.
-_cache: dict[tuple[str, str], tuple[float, CheckOut]] = {}
+_cache: TTLCache[tuple[str, str], CheckOut] = TTLCache("key_checks", maxsize=2048, ttl_s=300)
 CACHE_S = 300.0
 _locks: dict[str, asyncio.Lock] = {}
 
@@ -78,13 +78,13 @@ async def check_key(req: CheckIn) -> CheckOut:
         return CheckOut(provider=provider, status="missing", message="No key yet.", source="none")
     fp = creds.fingerprint(provider)
     hit = _cache.get((provider, fp))
-    if hit and time.monotonic() - hit[0] < CACHE_S:
-        return hit[1].model_copy(update={"source": source})
+    if hit is not None:
+        return hit.model_copy(update={"source": source})
     async with _locks.setdefault(provider, asyncio.Lock()):  # one check per provider at a time
         out = await _check(provider, key)
     out.source = source
     if out.status in ("valid", "no_credit", "invalid"):  # stable answers only; retry the rest right away
-        _cache[(provider, fp)] = (time.monotonic(), out)
+        _cache.set((provider, fp), out)
     return out
 
 

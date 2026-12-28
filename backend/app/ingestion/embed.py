@@ -29,6 +29,7 @@ import httpx
 from google import genai
 from google.genai import errors, types
 
+from app.cache import TTLCache
 from app.config import get_settings
 from app.credentials import current
 from app.tokens import count_tokens
@@ -304,7 +305,8 @@ def chain() -> list[str]:
 
 
 _EMBEDDERS = {"gemini": GeminiEmbedder, "jina": JinaEmbedder, "openai": OpenAIEmbedder}
-_cache: dict[tuple[str, str], Embedder] = {}  # (model, key fingerprint) → embedder (its own rate limiter)
+# (model, key fingerprint) → embedder (with its own rate limiter); bounded: one per user key on a hosted backend
+_cache: TTLCache[tuple[str, str], Embedder] = TTLCache("embedders", maxsize=256, ttl_s=3600)
 _override: Embedder | None = None
 
 
@@ -328,9 +330,11 @@ def get_embedder(model: str | None = None) -> Embedder:
 
         raise ProviderError(spec.provider, "missing_key", role="embed")
     slot = (model, creds.fingerprint(spec.provider))
-    if slot not in _cache:
-        _cache[slot] = _EMBEDDERS[spec.provider](model, key)
-    return _cache[slot]
+    embedder = _cache.get(slot)
+    if embedder is None:
+        embedder = _EMBEDDERS[spec.provider](model, key)
+        _cache.set(slot, embedder)
+    return embedder
 
 
 def set_embedder(e: Embedder | None) -> None:

@@ -72,6 +72,16 @@ def _skip_key(choice: ModelChoice) -> str:
     return f"{choice}#{current().fingerprint(choice.provider)}"
 
 
+def _remember_skip(key: str, until: float) -> None:
+    """Bounded: expired entries go, and at most 1,024 models-with-keys are remembered (hosted: one per user key)."""
+    now = time.monotonic()
+    for k in [k for k, v in _skip_until.items() if v <= now]:
+        del _skip_until[k]
+    if len(_skip_until) >= 1024:
+        del _skip_until[min(_skip_until, key=_skip_until.__getitem__)]
+    _skip_until[key] = until
+
+
 def answer_skip_remaining() -> float:
     """Seconds the answer model (for this request's key) is still being skipped."""
     try:
@@ -264,7 +274,7 @@ async def _stream_llm(role: str, messages, config: RunnableConfig, node: str) ->
             last = attempt == MAX_RATE_LIMIT_WAITS
             if (wait > QUICK_WAIT_S or last) and llm_helpers.fallback_available():
                 if remember:
-                    _skip_until[skip_key] = time.monotonic() + min(wait, MAX_SKIP_S)
+                    _remember_skip(skip_key, time.monotonic() + min(wait, MAX_SKIP_S))
                 return await _stream_fallback(messages, config, node, choice, wait, e)
             if last or wait > MAX_WAIT_S:
                 raise RateLimitedError(wait, choice.provider) from e
