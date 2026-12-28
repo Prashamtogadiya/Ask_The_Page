@@ -8,9 +8,9 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app import observability
 from app.agent.graph import init_graph
-from app.api import chat, keys, pages
+from app.api import account, chat, keys, pages
 from app.config import get_settings
-from app.credentials import HEADER_NAMES, ROLES, Credentials, CredentialsMiddleware
+from app.credentials import HEADER_NAMES, ROLES, Credentials, CredentialsMiddleware, as_free_tier
 from app.db import close_pool, open_checkpointer, open_pool
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -33,6 +33,8 @@ def create_app(*, with_db: bool = True) -> FastAPI:
     app.include_router(pages.router)
     app.include_router(chat.router)
     app.include_router(keys.router)
+    app.include_router(account.public)
+    app.include_router(account.router)
 
     # The user's own provider keys and model choices, for each request only (PROJECT_PLAN.md §24.2). Added before
     # CORS so CORS wraps it (the last added middleware is the outermost): a 400 for a malformed key header still
@@ -45,8 +47,8 @@ def create_app(*, with_db: bool = True) -> FastAPI:
         CORSMiddleware,
         allow_origins=[settings.extension_origin] if settings.extension_origin else [],
         allow_origin_regex=None if settings.extension_origin else r"chrome-extension://[a-p]{32}",
-        allow_methods=["GET", "POST"],
-        allow_headers=["Content-Type", "X-API-Token", *HEADER_NAMES],
+        allow_methods=["GET", "POST", "DELETE"],
+        allow_headers=["Content-Type", "X-API-Token", "Authorization", *HEADER_NAMES],
     )
 
     @app.get("/v1/health")
@@ -56,9 +58,21 @@ def create_app(*, with_db: bool = True) -> FastAPI:
             "status": "ok",
             "version": app.version,
             "configured": settings.configured(),  # this installation's own keys (backend/.env)
+            "deployment": settings.deployment,  # self_hosted | hosted (sign in with Google)
+            **(
+                {
+                    "sign_in": account.sign_in_info(),
+                    "free": {
+                        "questions_per_day": settings.free_questions_per_day,
+                        "pages_per_day": settings.free_pages_per_day,
+                    },
+                }
+                if settings.deployment == "hosted"
+                else {}
+            ),
             "accepts_user_keys": True,  # the panel may send the user's keys and model choices with each request
             # which jobs this installation can do with its own keys and defaults (no keys from the panel)
-            "installation_roles": {r: Credentials().usable(r) is not None for r in ROLES},
+            "installation_roles": _installation_roles(),
             "models": {
                 "answer": settings.answer_model,
                 "small": settings.small_model,
@@ -71,6 +85,12 @@ def create_app(*, with_db: bool = True) -> FastAPI:
         }
 
     return app
+
+
+def _installation_roles() -> dict[str, bool]:
+    # hosted: what the free tier offers (the backend's own keys, within the daily free questions)
+    with as_free_tier():
+        return {r: Credentials().usable(r) is not None for r in ROLES}
 
 
 app = create_app()

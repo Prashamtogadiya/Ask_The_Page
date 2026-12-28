@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -32,6 +33,17 @@ class Settings(BaseSettings):
     # Extension <-> backend
     api_token: SecretStr | None = None
     extension_origin: str | None = None
+
+    # Hosted backend (PROJECT_PLAN.md §24.5b). self_hosted: one owner, the shared API_TOKEN. hosted: users sign in with
+    # Google; free questions on this backend's own keys within daily limits, unlimited with their own keys.
+    deployment: Literal["self_hosted", "hosted"] = "self_hosted"
+    session_secret: SecretStr | None = None  # signs session tokens (hosted): 32+ random characters
+    session_days: int = 7
+    google_client_ids: str = ""  # the OAuth client ids allowed to sign in (comma-separated)
+    free_questions_per_day: int = 10  # per user, on this backend's own keys
+    free_pool_per_day: int = 300  # everyone together (caps what the free questions can cost a day)
+    free_pages_per_day: int = 20  # pages a user can index per day on this backend's own keys
+    requests_per_minute: int = 30  # per user (hosted), every endpoint together
 
     # Model IDs
     answer_model: str = "openai/gpt-oss-120b"

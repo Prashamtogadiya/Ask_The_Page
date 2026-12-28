@@ -68,6 +68,9 @@ class Repository(Protocol):
     async def put_cached_answer(self, key: str, page_id: str, answer: dict) -> None: ...
     async def count_free_question(self, day: dt.date, subject: str, limit: int) -> bool: ...
     async def free_questions(self, day: dt.date, subjects: list[str]) -> dict[str, int]: ...
+    async def refund_free_question(self, day: dt.date, subject: str) -> None: ...
+    async def upsert_user(self, user_id: str, terms_version: str) -> None: ...
+    async def delete_owner_data(self, owner: str) -> dict[str, int]: ...
 
 
 # Everything except `markdown` (up to ~1 MB): pages are read several times per question.
@@ -300,6 +303,44 @@ class PgRepository:
             ).fetchall()
         return {r["subject"]: r["questions"] for r in rows}
 
+    async def refund_free_question(self, day: dt.date, subject: str) -> None:
+        async with get_pool().connection() as conn:
+            await conn.execute(
+                "UPDATE free_usage SET questions = greatest(questions - 1, 0) WHERE day = %s AND subject = %s",
+                (day, subject),
+            )
+
+    async def upsert_user(self, user_id: str, terms_version: str) -> None:
+        async with get_pool().connection() as conn:
+            await conn.execute(
+                """INSERT INTO users (id, terms_version) VALUES (%s, %s)
+                   ON CONFLICT (id) DO UPDATE SET last_seen_at = now(),
+                     terms_version = EXCLUDED.terms_version,
+                     terms_accepted_at = CASE WHEN users.terms_version = EXCLUDED.terms_version
+                                              THEN users.terms_accepted_at ELSE now() END""",
+                (user_id, terms_version),
+            )
+
+    async def delete_owner_data(self, owner: str) -> dict[str, int]:
+        """Everything kept about one user: pages (their chunks and cached answers cascade), conversations
+        (checkpoints of threads "<owner>/…"), usage counts and the account row."""
+        prefix = f"{owner}/"
+        async with get_pool().connection() as conn, conn.transaction():
+            pages = await (
+                await conn.execute("DELETE FROM pages WHERE owner_id = %s RETURNING id", (owner,))
+            ).fetchall()
+            threads = 0
+            for table in ("checkpoint_writes", "checkpoint_blobs", "checkpoints"):
+                cur = await conn.execute(
+                    f"DELETE FROM {table} WHERE left(thread_id, length(%s)) = %s",  # noqa: S608 (fixed table names)
+                    (prefix, prefix),
+                )
+                if table == "checkpoints":
+                    threads = cur.rowcount
+            await conn.execute("DELETE FROM free_usage WHERE subject IN (%s, %s)", (f"q:{owner}", f"p:{owner}"))
+            await conn.execute("DELETE FROM users WHERE id = %s", (owner,))
+        return {"pages": len(pages), "checkpoints": threads}
+
 
 class InMemoryRepository:
     """Same behaviour as PgRepository, in memory — for tests and offline evals."""
@@ -390,6 +431,24 @@ class InMemoryRepository:
 
     async def free_questions(self, day, subjects):
         return {s: self.free[(day, s)] for s in subjects if (day, s) in self.free}
+
+    async def refund_free_question(self, day, subject):
+        if self.free.get((day, subject), 0) > 0:
+            self.free[(day, subject)] -= 1
+
+    async def upsert_user(self, user_id, terms_version):
+        self.users = getattr(self, "users", {})
+        self.users[user_id] = terms_version
+
+    async def delete_owner_data(self, owner):
+        mine = [pid for pid, p in self.pages.items() if p.owner_id == owner]
+        for pid in mine:
+            self.pages.pop(pid, None)
+            self.chunks.pop(pid, None)
+        self.cache = {k: v for k, v in getattr(self, "cache", {}).items() if v[0] not in mine}
+        self.free = {k: v for k, v in self.free.items() if k[1] not in (f"q:{owner}", f"p:{owner}")}
+        getattr(self, "users", {}).pop(owner, None)
+        return {"pages": len(mine), "checkpoints": 0}
 
 
 _repo: Repository | None = None

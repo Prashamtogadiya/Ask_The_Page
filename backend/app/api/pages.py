@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
+from app import free
 from app.agent.providers import ProviderError
 from app.api.deps import provider_http_error, verify_token
 from app.config import get_settings
@@ -108,6 +109,13 @@ async def check(req: PageIn) -> CheckResponse:
 @router.post("/pages/ingest", response_model=IngestResponse)
 async def ingest(req: PageIn) -> IngestResponse:
     _validate(req)
+    if free.uses_our_keys(("embed", "helper")):  # hosted: indexing on this backend's keys counts as a free page
+        existing = await get_repository().get_page_by_hash(content_hash_of(req.markdown))
+        if existing is None or req.reindex:  # an already indexed page costs nothing
+            try:
+                await free.take_free_page()
+            except free.FreeLimitError as e:
+                raise HTTPException(429, e.body()) from None
     try:
         res = await ingest_page(
             url=req.url,

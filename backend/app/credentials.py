@@ -13,6 +13,8 @@ here is ever stored: not in Postgres, not in the LangGraph state or checkpoint (
 
 A provider with no key in the request falls back to this installation's own key (backend/.env), which belongs to
 whoever runs this backend. A role the request doesn't choose falls back to this installation's default model.
+On a hosted backend the installation's keys are ours: they are used only inside a counted free question or page
+(app.free grants that for the request); otherwise only the user's own keys are used.
 """
 
 import hashlib
@@ -82,7 +84,31 @@ class ModelChoice:
         return cls(provider, model)
 
 
+_free_tier: ContextVar[bool] = ContextVar("askthepage_free_tier", default=False)
+
+
+def installation_keys_allowed() -> bool:
+    """Self-hosted: always (the keys belong to whoever runs it). Hosted: only within a counted free question/page."""
+    return get_settings().deployment != "hosted" or _free_tier.get()
+
+
+def grant_free_tier() -> None:
+    """This request was counted as a free question or page: it may use the installation's keys."""
+    _free_tier.set(True)
+
+
+@contextmanager
+def as_free_tier() -> Iterator[None]:
+    token = _free_tier.set(True)
+    try:
+        yield
+    finally:
+        _free_tier.reset(token)
+
+
 def _installation_key(provider: str) -> SecretStr | None:
+    if not installation_keys_allowed():
+        return None
     s = get_settings()
     attr = {"gemini": "google_api_key"}.get(provider, f"{provider}_api_key")
     v = getattr(s, attr, None)
@@ -91,7 +117,7 @@ def _installation_key(provider: str) -> SecretStr | None:
 
 def installation_model(role: str) -> ModelChoice | None:
     """This installation's default for a role (backend/.env), or None when the role is off."""
-    from app.ingestion.embed import REGISTRY, chain  # late: embed imports settings-heavy modules
+    from app.ingestion.embed import REGISTRY  # late: embed imports settings-heavy modules
 
     s = get_settings()
     if role == "answer":
@@ -103,7 +129,8 @@ def installation_model(role: str) -> ModelChoice | None:
     if role == "fallback":
         return ModelChoice("gemini", s.fallback_model) if s.fallback_enabled else None
     if role == "embed":
-        first = chain()[0]
+        # the configured chain's first model (not embed.chain(): that one also filters by available keys)
+        first = next((m.strip() for m in s.embed_chain.split(",") if m.strip()), "")
         return ModelChoice(REGISTRY[first].provider, first) if first in REGISTRY else None
     if role == "rerank":
         return ModelChoice("jina", s.rerank_model) if s.rerank_enabled else None

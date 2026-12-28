@@ -22,7 +22,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.types import Command
 from pydantic import BaseModel, Field, field_validator
 
-from app import observability
+from app import free, observability
 from app.agent import answer_cache
 from app.agent.citations import strip_all_citations
 from app.agent.graph import (
@@ -293,6 +293,13 @@ async def chat(req: ChatRequest) -> AsyncIterable[ServerSentEvent]:
                 async for ev in _locked(thread_id, _replay(hit, page, req.question, config, thread_id)):
                     yield ev
                 return
+    if free.uses_our_keys():  # hosted, and the user's own keys don't cover this question: a free one, if any left
+        try:
+            await free.take_free_question()
+        except free.FreeLimitError as e:
+            body = e.body()
+            yield _error(body.pop("code"), body.pop("message"), **body)
+            return
     graph_input = {"page_id": req.page_id, "page": dataclasses.asdict(page), "question": req.question}
     run = _run(graph_input, config, thread_id, trace_id, cache, run_config, images=req.images)
     async for ev in _locked(thread_id, run):
