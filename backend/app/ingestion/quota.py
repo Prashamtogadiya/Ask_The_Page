@@ -3,12 +3,16 @@
 Google's free-tier daily quotas reset at midnight Pacific time, so usage is keyed by the Pacific date.
 Our counts are an estimate (other apps using the same key also count); when an API says "daily quota
 used up", the model is marked exhausted for the day and the next model in the chain is used.
+
+Each key has its own quota (bring-your-own-keys, PROJECT_PLAN.md §24.3), so a row's `model` column holds
+"<model>#<key fingerprint>": an HMAC fingerprint, never the key (credentials.Credentials.fingerprint).
 """
 
 import datetime as dt
 from zoneinfo import ZoneInfo
 
 from app.config import get_settings
+from app.credentials import current
 from app.ingestion.embed import REGISTRY, chain
 from app.repository import get_repository
 
@@ -19,12 +23,21 @@ def today_pt() -> dt.date:
     return dt.datetime.now(PACIFIC).date()
 
 
+def usage_key(model: str | None) -> str:
+    """The usage row for this model with this request's key."""
+    if not model:
+        return ""
+    spec = REGISTRY.get(model)
+    fp = current().fingerprint(spec.provider) if spec else ""
+    return f"{model}#{fp}" if fp else model
+
+
 async def usage_snapshot() -> list[dict]:
     rows = await get_repository().get_usage(today_pt())
     out = []
     for m in chain():
         spec = REGISTRY[m]
-        row = rows.get(m)
+        row = rows.get(usage_key(m))
         used = row.texts if row else 0
         exhausted = bool(row and row.exhausted)
         remaining = None if spec.daily_texts is None else (0 if exhausted else max(0, spec.daily_texts - used))

@@ -14,10 +14,11 @@ import logging
 import time
 from dataclasses import dataclass
 
+from app.agent.providers import ProviderError
 from app.config import get_settings
 from app.ingestion.chunk import CHUNKER_VERSION, Chunk, chunk_markdown, clean_markdown, embedding_text
-from app.ingestion.embed import QuotaExhaustedError, get_embedder
-from app.ingestion.quota import estimate_seconds, plan_models, today_pt
+from app.ingestion.embed import QuotaExhaustedError, chain, get_embedder
+from app.ingestion.quota import estimate_seconds, plan_models, today_pt, usage_key
 from app.repository import PageRecord, get_repository
 from app.tokens import count_tokens
 
@@ -40,6 +41,7 @@ class Estimate:
     planned_model: str | None
     est_seconds: int
     partial: bool  # page bigger than the per-page embedding cap
+    no_embed_key: bool = False  # no embedding provider has a key: keyword search only, until the user adds one
 
 
 def content_hash_of(markdown: str) -> str:
@@ -60,6 +62,7 @@ async def estimate(markdown: str, title: str) -> Estimate:
     n_tokens, chunks, strategy, n_embed = _prepare(markdown)
     models = await plan_models(n_embed) if n_embed else []
     model = models[0] if models else None
+    no_key = bool(n_embed) and not chain()
     tokens = sum(count_tokens(embedding_text(c, title)) for c in chunks[:n_embed])
     return Estimate(
         n_tokens,
@@ -69,6 +72,7 @@ async def estimate(markdown: str, title: str) -> Estimate:
         model,
         estimate_seconds(model, tokens),
         n_embed < len(chunks) and strategy == "rag",
+        no_key,
     )
 
 
@@ -112,6 +116,8 @@ async def _embed_with_fallback(texts: list[str], url: str) -> tuple[list[list[fl
     repo = get_repository()
     tokens = sum(count_tokens(t) for t in texts)
     candidates = await plan_models(len(texts))
+    if not candidates and not chain():
+        raise ProviderError("gemini", "missing_key", role="embed")
     if not candidates:
         raise QuotaExhaustedError("All embedding models' free quotas are used up for today. Try again tomorrow.")
     for model in candidates:
@@ -124,9 +130,9 @@ async def _embed_with_fallback(texts: list[str], url: str) -> tuple[list[list[fl
             vectors = await get_embedder(model).embed_documents(texts, progress)
         except QuotaExhaustedError as e:
             log.warning("%s; trying the next model", e)
-            await repo.mark_exhausted(today_pt(), model)
+            await repo.mark_exhausted(today_pt(), usage_key(model))
             continue
-        await repo.add_usage(today_pt(), model, len(texts), tokens)
+        await repo.add_usage(today_pt(), usage_key(model), len(texts), tokens)
         return vectors, model
     raise QuotaExhaustedError("All embedding models' free quotas are used up for today. Try again tomorrow.")
 

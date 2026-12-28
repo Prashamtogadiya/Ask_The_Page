@@ -1,8 +1,10 @@
 """Embedding models behind one interface (API only — no local models).
 
-Chain (PROJECT_PLAN.md, decided 2026-12-21): gemini-embedding-001 → gemini-embedding-2 → Jina v5 nano.
-All three produce 768-dim, L2-normalized vectors, so they share the `chunks.embedding vector(768)`
-column; each page records which model embedded it, and questions use that same model.
+Chain (PROJECT_PLAN.md, decided 2026-12-21): gemini-embedding-001 → gemini-embedding-2 → Jina v5 nano; with the
+user's own keys (§24.3) the chosen model goes first, then the others their keys allow. OpenAI's
+text-embedding-3-small joins them (`dimensions=768`). All produce 768-dim, L2-normalized vectors, so they share the
+`chunks.embedding vector(768)` column; each page records which model embedded it, and questions use that same model.
+Embedders are built per model *and key* (each key has its own limits).
 
 Verified behaviour (week 2):
 - Gemini free tier, per model: 100 texts/min, 30,000 tokens/min, 1,000 texts/DAY (every text counts).
@@ -28,6 +30,7 @@ from google import genai
 from google.genai import errors, types
 
 from app.config import get_settings
+from app.credentials import current
 from app.tokens import count_tokens
 
 log = logging.getLogger("askthepage.embed")
@@ -50,7 +53,7 @@ class QuotaExhaustedError(RuntimeError):
 @dataclass(frozen=True)
 class ModelSpec:
     name: str
-    provider: str  # gemini | jina
+    provider: str  # gemini | jina | openai
     daily_texts: int | None  # None = no daily cap (token balance instead)
     tokens_per_minute: int  # used for time estimates (our token counts)
 
@@ -59,6 +62,8 @@ REGISTRY: dict[str, ModelSpec] = {
     "gemini-embedding-001": ModelSpec("gemini-embedding-001", "gemini", 1000, 22_000),
     "gemini-embedding-2": ModelSpec("gemini-embedding-2", "gemini", 1000, 22_000),
     "jina-embeddings-v5-text-nano": ModelSpec("jina-embeddings-v5-text-nano", "jina", None, 90_000),
+    # paid per token, no daily cap; tier-1 limits are far above what one person's pages need
+    "text-embedding-3-small": ModelSpec("text-embedding-3-small", "openai", None, 900_000),
 }
 
 
@@ -117,6 +122,7 @@ class _BatchedEmbedder:
     """Shared batching/rate-limit/retry logic; subclasses implement _send()."""
 
     model_name: str
+    provider: str
     dim = 768
     BATCH_TEXTS = 30
     BATCH_TOKENS = 8_000
@@ -130,11 +136,28 @@ class _BatchedEmbedder:
     async def _send(self, texts: list[str], is_query: bool) -> list[list[float]]:
         raise NotImplementedError
 
+    async def _attempt(self, texts: list[str], is_query: bool, weight: int) -> list[list[float]]:
+        """One call. A rejected key or model becomes a ProviderError naming the provider (not retried)."""
+        from app.agent.providers import classify
+
+        await self.limiter.acquire(len(texts), weight)
+        try:
+            vecs = await self._send(texts, is_query)
+        except (_RateLimited, QuotaExhaustedError):
+            raise
+        except Exception as e:
+            err = classify(e, self.provider, "embed")
+            if err is not None and err.kind in ("auth", "billing", "not_found"):
+                raise err from e
+            raise
+        if any(len(v) != self.dim for v in vecs):
+            raise RuntimeError(f"{self.model_name}: got vectors of the wrong size (expected {self.dim})")
+        return [normalize(v) for v in vecs]
+
     async def _with_retries(self, texts: list[str], is_query: bool, weight: int) -> list[list[float]]:
         for attempt in range(self.MAX_RETRIES + 1):
-            await self.limiter.acquire(len(texts), weight)
             try:
-                return [normalize(v) for v in await self._send(texts, is_query)]
+                return await self._attempt(texts, is_query, weight)
             except _RateLimited as e:
                 if attempt == self.MAX_RETRIES:
                     raise RuntimeError(f"{self.model_name}: still rate-limited after retries") from e
@@ -162,10 +185,11 @@ class _RateLimited(Exception):
 
 
 class GeminiEmbedder(_BatchedEmbedder):
-    def __init__(self, model: str) -> None:
-        s = get_settings()
+    provider = "gemini"
+
+    def __init__(self, model: str, key: str) -> None:
         self.model_name = model
-        self._client = genai.Client(api_key=s.google_api_key.get_secret_value() if s.google_api_key else None)
+        self._client = genai.Client(api_key=key)
         self.limiter = RateLimiter(max_texts=95, max_tokens=28_000)
 
     async def _send(self, texts: list[str], is_query: bool) -> list[list[float]]:
@@ -197,11 +221,11 @@ class JinaEmbedder(_BatchedEmbedder):
     URL = "https://api.jina.ai/v1/embeddings"
     BATCH_TEXTS = 64
     BATCH_TOKENS = 30_000
+    provider = "jina"
 
-    def __init__(self, model: str) -> None:
-        s = get_settings()
+    def __init__(self, model: str, key: str) -> None:
         self.model_name = model
-        self._key = s.jina_api_key.get_secret_value() if s.jina_api_key else ""
+        self._key = key
         self.limiter = RateLimiter(max_texts=10_000, max_tokens=90_000)  # 100K tokens/min free
         self._requests = RateLimiter(max_texts=90, max_tokens=10**9)  # 100 requests/min free
 
@@ -218,6 +242,8 @@ class JinaEmbedder(_BatchedEmbedder):
         }
         async with httpx.AsyncClient(timeout=60) as c:
             r = await c.post(self.URL, json=body, headers={"Authorization": f"Bearer {self._key}"})
+        if r.status_code == 401:
+            r.raise_for_status()  # → ProviderError(auth) via classify
         if r.status_code in (402, 403):
             raise QuotaExhaustedError(f"{self.model_name}: Jina token balance used up")
         if r.status_code == 429:
@@ -227,24 +253,74 @@ class JinaEmbedder(_BatchedEmbedder):
         return [d["embedding"] for d in data]
 
 
+class OpenAIEmbedder(_BatchedEmbedder):
+    """POST /v1/embeddings with dimensions=768 (text-embedding-3 models shorten their vectors on request)."""
+
+    URL = "https://api.openai.com/v1/embeddings"
+    BATCH_TEXTS = 100
+    BATCH_TOKENS = 60_000
+    provider = "openai"
+
+    def __init__(self, model: str, key: str) -> None:
+        self.model_name = model
+        self._key = key
+        self.limiter = RateLimiter(max_texts=3_000, max_tokens=900_000)
+
+    async def _send(self, texts: list[str], is_query: bool) -> list[list[float]]:
+        body = {"model": self.model_name, "input": texts, "dimensions": self.dim, "encoding_format": "float"}
+        async with httpx.AsyncClient(timeout=60) as c:
+            r = await c.post(self.URL, json=body, headers={"Authorization": f"Bearer {self._key}"})
+        if r.status_code == 429 and not _BILLING_RE.search(r.text):
+            raise _RateLimited(float(r.headers.get("retry-after", 20)))
+        r.raise_for_status()  # 401 → auth; 429 insufficient_quota → billing (ProviderError via classify)
+        data = sorted(r.json()["data"], key=lambda d: d["index"])
+        return [d["embedding"] for d in data]
+
+
+# OpenAI answers 429 both for a rate limit and for an account without credit: only the error code tells them apart
+_BILLING_RE = re.compile(r"insufficient_quota|billing_hard_limit|spend_limit", re.I)
+
+
 def chain() -> list[str]:
-    return [m.strip() for m in get_settings().embed_chain.split(",") if m.strip()]
+    """Embedding models to try, in order. The user's choice first, then the other models their keys allow;
+    without a choice, this installation's chain. Only models whose provider has a key."""
+    creds = current()
+    chosen = creds.models.get("embed")
+    if chosen is not None:
+        order = [chosen.model, *[m for m in REGISTRY if m != chosen.model]]
+    else:
+        order = [m.strip() for m in get_settings().embed_chain.split(",") if m.strip()]
+    return [m for m in order if m in REGISTRY and creds.has_key(REGISTRY[m].provider)]
 
 
-_cache: dict[str, Embedder] = {}
+_EMBEDDERS = {"gemini": GeminiEmbedder, "jina": JinaEmbedder, "openai": OpenAIEmbedder}
+_cache: dict[tuple[str, str], Embedder] = {}  # (model, key fingerprint) → embedder (its own rate limiter)
 _override: Embedder | None = None
 
 
 def get_embedder(model: str | None = None) -> Embedder:
     if _override is not None:
         return _override
-    model = model or chain()[0]
-    if model not in _cache:
-        spec = REGISTRY.get(model)
-        if spec is None:
-            raise ValueError(f"Unknown embedding model {model!r}")
-        _cache[model] = GeminiEmbedder(model) if spec.provider == "gemini" else JinaEmbedder(model)
-    return _cache[model]
+    if model is None:
+        models = chain()
+        if not models:
+            from app.agent.providers import ProviderError
+
+            raise ProviderError("gemini", "missing_key", role="embed")
+        model = models[0]
+    spec = REGISTRY.get(model)
+    if spec is None:
+        raise ValueError(f"Unknown embedding model {model!r}")
+    creds = current()
+    key = creds.key(spec.provider)
+    if not key:
+        from app.agent.providers import ProviderError
+
+        raise ProviderError(spec.provider, "missing_key", role="embed")
+    slot = (model, creds.fingerprint(spec.provider))
+    if slot not in _cache:
+        _cache[slot] = _EMBEDDERS[spec.provider](model, key)
+    return _cache[slot]
 
 
 def set_embedder(e: Embedder | None) -> None:

@@ -12,7 +12,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from app.api.deps import verify_token
+from app.agent.providers import ProviderError
+from app.api.deps import provider_http_error, verify_token
 from app.config import get_settings
 from app.ingestion.chunk import CHUNKER_VERSION
 from app.ingestion.embed import QuotaExhaustedError
@@ -54,9 +55,10 @@ class EstimateOut(BaseModel):
     n_chunks: int
     strategy: Literal["stuff", "rag"]
     chunks_to_embed: int
-    planned_model: str | None  # None + chunks_to_embed > 0 → all quotas used up today
+    planned_model: str | None  # None + chunks_to_embed > 0 → all quotas used up today, or no embedding key
     est_seconds: int
     partial: bool
+    no_embed_key: bool = False  # no embedding provider has a key (→ offer keyword-only or adding a key)
 
 
 class CheckResponse(BaseModel):
@@ -119,6 +121,8 @@ async def ingest(req: PageIn) -> IngestResponse:
         raise HTTPException(422, str(e)) from None
     except QuotaExhaustedError as e:
         raise HTTPException(429, str(e)) from None
+    except ProviderError as e:
+        raise provider_http_error(e) from None
     return _out(res.page, res.cached, res.embed_ms)
 
 

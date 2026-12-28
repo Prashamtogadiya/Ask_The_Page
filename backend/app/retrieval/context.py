@@ -13,11 +13,12 @@ from dataclasses import dataclass
 
 from rank_bm25 import BM25Okapi
 
+from app.agent.providers import ProviderError
 from app.config import get_settings
 from app.ingestion.embed import QuotaExhaustedError, get_embedder
-from app.ingestion.quota import today_pt
+from app.ingestion.quota import today_pt, usage_key
 from app.repository import ChunkRecord, PageRecord, get_repository
-from app.retrieval.rerank import rerank
+from app.retrieval.rerank import rerank, rerank_available
 from app.tokens import count_tokens
 
 log = logging.getLogger("askthepage.retrieval")
@@ -139,7 +140,7 @@ async def build_context(
         chunks_task = asyncio.create_task(repo.all_chunks(page.id))
         try:
             qvec = await get_embedder(page.embed_model).embed_query(question)
-            _background(repo.add_usage(today_pt(), page.embed_model or "", 1, count_tokens(question)))
+            _background(repo.add_usage(today_pt(), usage_key(page.embed_model), 1, count_tokens(question)))
             vector = await repo.vector_search(page.id, qvec, top_k)
             all_chunks = await chunks_task
             if hybrid:
@@ -149,12 +150,18 @@ async def build_context(
                 candidates, strategy = vector, "rag"
         except QuotaExhaustedError as e:
             log.warning("%s → keyword (BM25) retrieval for this question", e)
-            await repo.mark_exhausted(today_pt(), page.embed_model or "")
+            await repo.mark_exhausted(today_pt(), usage_key(page.embed_model))
+            all_chunks = await chunks_task
+            candidates, strategy = bm25_rank(all_chunks, question, k=top_k), "keyword"
+        except ProviderError as e:
+            # The page was embedded with a model this request has no (working) key for, e.g. indexed with Gemini
+            # and the user now only has a Jina key: keyword search still answers; the panel offers a re-index.
+            log.warning("question embedding unavailable (%s) → keyword (BM25) retrieval", e)
             all_chunks = await chunks_task
             candidates, strategy = bm25_rank(all_chunks, question, k=top_k), "keyword"
 
     reranked = False
-    if s.rerank_enabled and len(candidates) > 1:
+    if rerank_available() and len(candidates) > 1:
         ordered = await rerank(question, candidates)
         reranked = ordered is not candidates  # rerank() returns the input unchanged if the API failed
         candidates = ordered
