@@ -1,15 +1,29 @@
 // Backend client. All backend calls happen from the side panel page (never from content
 // scripts, which run with the web page's origin and are blocked by CORS).
 
+import {
+  type Catalog,
+  type KeyCheck,
+  loadKeys,
+  loadPrefs,
+  type ProviderId,
+  providerHeaders,
+  resolveModels,
+  type Role,
+} from './providers';
+
 // The local backend. The end-to-end test build points at its own fake backend instead (.env.e2e).
 export const BACKEND_URL: string = import.meta.env.WXT_BACKEND_URL || 'http://127.0.0.1:8000';
 const TOKEN_KEY = 'apiToken';
+const CATALOG_KEY = 'providerCatalog';
 
 export interface Health {
   status: string;
   version: string;
   configured: Record<string, boolean>;
   models: Record<string, string>;
+  accepts_user_keys?: boolean;
+  installation_roles?: Partial<Record<Role, boolean>>; // jobs this backend can do with its own keys (backend/.env)
 }
 
 export interface IngestResult {
@@ -30,9 +44,10 @@ export interface Estimate {
   n_chunks: number;
   strategy: 'stuff' | 'rag';
   chunks_to_embed: number;
-  planned_model: string | null; // null with chunks_to_embed > 0 → all embedding quotas used up today
+  planned_model: string | null; // null with chunks_to_embed > 0 → all embedding quotas used up today, or no key
   est_seconds: number;
   partial: boolean;
+  no_embed_key?: boolean; // no embedding provider has a key (or embeddings are turned off)
 }
 
 export interface CheckResult {
@@ -95,10 +110,15 @@ export interface DoneInfo {
 }
 
 export interface ChatError {
-  code: string;
+  code: string; // e.g. rate_limited, missing_key, key_invalid, no_credit, model_not_found, provider_unavailable
   message: string;
   retry_after_s?: number | null;
+  provider?: ProviderId; // whose key or model it was about
+  role?: Role | null;
 }
+
+/** Errors about the user's own keys or models: the fix is in Settings. */
+export const KEY_ERRORS = new Set(['missing_key', 'key_invalid', 'no_credit', 'model_not_found', 'bad_credentials']);
 
 export class UnauthorizedError extends Error {}
 
@@ -108,8 +128,49 @@ export async function getToken(): Promise<string> {
 }
 export const setToken = (token: string) => browser.storage.local.set({ [TOKEN_KEY]: token.trim() });
 
+/** The provider catalogue (backend GET /v1/catalog), cached so the panel can show it while the backend is down. */
+let catalogCache: Catalog | null = null;
+export async function getCatalog(refresh = false): Promise<Catalog | null> {
+  if (catalogCache && !refresh) return catalogCache;
+  try {
+    const res = await fetch(`${BACKEND_URL}/v1/catalog`, {
+      headers: { 'X-API-Token': await getToken() },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    catalogCache = (await res.json()) as Catalog;
+    await browser.storage.local.set({ [CATALOG_KEY]: catalogCache });
+  } catch {
+    const r = await browser.storage.local.get(CATALOG_KEY);
+    catalogCache = (r[CATALOG_KEY] as Catalog | undefined) ?? catalogCache;
+  }
+  return catalogCache;
+}
+
+/** The user's keys and model choices, as headers (none while the keys are locked). */
+export async function userHeaders(): Promise<Record<string, string>> {
+  const [{ keys }, prefs, catalog] = await Promise.all([loadKeys(), loadPrefs(), getCatalog()]);
+  const models = catalog ? resolveModels(keys, prefs, catalog) : { ...prefs.models };
+  return providerHeaders(keys, models);
+}
+
 async function authHeaders(): Promise<Record<string, string>> {
-  return { 'Content-Type': 'application/json', 'X-API-Token': await getToken() };
+  return { 'Content-Type': 'application/json', 'X-API-Token': await getToken(), ...(await userHeaders()) };
+}
+
+/** Ask the backend to check one key with its provider (a free call where the provider has one). Only that key is
+ *  sent, nothing else. */
+export async function checkKey(provider: ProviderId, key: string): Promise<KeyCheck> {
+  const header = `X-Provider-Key-${provider.charAt(0).toUpperCase()}${provider.slice(1)}`;
+  const res = await fetch(`${BACKEND_URL}/v1/keys/check`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-API-Token': await getToken(), [header]: key },
+    body: JSON.stringify({ provider }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (res.status === 401) throw new UnauthorizedError('Missing or invalid API token');
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as KeyCheck;
 }
 
 export async function getHealth(timeoutMs = 4000): Promise<Health> {

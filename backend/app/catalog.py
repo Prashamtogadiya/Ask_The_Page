@@ -192,8 +192,12 @@ ROLE_PREFERENCE = {
 
 
 def catalog() -> dict:
+    from app.ingestion.embed import REGISTRY
+
     return {
         "providers": [asdict(p) for p in PROVIDERS],
         "roles": ROLE_INFO,
         "role_preference": ROLE_PREFERENCE,
+        # the only embedding models the database can store (768 dims), by provider
+        "embed_models": {m: spec.provider for m, spec in REGISTRY.items()},
     }

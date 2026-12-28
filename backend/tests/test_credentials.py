@@ -310,6 +310,7 @@ def test_catalog_lists_providers_with_defaults_for_their_roles(client, auth):
     for p in cat["providers"]:
         if "embed" in p["defaults"]:
             assert p["defaults"]["embed"] in REGISTRY  # 768-dim models only
+    assert cat["embed_models"]["text-embedding-3-small"] == "openai" and len(cat["embed_models"]) == len(REGISTRY)
 
 
 def _fake_check(monkeypatch, status: int, payload: dict | None = None, calls: list | None = None):
