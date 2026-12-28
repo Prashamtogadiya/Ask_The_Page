@@ -4,16 +4,20 @@ Windows: psycopg's async mode needs a SelectorEventLoop — start the server wit
 """
 
 import asyncio
+import logging
 import sys
 import time
 from weakref import WeakKeyDictionary
 
+import psycopg
 from pgvector.psycopg import register_vector_async
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
 from app.config import get_settings
+
+log = logging.getLogger("askthepage.db")
 
 _pool: AsyncConnectionPool | None = None
 _saver_pool: AsyncConnectionPool | None = None
@@ -38,7 +42,21 @@ async def _mark_returned(conn: AsyncConnection) -> None:
 
 async def _configure(conn: AsyncConnection) -> None:
     await register_vector_async(conn)  # vector <-> Python list / numpy
+    await _vector_search_settings(conn)
     _returned_at[conn] = time.monotonic()  # brand-new connections don't need a ping
+
+
+async def _vector_search_settings(conn: AsyncConnection) -> None:
+    """Filtered vector search must return k rows. Every search is filtered to one page, and the HNSW index alone
+    finds the ef_search (40) nearest chunks of ALL pages, then the filter keeps that page's: verified on Neon
+    (pgvector 0.8.7, iterative scan off), a page-filtered search through the index returned 0 of 20. With
+    iterative scan the index keeps going until the LIMIT is met (strict_order: still exact distance order)."""
+    try:
+        await conn.execute("SET hnsw.iterative_scan = strict_order")  # pgvector >= 0.8 (1.0 has it on by default)
+        await conn.commit()
+    except psycopg.Error as e:  # an older pgvector: the planner's exact page-index plan still answers correctly
+        await conn.rollback()
+        log.warning("hnsw.iterative_scan unavailable (%s): filtered vector searches may return fewer rows", e)
 
 
 def check_event_loop() -> None:
