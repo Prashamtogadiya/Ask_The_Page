@@ -9,14 +9,10 @@ text ABOUT prompt injection (0.9995).
 Output guard: no images; links only to the page's own site or cited sources; flag credential/payment asks.
 """
 
-import hashlib
 import logging
 import re
 from dataclasses import dataclass
 from urllib.parse import urlparse
-
-from app.cache import TTLCache
-from app.config import get_settings
 
 log = logging.getLogger("askthepage.security")
 
@@ -58,35 +54,6 @@ def scrub(text: str) -> GuardResult:
         return GuardResult(text, [])
     # rebuild with line breaks (Markdown structure such as lists/tables stays readable)
     return GuardResult("\n".join(p for p in kept if p is not None).strip(), removed)
-
-
-_pg_cache: TTLCache[str, float] = TTLCache("prompt_guard", maxsize=4096, ttl_s=86400)
-
-
-async def prompt_guard_score(text: str) -> float | None:
-    """Groq Prompt Guard 2 (86M) probability that `text` is an injection/jailbreak; None if unavailable."""
-    key = hashlib.sha256(text.encode()).hexdigest()
-    if (cached := _pg_cache.get(key)) is not None:
-        return cached
-    s = get_settings()
-    from app.credentials import current
-
-    groq_key = current().key("groq")
-    if not groq_key:
-        return None
-    try:
-        import groq
-
-        client = groq.AsyncGroq(api_key=groq_key, max_retries=0, timeout=10)
-        r = await client.chat.completions.create(
-            model=s.guard_model, messages=[{"role": "user", "content": text[:2000]}]
-        )
-        score = float((r.choices[0].message.content or "0").strip())
-    except Exception as e:  # quota, network, unparsable: the heuristics still apply
-        log.info("prompt guard unavailable (%s)", type(e).__name__)
-        return None
-    _pg_cache.set(key, score)
-    return score
 
 
 # ---------------------------------------------------------------- output guard

@@ -18,7 +18,39 @@ sys.stdout.reconfigure(encoding="utf-8")
 from pydantic import BaseModel, Field  # noqa: E402
 
 from app.config import get_settings  # noqa: E402
-from app.security.guards import INSTRUCTION_RE, prompt_guard_score  # noqa: E402
+from app.security.guards import INSTRUCTION_RE  # noqa: E402
+
+_pg_cache: dict[str, float] = {}
+
+
+async def prompt_guard_score(text: str) -> float | None:
+    """Groq Prompt Guard 2 (86M) probability that `text` is an injection/jailbreak; None if unavailable.
+    Only this eval uses it (it lost to the Flash-Lite scanner in week 6, and Groq allows ~100 calls a day), so it
+    lives here rather than in the app."""
+    import hashlib
+
+    import groq
+
+    from app.credentials import current
+
+    key = hashlib.sha256(text.encode()).hexdigest()
+    if key in _pg_cache:
+        return _pg_cache[key]
+    groq_key = current().key("groq")
+    if not groq_key:
+        return None
+    try:
+        client = groq.AsyncGroq(api_key=groq_key, max_retries=0, timeout=10)
+        r = await client.chat.completions.create(
+            model=get_settings().guard_model, messages=[{"role": "user", "content": text[:2000]}]
+        )
+        score = float((r.choices[0].message.content or "0").strip())
+    except Exception as e:  # quota, network, unparsable
+        print(f"prompt guard unavailable ({type(e).__name__})")
+        return None
+    _pg_cache[key] = score
+    return score
+
 
 R = Path(__file__).parent
 PROMPT = """You check text taken from web pages before an AI assistant reads it.
