@@ -58,6 +58,7 @@ import {
   WrongPasswordError,
 } from '@/lib/providers';
 import { cn, glass } from '@/lib/utils';
+import { AccountSection } from './connect';
 
 // ---------------------------------------------------------------- state
 export interface ProviderState {
@@ -381,7 +382,8 @@ function ProviderCard(props: { provider: ProviderInfo; state: ProviderState; ope
 const selectClass =
   'h-8 w-full min-w-0 rounded-md border border-input bg-transparent px-2 text-xs shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50 dark:bg-input/30';
 
-function RoleRow({ role, state, installation }: { role: Role; state: ProviderState; installation?: boolean }) {
+function RoleRow({ role, state, installation, cloud }: { role: Role; state: ProviderState; installation?: boolean; cloud?: boolean }) {
+  const builtIn = cloud ? "AskThePage Cloud's free questions" : "the backend's own key";
   const { catalog, keys, prefs } = state;
   const info = catalog?.roles[role];
   const required = REQUIRED_ROLES.includes(role);
@@ -428,7 +430,7 @@ function RoleRow({ role, state, installation }: { role: Role; state: ProviderSta
       <p className="text-[11px] leading-snug text-muted-foreground">{info.about}</p>
       {off ? null : candidates.length === 0 ? (
         <p className="text-xs text-muted-foreground">
-          {current ? `Using ${describeChoice(catalog, current)}.` : installation ? "Uses the backend's own key. Or add a key from: " : 'Needs a key from: '}
+          {current ? `Using ${describeChoice(catalog, current)}.` : installation ? `Uses ${builtIn}. Or add a key from: ` : 'Needs a key from: '}
           {!current &&
             catalog.providers
               .filter((p) => p.roles.includes(role))
@@ -447,7 +449,7 @@ function RoleRow({ role, state, installation }: { role: Role; state: ProviderSta
               pick(p?.defaults[role] ? `${p.id}:${p.defaults[role]}` : null);
             }}
           >
-            {!currentChoice && <option value="">{installation ? "Backend's own key" : 'Not set'}</option>}
+            {!currentChoice && <option value="">{installation ? (cloud ? 'Free questions' : "Backend's own key") : 'Not set'}</option>}
             {candidates.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
@@ -628,6 +630,9 @@ export function SettingsView(props: {
   focus?: ProviderId | null;
   /** jobs the backend can do with its own keys (health.installation_roles) */
   installation?: Partial<Record<Role, boolean>>;
+  /** signed out, or switching backend: back to the connect screen */
+  onDisconnected?: () => void;
+  cloud?: boolean; // connected to AskThePage Cloud
 }) {
   const { state } = props;
   const [open, setOpen] = useState<ProviderId | null>(props.focus ?? null);
@@ -664,12 +669,15 @@ export function SettingsView(props: {
               <Section title="Models" description="Which model does each job. Pick from the providers you have keys for.">
                 <div className="flex flex-col">
                   {ROLES.map((r) => (
-                    <RoleRow key={r} role={r} state={state} installation={props.installation?.[r]} />
+                    <RoleRow key={r} role={r} state={state} installation={props.installation?.[r]} cloud={props.cloud} />
                   ))}
                 </div>
               </Section>
               <Section title="Security">
                 <LockSection state={state} />
+              </Section>
+              <Section title="Account">
+                <AccountSection onDisconnected={props.onDisconnected ?? (() => undefined)} />
               </Section>
             </>
           )}

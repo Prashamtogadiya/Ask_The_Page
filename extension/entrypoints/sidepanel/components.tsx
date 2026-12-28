@@ -122,19 +122,28 @@ const JOB_FLOWS: Record<string, string> = {
 
 /** "Where your data goes", from the model each job uses ("groq:openai/gpt-oss-120b"); jobs whose provider is
  *  unknown (the backend's own defaults) are listed as such. */
-export function dataFlows(models: Record<string, string | undefined>): [string, string][] {
+export function dataFlows(models: Record<string, string | undefined>, mode: 'self' | 'cloud' = 'self'): [string, string][] {
   const byProvider = new Map<string, string[]>();
   for (const [job, text] of Object.entries(JOB_FLOWS)) {
     const value = models[job];
     if (value === 'off') continue;
-    const who = value ? (PROVIDER_NAMES[value.split(':')[0] ?? ''] ?? value.split(':')[0]!) : 'Backend default';
+    const who = value
+      ? (PROVIDER_NAMES[value.split(':')[0] ?? ''] ?? value.split(':')[0]!)
+      : mode === 'cloud'
+        ? "AskThePage Cloud's providers (free questions)"
+        : 'Your backend’s own keys';
     byProvider.set(who, [...(byProvider.get(who) ?? []), text]);
   }
   return [
     ...[...byProvider.entries()].map(([who, texts]) => [who, texts.join(' ')] as [string, string]),
     ['Linked sites', 'Only links you approved; never private or local addresses.'],
     ['Langfuse', 'Quality traces, if your backend has Langfuse keys. Emails, card and phone numbers and keys are masked first.'],
-    ['Your database', 'Pages you indexed and conversation memory, until you forget them.'],
+    mode === 'cloud'
+      ? [
+          'AskThePage Cloud',
+          'Pages you used and conversation memory, until you forget them or delete your data. Your own keys pass through for each request and are never stored.',
+        ]
+      : ['Your database', 'Pages you indexed and conversation memory, until you forget them.'],
   ];
 }
 
@@ -624,15 +633,17 @@ const KEY_ERROR_TITLES: Record<string, string> = {
   no_credit: 'No credit left',
   model_not_found: "That model isn't available",
   bad_credentials: 'A saved key looks broken',
+  free_limit: 'Free questions used up for today',
 };
 
 function ErrorAlert({ msg, onRetry, onSettings }: { msg: Msg; onRetry?: () => void; onSettings?: () => void }) {
   const left = useSecondsLeft(msg.retryAt);
   const who = PROVIDER_NAMES[msg.errorProvider ?? 'groq'] ?? msg.errorProvider ?? 'The provider';
   if (msg.errorCode && KEY_ERROR_TITLES[msg.errorCode]) {
+    const limit = msg.errorCode === 'free_limit'; // a daily limit, not a fault
     return (
-      <Alert variant="destructive" className="mt-1">
-        <KeyRound />
+      <Alert variant={limit ? 'default' : 'destructive'} className="mt-1">
+        {limit ? <Clock /> : <KeyRound />}
         <AlertTitle>{KEY_ERROR_TITLES[msg.errorCode]}</AlertTitle>
         <AlertDescription>
           <p>{msg.error}</p>
@@ -640,10 +651,10 @@ function ErrorAlert({ msg, onRetry, onSettings }: { msg: Msg; onRetry?: () => vo
             {onSettings && (
               <Button variant="outline" size="sm" className="text-foreground" onClick={onSettings}>
                 <KeyRound />
-                Fix in Settings
+                {msg.errorCode === 'free_limit' ? 'Use your own key' : 'Fix in Settings'}
               </Button>
             )}
-            {onRetry && (
+            {onRetry && !limit && (
               <Button variant="ghost" size="sm" className="text-foreground" onClick={onRetry}>
                 <RotateCw />
                 Try again

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AskThePage: privacy policy and terms</title>
+    <style>
+      :root { color-scheme: light dark; font: 15px/1.6 system-ui, sans-serif; }
+      body { max-width: 46rem; margin: 2rem auto; padding: 0 1.25rem 4rem; }
+      h1 { font-size: 1.6rem; margin-bottom: 0.2rem; }
+      h2 { font-size: 1.15rem; margin-top: 2rem; }
+      .muted { opacity: 0.7; }
+      table { border-collapse: collapse; width: 100%; font-size: 0.92rem; }
+      td, th { border: 1px solid #8884; padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
+    </style>
+  </head>
+  <body>
+    <h1>AskThePage: privacy policy and terms</h1>
+    <p class="muted">Version 2026-12-28. Applies to AskThePage Cloud. If you use your own backend, your data stays with it
+      and with the AI providers you choose.</p>
+
+    <h2>What AskThePage does with your data</h2>
+    <p>AskThePage answers questions about a web page, a PDF, a video's captions or text you select. Nothing is sent until
+      you choose to use a page, a selection, a web search or a link.</p>
+    <table>
+      <tr><th>Data</th><th>Why</th><th>Kept</th></tr>
+      <tr><td>The text of pages you choose to use, split into excerpts (and their search vectors)</td><td>To answer your questions with citations</td><td>Until you forget the page or delete your data</td></tr>
+      <tr><td>Your questions and the answers (conversation memory)</td><td>Follow-up questions</td><td>Until you forget the page or delete your data</td></tr>
+      <tr><td>Answers to a first question about a page (answer cache, yours only)</td><td>Answer it again instantly</td><td>7 days, or until you forget the page</td></tr>
+      <tr><td>Images you attach</td><td>To answer about them</td><td>Not kept: used for that question only</td></tr>
+      <tr><td>A pseudonymous account id from Google (not your email or name), when you accepted these terms, when you were last seen</td><td>Your account and your own data</td><td>Until you delete your data</td></tr>
+      <tr><td>How many free questions and pages you used today</td><td>Daily free limits</td><td>Per day</td></tr>
+      <tr><td>Your own AI provider keys</td><td>Sent with each request when you add them</td><td>Never stored on our servers. In the extension only (you can lock them with a password)</td></tr>
+    </table>
+
+    <h2>Who else receives data</h2>
+    <p>To answer, page excerpts and your question are sent to the AI providers that do each job: the ones you choose in
+      Settings with your own keys, or the ones AskThePage Cloud uses for free questions (Groq, Google Gemini, Jina AI).
+      Web searches you approve go to Tavily, and links you approve are fetched from their websites. Quality traces may
+      be sent to Langfuse with emails, card and phone numbers and keys masked first. Each provider's own policy applies.</p>
+
+    <h2>Limited Use</h2>
+    <p>The use of information received from Chrome extension APIs complies with the Chrome Web Store User Data Policy,
+      including the Limited Use requirements. Page content is used only to answer your questions. It is never sold,
+      never used for advertising, and never used to train models by AskThePage.</p>
+
+    <h2>Your choices</h2>
+    <ul>
+      <li>"Forget this page" (the shield button) deletes a page, its excerpts, cached answers and conversation.</li>
+      <li>Settings → Account → "Delete my data" deletes everything kept about you, including your account.</li>
+      <li>You can stop using AskThePage Cloud at any time and use your own backend instead.</li>
+    </ul>
+
+    <h2>Terms</h2>
+    <ul>
+      <li>You must be 18 or older.</li>
+      <li>Don't use AskThePage to break the law, to attack or overload it, to get around its limits (for example with
+        several accounts), or against the usage policies of the AI providers.</li>
+      <li>Free questions are limited per day and may change or stop. Answers can be wrong: check the cited excerpts.</li>
+      <li>Your own API keys are your responsibility, including what using them costs. Their providers' terms apply to them.</li>
+      <li>AskThePage is open source (MIT licence) and provided "as is", without warranty.</li>
+    </ul>
+  </body>
+</html>

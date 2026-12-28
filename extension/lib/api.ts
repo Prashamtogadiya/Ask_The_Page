@@ -12,9 +12,11 @@ import {
   type Role,
 } from './providers';
 
-// The local backend. The end-to-end test build points at its own fake backend instead (.env.e2e).
-export const BACKEND_URL: string = import.meta.env.WXT_BACKEND_URL || 'http://127.0.0.1:8000';
-const TOKEN_KEY = 'apiToken';
+import { authHeader, baseUrl, isConnected, SELF_URL, TOKEN_KEY, useOwnBackend } from './connection';
+
+// The backend: your own (SELF_URL) or AskThePage Cloud, whichever you connected to (lib/connection.ts). The
+// end-to-end test build points at its own fake backends (.env.e2e).
+export const BACKEND_URL = SELF_URL;
 const CATALOG_KEY = 'providerCatalog';
 
 export interface Health {
@@ -118,23 +120,25 @@ export interface ChatError {
 }
 
 /** Errors about the user's own keys or models: the fix is in Settings. */
-export const KEY_ERRORS = new Set(['missing_key', 'key_invalid', 'no_credit', 'model_not_found', 'bad_credentials']);
+export const KEY_ERRORS = new Set(['missing_key', 'key_invalid', 'no_credit', 'model_not_found', 'bad_credentials', 'free_limit']);
 
 export class UnauthorizedError extends Error {}
 
+/** Connected to a backend (your own, with its access token; or the cloud, signed in). */
 export async function getToken(): Promise<string> {
-  const r = await browser.storage.local.get(TOKEN_KEY);
-  return (r[TOKEN_KEY] as string | undefined) ?? '';
+  return (await isConnected()) ? 'connected' : '';
 }
-export const setToken = (token: string) => browser.storage.local.set({ [TOKEN_KEY]: token.trim() });
+/** Use your own backend with this access token. */
+export const setToken = (token: string) => useOwnBackend(token);
+export { TOKEN_KEY };
 
 /** The provider catalogue (backend GET /v1/catalog), cached so the panel can show it while the backend is down. */
 let catalogCache: Catalog | null = null;
 export async function getCatalog(refresh = false): Promise<Catalog | null> {
   if (catalogCache && !refresh) return catalogCache;
   try {
-    const res = await fetch(`${BACKEND_URL}/v1/catalog`, {
-      headers: { 'X-API-Token': await getToken() },
+    const res = await fetch(`${await baseUrl()}/v1/catalog`, {
+      headers: await authHeader(),
       signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -155,16 +159,16 @@ export async function userHeaders(): Promise<Record<string, string>> {
 }
 
 async function authHeaders(): Promise<Record<string, string>> {
-  return { 'Content-Type': 'application/json', 'X-API-Token': await getToken(), ...(await userHeaders()) };
+  return { 'Content-Type': 'application/json', ...(await authHeader()), ...(await userHeaders()) };
 }
 
 /** Ask the backend to check one key with its provider (a free call where the provider has one). Only that key is
  *  sent, nothing else. */
 export async function checkKey(provider: ProviderId, key: string): Promise<KeyCheck> {
   const header = `X-Provider-Key-${provider.charAt(0).toUpperCase()}${provider.slice(1)}`;
-  const res = await fetch(`${BACKEND_URL}/v1/keys/check`, {
+  const res = await fetch(`${await baseUrl()}/v1/keys/check`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-API-Token': await getToken(), [header]: key },
+    headers: { 'Content-Type': 'application/json', ...(await authHeader()), [header]: key },
     body: JSON.stringify({ provider }),
     signal: AbortSignal.timeout(20_000),
   });
@@ -174,7 +178,7 @@ export async function checkKey(provider: ProviderId, key: string): Promise<KeyCh
 }
 
 export async function getHealth(timeoutMs = 4000): Promise<Health> {
-  const res = await fetch(`${BACKEND_URL}/v1/health`, { signal: AbortSignal.timeout(timeoutMs) });
+  const res = await fetch(`${await baseUrl()}/v1/health`, { signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) throw new Error(`Backend returned HTTP ${res.status}`);
   return (await res.json()) as Health;
 }
@@ -210,7 +214,7 @@ async function toApiError(res: Response): Promise<ApiError> {
 }
 
 async function postJson<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(`${BACKEND_URL}${path}`, {
+  const res = await fetch(`${await baseUrl()}${path}`, {
     method: 'POST',
     headers: await authHeaders(),
     body: JSON.stringify(body),
@@ -249,9 +253,9 @@ export const getYoutubeTranscript = (url: string, languages: string[]) =>
 
 /** Raw PDF bytes → Markdown with "## Page N" sections. Nothing is stored by this call. */
 export async function extractPdf(bytes: ArrayBuffer, filename: string): Promise<PdfExtract> {
-  const res = await fetch(`${BACKEND_URL}/v1/pdf/extract?filename=${encodeURIComponent(filename.slice(0, 500))}`, {
+  const res = await fetch(`${await baseUrl()}/v1/pdf/extract?filename=${encodeURIComponent(filename.slice(0, 500))}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/pdf', 'X-API-Token': await getToken() },
+    headers: { 'Content-Type': 'application/pdf', ...(await authHeader()), ...(await userHeaders()) },
     body: bytes,
   });
   if (res.status === 401) throw new UnauthorizedError('Invalid access token');
@@ -270,7 +274,7 @@ export const ingestPage = (body: PageBody, embed = true, reindex = false) =>
 /** Forget a page on the server: its text, chunks and vectors, and (with threadId) that conversation. */
 export async function deletePage(pageId: string, threadId?: string): Promise<void> {
   const q = threadId ? `?thread_id=${encodeURIComponent(threadId)}` : '';
-  const res = await fetch(`${BACKEND_URL}/v1/pages/${encodeURIComponent(pageId)}${q}`, {
+  const res = await fetch(`${await baseUrl()}/v1/pages/${encodeURIComponent(pageId)}${q}`, {
     method: 'DELETE',
     headers: await authHeaders(),
   });
@@ -279,11 +283,35 @@ export async function deletePage(pageId: string, threadId?: string): Promise<voi
 }
 
 /** 👍 = 1, 👎 = 0 — stored as a score on the answer's Langfuse trace. */
+/** AskThePage Cloud: today's free questions and pages (what's used, and the daily allowance). */
+export interface FreeStatus {
+  questions_used: number;
+  questions_per_day: number;
+  pages_used: number;
+  pages_per_day: number;
+  pool_left: number;
+  resets_at: string;
+}
+
+export async function getMe(): Promise<{ deployment: 'self_hosted' | 'hosted'; free?: FreeStatus }> {
+  const res = await fetch(`${await baseUrl()}/v1/me`, { headers: await authHeaders(), signal: AbortSignal.timeout(8000) });
+  if (res.status === 401) throw new UnauthorizedError('Sign in again');
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as { deployment: 'self_hosted' | 'hosted'; free?: FreeStatus };
+}
+
+/** AskThePage Cloud: delete everything kept about you (pages, conversations, counts, the account). */
+export async function deleteMyData(): Promise<void> {
+  const res = await fetch(`${await baseUrl()}/v1/me`, { method: 'DELETE', headers: await authHeaders() });
+  if (res.status === 401) throw new UnauthorizedError('Sign in again');
+  if (!res.ok) throw await toApiError(res);
+}
+
 export const sendFeedback = (trace_id: string, value: 0 | 1, comment?: string) =>
   postJson<{ recorded: boolean }>('/v1/feedback', { trace_id, value, comment });
 
 export async function getUsage(): Promise<ModelUsage[]> {
-  const res = await fetch(`${BACKEND_URL}/v1/usage`, { headers: await authHeaders() });
+  const res = await fetch(`${await baseUrl()}/v1/usage`, { headers: await authHeaders() });
   if (!res.ok) throw new Error(`Usage failed: HTTP ${res.status}`);
   return ((await res.json()) as { embedding: ModelUsage[] }).embedding;
 }
@@ -321,7 +349,7 @@ export const resumeChat = (
 ) => streamSse('/v1/chat/resume', body, handlers, signal);
 
 async function streamSse(path: string, body: unknown, handlers: ChatHandlers, signal: AbortSignal): Promise<void> {
-  const res = await fetch(`${BACKEND_URL}${path}`, {
+  const res = await fetch(`${await baseUrl()}${path}`, {
     method: 'POST',
     headers: await authHeaders(),
     body: JSON.stringify(body),

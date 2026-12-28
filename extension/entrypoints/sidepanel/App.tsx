@@ -17,7 +17,6 @@ import {
   type ModelUsage,
   type PageBody,
   sendFeedback,
-  setToken,
   streamChat,
   UnauthorizedError,
 } from '@/lib/api';
@@ -71,12 +70,13 @@ import {
   PageButton,
   type PageTone,
   type SelectionView,
-  TokenSetup,
   UserMessage,
   dataFlows,
 } from './components';
 import { type AttachedImage, Composer, type ComposerContext } from './composer';
 import { canAnswer, SettingsView, SetupCard, UnlockCard, useProviders } from './settings';
+import { ConnectScreen } from './connect';
+import { getConnection, type Mode } from '@/lib/connection';
 import type { ProviderId } from '@/lib/providers';
 import { SceneCanvas } from './scene-canvas';
 
@@ -121,6 +121,7 @@ let nextId = 1;
 export default function App() {
   const [backendOk, setBackendOk] = useState<boolean | null>(null);
   const [health, setHealth] = useState<Health | null>(null);
+  const [mode, setMode] = useState<Mode | null>(null); // the backend: your own, or AskThePage Cloud
   const providers = useProviders();
   // AI providers & keys: open (with a provider to show first), or closed
   const [settings, setSettings] = useState<{ focus: ProviderId | null } | null>(null);
@@ -177,6 +178,7 @@ export default function App() {
   useEffect(() => {
     void checkBackend();
     void getToken().then((t) => setHasToken(Boolean(t)));
+    void getConnection().then((c) => setMode(c?.mode ?? null));
   }, [checkBackend]);
 
   // the provider catalogue needs the access token and a running backend: load it again once both are there
@@ -785,13 +787,13 @@ export default function App() {
   // ---------- render
   if (hasToken === false)
     return (
-      <TokenSetup
-        onSave={(t) =>
-          void setToken(t).then(() => {
-            loadedKey.current = null;
-            setHasToken(true);
-          })
-        }
+      <ConnectScreen
+        onConnected={() => {
+          loadedKey.current = null;
+          setHasToken(true);
+          void getConnection().then((c) => setMode(c?.mode ?? null));
+          void checkBackend();
+        }}
       />
     );
 
@@ -896,7 +898,7 @@ export default function App() {
         theme={theme}
         onTheme={chooseTheme}
         onSettings={() => openSettings()}
-        flows={dataFlows(flowModels)}
+        flows={dataFlows(flowModels, mode ?? 'self')}
         backendOk={backendOk}
         onForget={chatKey && !busy ? () => void forget() : undefined}
         canReset={messages.length > 0 && !busy}
@@ -910,7 +912,14 @@ export default function App() {
       {backendOk === false && (
         <Banner>
           <span>
-            Backend not reachable. Run <code>uv run python run.py</code> in <code>backend</code>.
+            {mode === 'cloud' ? (
+              "AskThePage Cloud can't be reached right now."
+            ) : (
+              <>
+                Your backend isn't reachable. Start it: <code>docker compose up -d</code> (or <code>uv run python run.py</code> in{' '}
+                <code>backend</code>).
+              </>
+            )}
           </span>
           <Button variant="outline" size="xs" onClick={() => void checkBackend().then(() => loadPage(tab, true))}>
             Retry
@@ -1114,7 +1123,12 @@ export default function App() {
           state={providers}
           focus={settings.focus}
           installation={health?.installation_roles}
+          cloud={mode === 'cloud'}
           onClose={() => setSettings(null)}
+          onDisconnected={() => {
+            setSettings(null);
+            setHasToken(false);
+          }}
         />
       )}
     </main>
