@@ -93,6 +93,10 @@ class Settings(BaseSettings):
     defense_output: bool = True  # no images; links only to the page's site or cited sources
     verify_answers: bool = True  # answer checker on search-based answers (uses the small model's quota)
     tracing_enabled: bool = True  # Langfuse tracing when keys are configured
+    # Operations (PROJECT_PLAN.md §25.1)
+    log_format: Literal["text", "json"] = "text"  # json in Docker / hosted: one object per line
+    log_level: str = "INFO"
+    metrics_token: SecretStr | None = None  # protects /metrics; hosted without one: /metrics is off
 
     def configured(self) -> dict[str, bool]:
         """Which secrets are present (booleans only — safe to expose)."""

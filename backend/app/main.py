@@ -1,9 +1,11 @@
 """FastAPI entry point. Start with:  uv run python run.py   (or: uv run python run.py --reload)"""
 
 import logging
+import secrets
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Header, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import observability
@@ -11,10 +13,13 @@ from app.agent.graph import init_graph
 from app.api import account, chat, keys, pages
 from app.config import get_settings
 from app.credentials import HEADER_NAMES, ROLES, Credentials, CredentialsMiddleware, as_free_tier
-from app.db import close_pool, open_checkpointer, open_pool
+from app.db import close_pool, get_pool, open_checkpointer, open_pool, pool_open
+from app.telemetry import RequestContextMiddleware, configure_logging, metrics_response
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 settings = get_settings()
+configure_logging(settings.log_format, settings.log_level)
+log = logging.getLogger("askthepage.main")
+MIGRATIONS = Path(__file__).resolve().parent.parent / "db" / "migrations"
 
 
 @asynccontextmanager
@@ -40,6 +45,8 @@ def create_app(*, with_db: bool = True) -> FastAPI:
     # CORS so CORS wraps it (the last added middleware is the outermost): a 400 for a malformed key header still
     # carries CORS headers the panel can read.
     app.add_middleware(CredentialsMiddleware)
+    # request id, latency and status metrics (§25.1): outside the credentials check, so its 400s are counted too
+    app.add_middleware(RequestContextMiddleware)
 
     # Only the extension may call us from a browser context. Until the extension ID is
     # pinned (EXTENSION_ORIGIN), allow any chrome-extension:// origin — never web pages.
@@ -48,8 +55,49 @@ def create_app(*, with_db: bool = True) -> FastAPI:
         allow_origins=[settings.extension_origin] if settings.extension_origin else [],
         allow_origin_regex=None if settings.extension_origin else r"chrome-extension://[a-p]{32}",
         allow_methods=["GET", "POST", "DELETE"],
-        allow_headers=["Content-Type", "X-API-Token", "Authorization", *HEADER_NAMES],
+        allow_headers=["Content-Type", "X-API-Token", "Authorization", "X-Request-ID", *HEADER_NAMES],
+        expose_headers=["X-Request-ID"],
     )
+
+    @app.get("/v1/live")
+    async def live() -> dict:
+        """Liveness: the process answers. (Restart it if this fails.)"""
+        return {"status": "ok"}
+
+    @app.get("/v1/ready")
+    async def ready(response: Response) -> dict:
+        """Readiness: can this instance serve requests? The database answers and every migration is applied.
+        (Send no traffic here while this fails; don't restart for it.)"""
+        checks: dict[str, str] = {}
+        if not pool_open():
+            checks["database"] = "not used" if not with_db else "not connected"
+        else:
+            try:
+                async with get_pool().connection() as conn:
+                    rows = await (await conn.execute("SELECT name FROM schema_migrations")).fetchall()
+                applied = {r["name"] for r in rows}
+                missing = sorted(f.name for f in MIGRATIONS.glob("*.sql") if f.name not in applied)
+                checks["database"] = "ok"
+                checks["migrations"] = "ok" if not missing else f"missing: {', '.join(missing)}"
+            except Exception as e:  # never leak connection details
+                checks["database"] = f"error ({type(e).__name__})"
+        ok = all(v in ("ok", "not used") for v in checks.values())
+        response.status_code = 200 if ok else 503
+        return {"status": "ok" if ok else "unavailable", "checks": checks}
+
+    @app.get("/metrics", include_in_schema=False)
+    async def metrics(authorization: str | None = Header(default=None)) -> Response:
+        """Prometheus metrics. With METRICS_TOKEN set: `Authorization: Bearer <token>`. A hosted backend without
+        one doesn't expose them at all (usage numbers aren't public); a self-hosted one listens on 127.0.0.1 only."""
+        token = settings.metrics_token
+        if token is not None and token.get_secret_value():
+            given = (authorization or "").removeprefix("Bearer ").strip()
+            if not secrets.compare_digest(given, token.get_secret_value()):
+                raise HTTPException(401, "metrics token required")
+        elif settings.deployment == "hosted":
+            raise HTTPException(404)
+        body, content_type = metrics_response()
+        return Response(body, media_type=content_type)
 
     @app.get("/v1/health")
     async def health() -> dict:

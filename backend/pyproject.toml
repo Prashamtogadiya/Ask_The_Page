@@ -22,6 +22,7 @@ dependencies = [
     "langgraph-checkpoint-postgres>=3.3.0",
     "numpy>=2.5.5",
     "pgvector>=0.5.1",
+    "prometheus-client>=0.27.0",
     "psycopg-pool>=3.3.4",
     "psycopg[binary]>=3.3.10",
     "pydantic-settings>=2.16.4",
