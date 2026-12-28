@@ -5,6 +5,10 @@
 Everything above the model calls is real: the API, SSE streaming, the LangGraph agent, chunking, retrieval,
 citations and guards. What's fake: the models (a fixed, cited answer; bag-of-words embeddings) and the database
 (in memory). No network, no API keys, no quota. Never use it as a real backend: it answers every question the same.
+
+Bring-your-own-keys: key checks are faked (a key starting "e2e-good" works, "e2e-bad" is rejected), an answer made
+with a key sent by the panel says so ("Your OpenRouter model says: …"), and POST /e2e/installation {"answer": false}
+takes this server's own answer key away, so the panel's first-run setup shows (tests only).
 """
 
 import hashlib
@@ -13,6 +17,7 @@ import re
 import sys
 from pathlib import Path
 
+import httpx
 import uvicorn
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
@@ -21,9 +26,12 @@ from pydantic import SecretStr
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import app.agent.llm as llm  # noqa: E402
+import app.api.keys as keys_api  # noqa: E402
 import app.security.scanner as scanner  # noqa: E402
 from app.agent.graph import init_graph  # noqa: E402
+from app.agent.providers import PROVIDER_NAMES  # noqa: E402
 from app.config import get_settings  # noqa: E402
+from app.credentials import current  # noqa: E402
 from app.ingestion.embed import set_embedder  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.repository import InMemoryRepository, set_repository  # noqa: E402
@@ -78,7 +86,22 @@ def fake_chat(choice=None, *_a):
     model = getattr(choice, "model", choice)  # the factory gets a ModelChoice (provider + model)
     if model == get_settings().vision_model:
         return FakeVisionModel(messages=iter([]))
+    provider = getattr(choice, "provider", None)
+    if provider and current().from_request(provider):  # the panel sent the user's own key for this provider
+        text = f"Your {PROVIDER_NAMES[provider]} model says: {ANSWER}"
+        return GenericFakeChatModel(messages=iter([AIMessage(content=text)]))
     return GenericFakeChatModel(messages=iter([AIMessage(content=ANSWER)]))
+
+
+def fake_key_check(provider: str):
+    async def check(_client, key: str):
+        status = 200 if key.startswith("e2e-good") else 401
+        r = httpx.Response(status, json={}, request=httpx.Request("GET", f"https://{provider}.invalid"))
+        info = keys_api.ModelInfo
+        models = [info(id="e2e-model-a", free=True), info(id="e2e-model-b")] if status == 200 else []
+        return r, models, {}
+
+    return check
 
 
 async def page_qa(question, history):
@@ -117,11 +140,26 @@ def configure() -> None:
     llm.rewrite_query = same_question
     llm.verify_answer = supported
     scanner.scan_impl = no_scanner
+    for provider in keys_api.CHECKS:
+        keys_api.CHECKS[provider] = fake_key_check(provider)
+
+
+def add_test_routes(app) -> None:
+    """POST /e2e/installation {"answer": bool}: give or take this server's own answer key (Groq)."""
+
+    @app.post("/e2e/installation")
+    async def installation(body: dict) -> dict:
+        s = get_settings()
+        s.groq_api_key = SecretStr("e2e-groq-api-key-0000") if body.get("answer", True) else None
+        keys_api._cache.clear()
+        return {"answer": s.groq_api_key is not None}
 
 
 def main() -> None:
     configure()
-    uvicorn.run(create_app(with_db=False), host=HOST, port=PORT, log_level="warning")
+    app = create_app(with_db=False)
+    add_test_routes(app)
+    uvicorn.run(app, host=HOST, port=PORT, log_level="warning")
 
 
 if __name__ == "__main__":

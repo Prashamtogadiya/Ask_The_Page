@@ -1,0 +1,123 @@
+// Your own AI provider keys, end to end (PROJECT_PLAN.md §24.4): first-run setup when the backend has no answer key
+// of its own, the key check (a rejected key, then a working one), a question answered with the user's own key, and
+// the password lock across a "browser restart". The backend fakes the providers (backend/scripts/e2e_server.py).
+import { type BrowserContext, chromium, expect, type Page, test, type Worker } from '@playwright/test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+const EXTENSION = resolve(import.meta.dirname, '../.output/chrome-mv3-e2e');
+const TOKEN = 'e2e-test-token-0123456789';
+const BACKEND = 'http://127.0.0.1:8787';
+const SITE = 'http://127.0.0.1:8788/pricing.html';
+const GOOD = 'e2e-good-key-0123456789';
+
+declare const chrome: {
+  tabs: { query(q: { url: string }): Promise<{ id?: number }[]> };
+  storage: { local: { get(k: null): Promise<Record<string, unknown>> }; session: { clear(): Promise<void> } };
+};
+
+let context: BrowserContext;
+let worker: Worker;
+let profile: string;
+let PAGE: string;
+
+const setInstallationAnswer = (answer: boolean) =>
+  fetch(`${BACKEND}/e2e/installation`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer }) });
+
+test.beforeEach(async () => {
+  PAGE = `${SITE}?run=${crypto.randomUUID()}`;
+  profile = mkdtempSync(join(tmpdir(), 'askthepage-e2e-'));
+  context = await chromium.launchPersistentContext(profile, {
+    channel: 'chromium',
+    args: [`--disable-extensions-except=${EXTENSION}`, `--load-extension=${EXTENSION}`],
+  });
+  worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
+});
+
+test.afterEach(async () => {
+  await setInstallationAnswer(true); // the other tests expect the backend's own answer key
+  await context?.close();
+  rmSync(profile, { recursive: true, force: true });
+});
+
+async function openPanel(): Promise<Page> {
+  const page = await context.newPage();
+  await page.goto(PAGE);
+  const tabId = await worker.evaluate(async (url) => (await chrome.tabs.query({ url }))[0]?.id, PAGE);
+  const panel = await context.newPage();
+  await panel.goto(`chrome-extension://${new URL(worker.url()).host}/sidepanel.html?tabId=${tabId}`);
+  await panel.getByPlaceholder('API_TOKEN').fill(TOKEN);
+  await panel.getByRole('button', { name: 'Save' }).click();
+  return panel;
+}
+
+test('first run: choose a provider, check the key, and ask with it', async () => {
+  await setInstallationAnswer(false); // a backend with no keys of its own, like any new self-hosted install
+  const panel = await openPanel();
+
+  await expect(panel.getByText('Choose who answers your questions')).toBeVisible();
+  await expect(panel.getByText('Use this page?')).toHaveCount(0); // nothing to answer with yet
+  await expect(panel.getByLabel('Ask a question')).toBeDisabled();
+
+  await panel.getByRole('button', { name: /^OpenRouter/ }).click();
+  await expect(panel.getByRole('link', { name: /openrouter\.ai/ })).toBeVisible(); // where to get a key
+  const input = panel.getByLabel('OpenRouter API key');
+
+  // a pasted line with the variable name and quotes is cleaned; a rejected key is not saved
+  await input.fill('OPENROUTER_API_KEY="e2e-bad-key-0123456789"');
+  await panel.getByRole('button', { name: 'Check & save' }).click();
+  await expect(panel.getByRole('alert').filter({ hasText: 'rejected this key' })).toBeVisible();
+  const stored = await worker.evaluate(() => chrome.storage.local.get(null));
+  expect(JSON.stringify(stored)).not.toContain('e2e-bad-key');
+
+  await input.fill(GOOD);
+  await panel.getByRole('button', { name: 'Check & save' }).click();
+  await expect(panel.getByText('Choose who answers your questions')).toHaveCount(0); // set up: the page's turn now
+  await panel.getByRole('button', { name: 'Use this page' }).click();
+  await expect(panel.getByText('Ready', { exact: true })).toBeVisible();
+
+  const ask = panel.getByLabel('Ask a question');
+  await ask.fill('How much is the Pro plan?');
+  await ask.press('Enter');
+  await expect(panel.getByText('Your OpenRouter model says: The Pro plan costs $12 per month')).toBeVisible();
+
+  // "where your data goes" names the provider the user chose
+  await panel.getByRole('button', { name: 'Where your data goes' }).click();
+  await expect(panel.getByText('OpenRouter', { exact: true })).toBeVisible();
+});
+
+test('lock the keys with a password and unlock them after a restart', async () => {
+  const panel = await openPanel();
+  await expect(panel.getByText('Use this page?')).toBeVisible(); // the backend can answer on its own
+
+  await panel.getByRole('button', { name: 'AI providers and keys' }).click();
+  await panel.getByRole('button', { name: /^Groq/ }).click();
+  await panel.getByLabel('Groq API key').fill(GOOD);
+  await panel.getByRole('button', { name: 'Check & save' }).click();
+  await expect(panel.getByText('Works', { exact: true })).toBeVisible();
+  await expect(panel.getByText('e2e-goo…6789').or(panel.getByText('…6789'))).toBeVisible(); // masked, never in full
+
+  await panel.getByRole('button', { name: 'Lock with a password' }).click();
+  await panel.getByPlaceholder(/New password/).fill('correct horse');
+  await panel.getByPlaceholder('Repeat it').fill('correct horse');
+  await panel.getByRole('button', { name: 'Lock with this password' }).click();
+  await expect(panel.getByText(/encrypted with your password/)).toBeVisible({ timeout: 15_000 });
+  const stored = JSON.stringify(await worker.evaluate(() => chrome.storage.local.get(null)));
+  expect(stored).not.toContain(GOOD);
+  expect(stored).not.toContain('e2e-good');
+
+  // the browser restarts: session memory is gone, so the keys are locked
+  await worker.evaluate(() => chrome.storage.session.clear());
+  await panel.getByRole('button', { name: 'Back to the chat' }).click();
+  await expect(panel.getByText('Unlock your keys')).toBeVisible();
+  await expect(panel.getByLabel('Ask a question')).toBeDisabled();
+  await panel.getByLabel('Password').fill('wrong password');
+  await panel.getByRole('button', { name: 'Unlock' }).click();
+  await expect(panel.getByText("That password doesn't unlock your keys.")).toBeVisible({ timeout: 15_000 });
+  await panel.getByLabel('Password').fill('correct horse');
+  await panel.getByRole('button', { name: 'Unlock' }).click();
+  await expect(panel.getByText('Use this page?')).toBeVisible({ timeout: 15_000 }); // unlocked: back to the page
+  await panel.getByRole('button', { name: 'AI providers and keys' }).click();
+  await expect(panel.getByText('Works', { exact: true })).toBeVisible();
+});
