@@ -14,6 +14,7 @@ from app.credentials import current
 from tests.test_api import SMALL, big_page, parse_sse
 
 SECRET = "s" * 48
+NONCE = "n0nce-0123456789abcdef"
 CLIENT = "client-1.apps.googleusercontent.com"
 
 
@@ -29,11 +30,13 @@ def hosted(monkeypatch, fake_llm):
     monkeypatch.setattr(s, "requests_per_minute", 1000)
     monkeypatch.setattr(s, "answer_cache_enabled", False)
 
-    def verifier(token: str) -> dict:  # Google's verification, faked: "good:<sub>" or "aud:<sub>" (another app's)
-        kind, _, sub = token.partition(":")
+    def verifier(token: str) -> dict:  # Google's verification, faked: "good:<sub>:<nonce>" ("aud:…": another app's)
+        kind, _, rest = token.partition(":")
+        sub, _, nonce = rest.partition(":")
         if kind not in ("good", "aud"):
             raise ValueError("bad signature")
-        return {"iss": "https://accounts.google.com", "aud": CLIENT if kind == "good" else "evil-app", "sub": sub}
+        aud = CLIENT if kind == "good" else "evil-app"
+        return {"iss": "https://accounts.google.com", "aud": aud, "sub": sub, "nonce": nonce}
 
     monkeypatch.setattr(auth_module, "google_verifier", verifier)
     monkeypatch.setattr(auth_module, "limiter", auth_module.RateLimiter())
@@ -46,7 +49,9 @@ def hosted(monkeypatch, fake_llm):
 
 
 def sign_in(client, sub="alice") -> dict[str, str]:
-    r = client.post("/v1/auth/google", json={"id_token": f"good:{sub}-0123456789", "accept_terms": True})
+    r = client.post(
+        "/v1/auth/google", json={"id_token": f"good:{sub}-0123456789:{NONCE}", "nonce": NONCE, "accept_terms": True}
+    )
     assert r.status_code == 200, r.text
     return {"Authorization": f"Bearer {r.json()['session']}"}
 
@@ -72,12 +77,22 @@ def test_health_tells_the_panel_how_to_sign_in(client, hosted):
 
 
 def test_sign_in_needs_the_terms_and_a_google_token_for_our_app(client, hosted):
-    no_terms = client.post("/v1/auth/google", json={"id_token": "good:alice-0123456789"})
+    no_terms = client.post("/v1/auth/google", json={"id_token": f"good:alice-0123456789:{NONCE}", "nonce": NONCE})
     assert no_terms.status_code == 400 and no_terms.json()["detail"]["code"] == "terms"
-    other_app = client.post("/v1/auth/google", json={"id_token": "aud:alice-0123456789", "accept_terms": True})
+    other_app = client.post(
+        "/v1/auth/google", json={"id_token": f"aud:alice-0123456789:{NONCE}", "nonce": NONCE, "accept_terms": True}
+    )
     assert other_app.status_code == 401 and "another app" in other_app.json()["detail"]["message"]
-    forged = client.post("/v1/auth/google", json={"id_token": "forged-token-0123", "accept_terms": True})
+    forged = client.post(
+        "/v1/auth/google", json={"id_token": "forged-token-0123", "nonce": NONCE, "accept_terms": True}
+    )
     assert forged.status_code == 401
+    # a real token, captured from another sign-in (another nonce), can't be replayed
+    replay = client.post(
+        "/v1/auth/google",
+        json={"id_token": "good:alice-0123456789:other-nonce-0123456789", "nonce": NONCE, "accept_terms": True},
+    )
+    assert replay.status_code == 401 and "this sign-in" in replay.json()["detail"]["message"]
     assert sign_in(client)["Authorization"].startswith("Bearer ")
 
 
@@ -103,7 +118,9 @@ def test_hosted_endpoints_need_a_valid_session(client, hosted, auth):
 
 
 def test_sign_in_is_not_offered_by_a_self_hosted_backend(client):
-    r = client.post("/v1/auth/google", json={"id_token": "good:alice-0123456789", "accept_terms": True})
+    r = client.post(
+        "/v1/auth/google", json={"id_token": f"good:alice-0123456789:{NONCE}", "nonce": NONCE, "accept_terms": True}
+    )
     assert r.status_code == 404
 
 

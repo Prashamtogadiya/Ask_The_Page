@@ -60,7 +60,10 @@ def _verify_with_google(id_token: str) -> dict:
 google_verifier: Callable[[str], dict] = _verify_with_google
 
 
-def user_from_google(id_token: str) -> str:
+def user_from_google(id_token: str, nonce: str) -> str:
+    """The user id for a Google ID token, checked to be: signed by Google, unexpired, issued to one of our OAuth
+    clients, and requested by this very sign-in (the nonce the panel generated: a token captured elsewhere can't be
+    replayed)."""
     if not id_token or len(id_token) > 4096:
         raise AuthError("Sign-in failed: no valid Google token.")
     try:
@@ -71,6 +74,8 @@ def user_from_google(id_token: str) -> str:
         raise AuthError("Sign-in failed: the token wasn't issued by Google.")
     if claims.get("aud") not in allowed_client_ids():
         raise AuthError("Sign-in failed: the token was made for another app.")  # a token phished for another app
+    if not nonce or claims.get("nonce") != nonce:
+        raise AuthError("Sign-in failed: the token wasn't made for this sign-in.")
     sub = claims.get("sub")
     if not isinstance(sub, str) or not sub or len(sub) > 64:
         raise AuthError("Sign-in failed: the token has no account id.")
