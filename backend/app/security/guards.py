@@ -68,12 +68,15 @@ async def prompt_guard_score(text: str) -> float | None:
     if key in _pg_cache:
         return _pg_cache[key]
     s = get_settings()
-    if not (s.groq_api_key and s.groq_api_key.get_secret_value()):
+    from app.credentials import current
+
+    groq_key = current().key("groq")
+    if not groq_key:
         return None
     try:
         import groq
 
-        client = groq.AsyncGroq(api_key=s.groq_api_key.get_secret_value(), max_retries=0, timeout=10)
+        client = groq.AsyncGroq(api_key=groq_key, max_retries=0, timeout=10)
         r = await client.chat.completions.create(
             model=s.guard_model, messages=[{"role": "user", "content": text[:2000]}]
         )

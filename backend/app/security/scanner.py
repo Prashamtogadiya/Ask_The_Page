@@ -7,6 +7,10 @@ alarms (it also leaves alone text that merely discusses prompt injection).
 Pages are scanned once at indexing (in parallel with embeddings, results stored in page metadata); web
 results and linked pages are scanned when they arrive. A failed scan never blocks anything: the caller
 falls back to the regex heuristics.
+
+Which model scans (bring-your-own-keys, PROJECT_PLAN.md §24.3): Gemini Flash-Lite, the model the eval measured,
+when the request has a Gemini key (page text already goes to Gemini for embeddings then); otherwise the user's
+helper model. The scan's verdicts are measured for Flash-Lite only.
 """
 
 import asyncio
@@ -16,7 +20,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.agent.providers import STRUCTURED_METHOD, build_chat
 from app.config import get_settings
+from app.credentials import ModelChoice, current
 from app.security.guards import GuardResult
 
 log = logging.getLogger("askthepage.scanner")
@@ -44,13 +50,19 @@ class Scan(BaseModel):
     findings: list[Finding] = Field(description="one entry per numbered text")
 
 
-def _model():
-    from langchain_google_genai import ChatGoogleGenerativeAI
+def scan_choice() -> ModelChoice | None:
+    creds = current()
+    if creds.has_key("gemini"):
+        return ModelChoice("gemini", get_settings().fallback_model)
+    return creds.usable("helper")
 
-    s = get_settings()
-    return ChatGoogleGenerativeAI(
-        model=s.fallback_model, google_api_key=s.google_api_key.get_secret_value(), max_retries=2, timeout=60
-    ).with_structured_output(Scan)
+
+def _model():
+    choice = scan_choice()
+    if choice is None:
+        raise RuntimeError("no model for the injection scan")
+    model = build_chat(choice, current().key(choice.provider) or "", max_tokens=4096)
+    return model.with_structured_output(Scan, method=STRUCTURED_METHOD.get(choice.provider, "json_schema"))
 
 
 async def _scan_batch(texts: list[str]) -> dict[int, list[str]]:
@@ -78,8 +90,7 @@ async def _scan_one(batch: list[str], gate: asyncio.Semaphore) -> dict[int, list
 async def _scan(texts: list[str]) -> dict[int, list[str]] | None:
     """Batches run concurrently (at most MAX_PARALLEL_CALLS at once): one after another, a 57-chunk page took
     ~22 s of a 29 s indexing (week 7 latency run). Any batch that fails → None, as before."""
-    s = get_settings()
-    if not texts or not (s.google_api_key and s.google_api_key.get_secret_value()):
+    if not texts or scan_choice() is None:
         return None if texts else {}
     gate = asyncio.Semaphore(MAX_PARALLEL_CALLS)
     starts = range(0, len(texts), MAX_TEXTS_PER_CALL)

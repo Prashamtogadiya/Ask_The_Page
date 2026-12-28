@@ -33,9 +33,9 @@ def models_used(monkeypatch):
     used: list[str | None] = []
     inner = llm_module.chat_model_factory
 
-    def factory(model=None):
-        used.append(model)
-        return inner(model)
+    def factory(choice=None, *a):
+        used.append(choice.model if choice is not None else None)
+        return inner(choice, *a)
 
     monkeypatch.setattr(llm_module, "chat_model_factory", factory)
     return used
@@ -177,7 +177,7 @@ def test_vision_limits_fall_back_without_blocking_the_answer_model(client, auth,
     done = dict(parse_sse(ask(client, auth, pid, "What's in the picture?", JPEG).text))["done"]
     assert done["model"] == get_settings().fallback_model and done["route"] == "visual"
     assert seen[0][-1].content[1]["type"] == "image_url"  # Gemini got the picture too
-    assert graph_module.groq_skip_remaining() == 0  # the answer model isn't skipped because of it
+    assert graph_module.answer_skip_remaining() == 0  # the answer model isn't skipped because of it
 
 
 def test_a_busy_conversation_does_not_keep_the_images(client, auth, fake_llm):
@@ -235,6 +235,11 @@ def test_an_explicit_web_search_or_link_wins_over_images(client, auth, fake_llm,
     # the images went unused (they still never stay: it is dropped when the run ends)
     monkeypatch.setattr(get_settings(), "web_search_enabled", True)
     monkeypatch.setattr("app.agent.graph.web_search_available", lambda: True)
+
+    async def public(host, port):  # no real DNS lookup: a slow resolver made this test fail on a busy machine
+        return ["93.184.215.14"]
+
+    monkeypatch.setattr("app.tools.fetch_link.resolve_impl", public)
     pid = ingest(client, auth)
     asks = [("Search the web for pgvector 0.8", "web_search"), ("What does https://good.com/guide say?", "fetch_link")]
     for q, kind in asks:
@@ -318,7 +323,7 @@ def test_too_large_for_groq_goes_to_gemini_at_once(client, auth, monkeypatch):
     events = parse_sse(ask(client, auth, pid, "Compare these", [JPEG] * 3).text)
     assert dict(events)["done"]["model"] == get_settings().fallback_model
     assert any("Too much for Groq" in d["message"] for n, d in events if n == "status")
-    assert graph_module.groq_skip_remaining() == 0
+    assert graph_module.answer_skip_remaining() == 0
 
 
 def test_too_large_without_a_fallback_says_so(client, auth, monkeypatch):

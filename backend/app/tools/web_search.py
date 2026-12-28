@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from app.config import get_settings
+from app.credentials import current
 
 log = logging.getLogger("askthepage.web")
 
@@ -39,8 +39,8 @@ class WebResult:
 
 
 def web_search_available() -> bool:
-    s = get_settings()
-    return s.web_search_enabled and bool(s.tavily_api_key and s.tavily_api_key.get_secret_value())
+    """Web search is chosen (by the user, or this installation's default when enabled) and has a Tavily key."""
+    return current().usable("web") is not None
 
 
 def clean_query(query: str) -> str:
@@ -71,24 +71,24 @@ def _parse(results: list) -> list[WebResult]:
 
 
 async def _tavily(query: str, max_results: int) -> list[WebResult]:
-    key = get_settings().tavily_api_key
-    if not key or not key.get_secret_value():
-        raise WebSearchError("auth", "Web search isn't set up (TAVILY_API_KEY is empty).")
+    key = current().key("tavily")
+    if not key:
+        raise WebSearchError("auth", "Web search needs a Tavily key: add one in Settings.")
     try:
         async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
             r = await client.post(
                 TAVILY_URL,
                 json={"query": query, "max_results": max_results, "search_depth": "basic", "include_answer": False},
-                headers={"Authorization": f"Bearer {key.get_secret_value()}"},
+                headers={"Authorization": f"Bearer {key}"},
             )
     except httpx.TimeoutException as e:
         raise WebSearchError("failed", "The web search took too long.") from e
     except httpx.HTTPError as e:
         raise WebSearchError("failed", "Couldn't reach the web search service.") from e
     if r.status_code in (401, 403):
-        raise WebSearchError("auth", "Web search isn't set up correctly (check TAVILY_API_KEY).")
+        raise WebSearchError("auth", "Tavily rejected your key: check it in Settings.")
     if r.status_code in (429, 432, 433):
-        raise WebSearchError("quota", "The web search limit is reached for now.")
+        raise WebSearchError("quota", "Your Tavily search limit is reached for now.")
     if r.status_code != 200:
         log.warning("Tavily HTTP %s: %s", r.status_code, r.text[:200])
         raise WebSearchError("failed", f"The web search service returned an error (HTTP {r.status_code}).")

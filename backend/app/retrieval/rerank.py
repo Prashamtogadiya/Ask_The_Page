@@ -9,7 +9,7 @@ import logging
 
 import httpx
 
-from app.config import get_settings
+from app.credentials import current
 from app.repository import ChunkRecord
 
 log = logging.getLogger("askthepage.rerank")
@@ -22,6 +22,11 @@ class RerankError(RuntimeError):
         self.status, self.retry_after = status, retry_after
 
 
+def rerank_available() -> bool:
+    """A reranker is chosen (by the user, or this installation's default when enabled) and has a key."""
+    return current().usable("rerank") is not None
+
+
 async def rerank(
     question: str, chunks: list[ChunkRecord], top_n: int | None = None, *, raise_errors: bool = False
 ) -> list[ChunkRecord]:
@@ -29,16 +34,18 @@ async def rerank(
     unless raise_errors=True (evals must never silently count a fallback as a rerank result)."""
     if len(chunks) < 2:
         return chunks
-    s = get_settings()
-    if not s.configured()["jina"]:
+    creds = current()
+    choice = creds.usable("rerank")
+    key = creds.key("jina")
+    if choice is None or not key:
         return chunks
     docs = [f"{c.heading_path}\n{c.content}" if c.heading_path else c.content for c in chunks]
     try:
         async with httpx.AsyncClient(timeout=20) as client:
             r = await client.post(
                 URL,
-                headers={"Authorization": f"Bearer {s.jina_api_key.get_secret_value()}"},
-                json={"model": s.rerank_model, "query": question, "documents": docs, "top_n": top_n or len(docs)},
+                headers={"Authorization": f"Bearer {key}"},
+                json={"model": choice.model, "query": question, "documents": docs, "top_n": top_n or len(docs)},
             )
         if r.status_code != 200:
             ra = r.headers.get("retry-after")
