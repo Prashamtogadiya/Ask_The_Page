@@ -231,3 +231,83 @@ def test_summaries_of_a_repository_use_its_map_and_readme(client, auth, store, f
     client.post("/v1/chat", json={"page_id": result["page_id"], "question": "Summarize this"}, headers=auth)
     prompt = fake_llm[0][-1].content
     assert "Repository map" in prompt and "A small repository for tests." in prompt
+
+
+# ---------------------------------------------------------------- exploring the code (D4b)
+class _ToolScript:
+    """A helper model that calls tools from a script (one AIMessage per round), and records what it was shown."""
+
+    def __init__(self, rounds):
+        self.rounds, self.seen = list(rounds), []
+
+    def bind_tools(self, tools):
+        assert [t.__name__ for t in tools] == ["find_symbol", "read_file", "list_dir"]
+        return self
+
+    async def ainvoke(self, messages, *a, **k):
+        from langchain_core.messages import AIMessage
+
+        self.seen.append(list(messages))  # a copy: the list grows with each round
+        calls = self.rounds.pop(0) if self.rounds else []
+        return AIMessage(
+            content="", tool_calls=[{"name": n, "args": a, "id": f"t{i}"} for i, (n, a) in enumerate(calls)]
+        )
+
+
+def test_the_agent_looks_code_up_when_retrieval_may_have_missed_it(client, auth, store, monkeypatch):
+    from langchain_core.language_models import GenericFakeChatModel
+    from langchain_core.messages import AIMessage
+
+    import app.agent.llm as llm_module
+
+    _, result = index(client, auth, store)
+    script = _ToolScript(
+        [
+            [("find_symbol", {"name": "delete_page"})],
+            [("read_file", {"path": "src/api.ts", "start_line": 1, "end_line": 3})],
+            [],
+        ]
+    )
+    prompts = []
+
+    def factory(choice, *a):
+        if a and a[0] == 2048:  # the helper role
+            return script
+        fake = GenericFakeChatModel(messages=iter([AIMessage(content="It returns True [c5].")]))
+        orig = fake.astream
+
+        async def spy(messages, *x, **y):
+            prompts.append(messages)
+            async for c in orig(messages, *x, **y):
+                yield c
+
+        object.__setattr__(fake, "astream", spy)
+        return fake
+
+    monkeypatch.setattr(llm_module, "chat_model_factory", factory)
+    events = parse_sse(
+        client.post(
+            "/v1/chat", json={"page_id": result["page_id"], "question": "How are pages removed?"}, headers=auth
+        ).text
+    )
+    done = dict(events)["done"]
+    assert "+explore" in done["context"]["strategy"]
+    assert any(d["message"] == "Looking through the code…" for n, d in events if n == "status")
+    # what the tools read reached the answer, as excerpts it can cite
+    answer_prompt = prompts[0][-1].content
+    assert "def delete_page(self, page_id: str) -> bool:" in answer_prompt and "handleRequest" in answer_prompt
+    # the explorer was shown the excerpts already found and the repository's files, never asked to answer
+    shown = script.seen[0][-1].content
+    assert "Excerpts already found:" in shown and "- src/store.py" in shown
+
+
+def test_without_tool_calling_the_answer_comes_from_retrieval_alone(client, auth, store, fake_llm):
+    _, result = index(client, auth, store)
+    fake_llm.answer = "Pages are deleted by delete_page [c3]."
+    events = parse_sse(
+        client.post(
+            "/v1/chat", json={"page_id": result["page_id"], "question": "How are pages removed?"}, headers=auth
+        ).text
+    )
+    done = dict(events)["done"]  # the fake answer model can't bind tools: exploration is skipped, nothing breaks
+    assert "+explore" not in done["context"]["strategy"] and "error" not in dict(events)

@@ -789,11 +789,64 @@ def _after_verify(state: AgentState) -> str:
     return "retrieve" if state.get("retry") else "finalize"
 
 
+async def explore(state: AgentState, config: RunnableConfig) -> dict:
+    """A repository only (§25.2): when retrieval may have missed code the answer needs, the helper model can look it
+    up with read-only tools (find_symbol, read_file, list_dir; at most a few rounds). What it reads becomes extra
+    excerpts, cited and linked like the others. Skipped for summaries and when the symbol index already found the
+    names the question asks about; any failure just leaves the excerpts as they were."""
+    page = _page(state)
+    if (
+        page.source_type != "repo"
+        or not get_settings().code_tools_enabled
+        or state.get("route") != "page_qa"
+        or "+symbols" in (state.get("strategy") or "")
+    ):
+        return {}
+    from langchain_core.messages import ToolMessage
+
+    from app.code.tools import MAX_CALLS_PER_ROUND, MAX_ROUNDS, TOOLS, Explorer, describe_calls, explore_messages
+    from app.repository import get_repository
+
+    chunks = [ChunkRecord(**c) for c in state.get("chunks", [])]
+    explorer = Explorer(page, chunks)
+    try:
+        choice = llm_helpers.role_choice("helper")
+        model = llm_helpers.chat_model_factory(choice, 2048).bind_tools(TOOLS)
+        msgs = explore_messages(state["question"], chunks, await get_repository().page_text(page.id))
+        for _ in range(MAX_ROUNDS):
+            async with guarded(choice.provider):
+                with ProviderTimer(choice.provider, "explore"):
+                    ai = await model.ainvoke(msgs)
+            calls = (getattr(ai, "tool_calls", None) or [])[:MAX_CALLS_PER_ROUND]
+            if not calls:
+                break
+            _status("Looking through the code…", "explore")
+            log.info("explore: %s", describe_calls(calls))
+            msgs.append(ai)
+            for call in calls:
+                result = await explorer.run(call.get("name", ""), call.get("args") or {})
+                msgs.append(ToolMessage(result, tool_call_id=call.get("id") or "call"))
+    except Exception as e:  # no tool calling with this model, a limit, an outage: answer from what was retrieved
+        log.info("code exploration skipped (%s)", type(e).__name__)
+    if not explorer.found:
+        return {}
+    budget = get_settings().context_budget_tokens
+    used = sum(c.token_count for c in chunks)
+    extra = []
+    for c in explorer.found:  # within the budget, room made by dropping the least relevant retrieved excerpts
+        while chunks and used + c.token_count > budget * 1.3:
+            used -= chunks.pop().token_count
+        extra.append(c)
+        used += c.token_count
+    return {"chunks": [asdict(c) for c in chunks + extra], "strategy": (state.get("strategy") or "") + "+explore"}
+
+
 def build_graph(checkpointer: Any):
     g = StateGraph(AgentState)
     g.add_node("guard", guard)
     g.add_node("route", route)
     g.add_node("retrieve", retrieve)
+    g.add_node("explore", explore)
     g.add_node("answer", answer)
     g.add_node("verify", verify)
     g.add_node("vision_answer", vision_answer)
@@ -812,7 +865,8 @@ def build_graph(checkpointer: Any):
     g.add_conditional_edges(
         "route", _after_route, {"direct_reply": "direct_reply", "retrieve": "retrieve", "plan_search": "plan_search"}
     )
-    g.add_conditional_edges("retrieve", _after_retrieve, {"answer": "answer", "vision_answer": "vision_answer"})
+    g.add_conditional_edges("retrieve", _after_retrieve, {"answer": "explore", "vision_answer": "vision_answer"})
+    g.add_edge("explore", "answer")
     g.add_edge("vision_answer", "finalize")
     g.add_edge("answer", "verify")
     g.add_conditional_edges("verify", _after_verify, {"retrieve": "retrieve", "finalize": "finalize"})
