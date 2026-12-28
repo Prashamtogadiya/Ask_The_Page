@@ -80,8 +80,8 @@ export interface Citation {
   chunk_no: number; // for web citations: the result number
   heading_path: string;
   quote: string;
-  kind?: 'web';
-  url?: string; // web citations only
+  kind?: 'web' | 'code'; // code: a repository's file, opened at its lines (url)
+  url?: string; // web and code citations
   title?: string;
 }
 
@@ -305,6 +305,57 @@ export async function deleteMyData(): Promise<void> {
   const res = await fetch(`${await baseUrl()}/v1/me`, { method: 'DELETE', headers: await authHeaders() });
   if (res.status === 401) throw new UnauthorizedError('Sign in again');
   if (!res.ok) throw await toApiError(res);
+}
+
+/** A repository archive → a background indexing job (or the snapshot already indexed at that commit). */
+export interface RepoUpload {
+  repo_id: string;
+  job_id?: string;
+  page_id?: string;
+  status: string;
+  commit: string;
+  files?: number;
+  skipped?: Record<string, number>;
+  truncated?: boolean;
+  secrets_redacted?: number;
+  cached: boolean;
+}
+
+export async function uploadRepo(host: string, path: string, ref: string, bytes: ArrayBuffer): Promise<RepoUpload> {
+  const q = new URLSearchParams({ host, path, ref }).toString();
+  const res = await fetch(`${await baseUrl()}/v1/repos/upload?${q}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/gzip', ...(await authHeader()), ...(await userHeaders()) },
+    body: bytes,
+    signal: AbortSignal.timeout(180_000),
+  });
+  if (res.status === 401) throw new UnauthorizedError('Invalid access token');
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as RepoUpload;
+}
+
+export interface JobInfo {
+  id: string;
+  kind: string;
+  status: 'queued' | 'running' | 'waiting_keys' | 'succeeded' | 'failed' | 'cancelled';
+  progress: { done?: number; total?: number; step?: string };
+  result: Record<string, unknown> | null;
+  error: { code: string; message: string } | null;
+}
+
+/** A job's status. Sent with the user's keys: a job that waited for them after a restart runs again. */
+export async function getJob(id: string): Promise<JobInfo> {
+  const res = await fetch(`${await baseUrl()}/v1/jobs/${encodeURIComponent(id)}`, {
+    headers: await authHeaders(),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (res.status === 401) throw new UnauthorizedError('Invalid access token');
+  if (!res.ok) throw await toApiError(res);
+  return (await res.json()) as JobInfo;
+}
+
+export async function cancelJob(id: string): Promise<void> {
+  await fetch(`${await baseUrl()}/v1/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST', headers: await authHeaders() });
 }
 
 export const sendFeedback = (trace_id: string, value: 0 | 1, comment?: string) =>

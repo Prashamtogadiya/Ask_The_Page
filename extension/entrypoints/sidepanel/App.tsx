@@ -8,6 +8,9 @@ import {
   type Estimate,
   getHealth,
   type Health,
+  cancelJob,
+  getJob,
+  uploadRepo,
   KEY_ERRORS,
   getToken,
   getUsage,
@@ -72,11 +75,14 @@ import {
   type SelectionView,
   UserMessage,
   dataFlows,
+  RepoCard,
+  type RepoRun,
 } from './components';
 import { type AttachedImage, Composer, type ComposerContext } from './composer';
 import { canAnswer, SettingsView, SetupCard, UnlockCard, useProviders } from './settings';
 import { ConnectScreen } from './connect';
 import { getConnection, type Mode } from '@/lib/connection';
+import { downloadArchive, originsFor, RepoDownloadError, repoFromUrl } from '@/lib/repo';
 import type { ProviderId } from '@/lib/providers';
 import { SceneCanvas } from './scene-canvas';
 
@@ -113,6 +119,7 @@ type PageState =
       pdf?: PdfInfo;
       video?: VideoInfo;
       headings: string[]; // the page's section headings, for contextual starter questions
+      repo?: { host: string; path: string; commit: string; files: number; embedded: number }; // a repository's code
     };
 
 
@@ -121,6 +128,10 @@ let nextId = 1;
 export default function App() {
   const [backendOk, setBackendOk] = useState<boolean | null>(null);
   const [health, setHealth] = useState<Health | null>(null);
+  // a repository's code (§25.2): the indexing run, and the code chat kept while browsing the same repository
+  const [repoRun, setRepoRun] = useState<RepoRun | null>(null);
+  const repoAbort = useRef<{ ac: AbortController; jobId?: string } | null>(null);
+  const stickyRepo = useRef<{ host: string; path: string; state: PageState & { kind: 'ready' } } | null>(null);
   const [mode, setMode] = useState<Mode | null>(null); // the backend: your own, or AskThePage Cloud
   const providers = useProviders();
   // AI providers & keys: open (with a provider to show first), or closed
@@ -228,6 +239,14 @@ export default function App() {
     const seq = ++loadSeq.current; // ignore results from an older tab/URL
     const set = (s: PageState) => seq === loadSeq.current && setPage(s);
     if (!t) return set({ kind: 'idle' }), null;
+    // browsing files of the repository whose code you're asking about: stay on the code (re-read: leave it)
+    const inRepo = repoFromUrl(t.url);
+    if (force) stickyRepo.current = null;
+    const sticky = stickyRepo.current;
+    if (inRepo && sticky && sticky.host === inRepo.host && sticky.path === inRepo.path) {
+      return set(sticky.state), sticky.state.pageId;
+    }
+    setRepoRun(null);
 
     const kind = classifyUrl(t.url);
     if (kind === 'restricted') return set({ kind: 'restricted', reason: "Chrome doesn't allow extensions to read this page." }), null;
@@ -319,6 +338,85 @@ export default function App() {
     } catch (e) {
       handleError(e, set);
     }
+  };
+
+  // ---------- a repository's code (§25.2)
+  const askAboutCode = async () => {
+    const target = tab ? repoFromUrl(tab.url) : null;
+    if (!target) return;
+    // Chrome's permission prompt must come straight from the click: nothing awaited before it
+    const granted = await browser.permissions.request({ origins: originsFor(target) }).catch(() => false);
+    if (!granted) {
+      setRepoRun({ busy: false, step: '', error: `AskThePage needs permission to read ${target.host} to download the code.` });
+      return;
+    }
+    const ac = new AbortController();
+    repoAbort.current = { ac };
+    const progress = (step: string, done?: number, total?: number) => setRepoRun({ busy: true, step, done, total });
+    try {
+      progress('Downloading the code…');
+      const { bytes, ref } = await downloadArchive(
+        target,
+        (n) => progress(`Downloading the code… ${(n / 1024 / 1024).toFixed(1)} MB`),
+        ac.signal,
+      );
+      progress('Uploading…');
+      const up = await uploadRepo(target.host, target.path, ref || target.ref, bytes);
+      let result: Record<string, unknown> = { page_id: up.page_id };
+      if (!up.page_id && up.job_id) {
+        repoAbort.current = { ac, jobId: up.job_id };
+        for (;;) {
+          if (ac.signal.aborted) throw new DOMException('cancelled', 'AbortError');
+          const job = await getJob(up.job_id);
+          if (job.status === 'succeeded') {
+            result = job.result ?? {};
+            break;
+          }
+          if (job.status === 'failed' || job.status === 'cancelled')
+            throw new Error(job.error?.message ?? 'Indexing the code was cancelled.');
+          const p = job.progress;
+          progress(job.status === 'queued' ? 'Waiting for a worker…' : `Indexing: ${p.step ?? 'working'}…`, p.done, p.total);
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+      }
+      const files = Number(result.files ?? up.files ?? 0);
+      const ready: PageState & { kind: 'ready' } = {
+        kind: 'ready',
+        pageId: String(result.page_id),
+        url: `https://${target.host}/${target.path}`,
+        title: `${target.path} (code)`,
+        nTokens: 0,
+        nChunks: Number(result.chunks ?? 0),
+        strategy: 'rag',
+        method: 'repository',
+        cached: up.cached,
+        embedModel: null,
+        keywordOnly: Number(result.embedded ?? 1) === 0,
+        embeddedChunks: Number(result.embedded ?? 0),
+        stale: false,
+        headings: [],
+        repo: { host: target.host, path: target.path, commit: up.commit, files, embedded: Number(result.embedded ?? 0) },
+      };
+      stickyRepo.current = { host: target.host, path: target.path, state: ready };
+      setRepoRun(null);
+      setPage(ready);
+    } catch (e) {
+      const aborted = e instanceof DOMException && e.name === 'AbortError';
+      if (e instanceof UnauthorizedError) setHasToken(false);
+      setRepoRun({
+        busy: false,
+        step: '',
+        error: aborted ? undefined : e instanceof RepoDownloadError || e instanceof ApiError || e instanceof Error ? e.message : String(e),
+      });
+    } finally {
+      repoAbort.current = null;
+    }
+  };
+
+  const cancelRepo = () => {
+    const run = repoAbort.current;
+    run?.ac.abort();
+    if (run?.jobId) void cancelJob(run.jobId);
   };
 
   // ---------- follow the active tab
@@ -723,6 +821,11 @@ export default function App() {
   };
 
   const showCitation = async (msg: Msg, chunkNo: number) => {
+    const codeCite = msg.citations?.find((c) => c.kind === 'code' && c.chunk_no === chunkNo);
+    if (codeCite?.url && /^https:\/\//i.test(codeCite.url)) {
+      await browser.tabs.create({ url: codeCite.url, active: true }); // the file at that commit, at its lines
+      return;
+    }
     const webCite = msg.web ? msg.citations?.find((c) => c.kind === 'web' && c.chunk_no === chunkNo) : undefined;
     if (webCite?.url && /^https?:\/\//i.test(webCite.url)) {
       await browser.tabs.create({ url: webCite.url, active: true }); // a web source: open it beside the page
@@ -806,6 +909,8 @@ export default function App() {
   for (const role of ['answer', 'helper', 'vision', 'fallback', 'embed', 'rerank', 'web'] as const)
     flowModels[role] = providers.models[role] ?? (health?.installation_roles?.[role] === false ? 'off' : undefined);
 
+  const repoTarget = tab ? repoFromUrl(tab.url) : null;
+
   // What the next answer will read, shown at the input (scope visible where you type).
   const composerContext: ComposerContext | null = selection
     ? {
@@ -826,11 +931,13 @@ export default function App() {
             ? `${page.pdf.pages} page${page.pdf.pages === 1 ? '' : 's'}`
             : page.video?.durationS
               ? fmtTime(page.video.durationS)
-              : page.strategy === 'stuff'
-                ? 'whole page'
-                : page.keywordOnly
-                  ? 'keyword search'
-                  : 'semantic search',
+              : page.repo
+                ? `code · ${page.repo.files} files`
+                : page.strategy === 'stuff'
+                  ? 'whole page'
+                  : page.keywordOnly
+                    ? 'keyword search'
+                    : 'semantic search',
         }
       : null;
 
@@ -1004,6 +1111,16 @@ export default function App() {
             }
           />
         )}
+        {!needsKeys && !selection && repoTarget && !(page.kind === 'ready' && page.repo) && (
+          <RepoCard
+            path={repoTarget.path}
+            host={repoTarget.host}
+            refName={repoTarget.ref}
+            run={repoRun}
+            onIndex={() => void askAboutCode()}
+            onCancel={repoRun?.busy ? cancelRepo : undefined}
+          />
+        )}
         {!needsKeys && !selection && page.kind === 'needs_index' && (
           <IndexCard
             onSettings={() => openSettings('gemini')}
@@ -1169,7 +1286,9 @@ function pageStatusText(page: PageState): string {
     case 'error':
       return "Couldn't read this page";
     case 'ready':
-      return `Ready, ${page.nTokens.toLocaleString()} tokens`;
+      return page.repo
+        ? `Code ready, ${page.repo.files.toLocaleString()} files`
+        : `Ready, ${page.nTokens.toLocaleString()} tokens`;
   }
 }
 
@@ -1190,6 +1309,13 @@ function PageStatus({ page }: { page: PageState }) {
     case 'error':
       return <span className="text-destructive">Couldn't read this page</span>;
     case 'ready': {
+      if (page.repo)
+        return (
+          <span>
+            <span className="font-medium text-success">Code</span> · {page.repo.files.toLocaleString()} files · commit{' '}
+            {page.repo.commit.slice(0, 7)} · {page.keywordOnly ? 'keyword + symbol search' : 'semantic + symbol search'}
+          </span>
+        );
       const v = page.video;
       const pdf = page.pdf
         ? `PDF · ${page.pdf.pages.toLocaleString()} page${page.pdf.pages === 1 ? '' : 's'} · `
