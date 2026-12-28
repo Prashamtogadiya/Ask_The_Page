@@ -88,6 +88,7 @@ class Repository(Protocol):
     async def insert_symbols(self, repo_id: str, symbols: list) -> None: ...
     async def find_symbols(self, repo_id: str, name: str, limit: int = 10) -> list[dict]: ...
     async def chunk_vectors(self, page_id: str) -> dict[str, list[float]]: ...
+    async def page_text(self, page_id: str) -> str: ...
 
 
 # Everything except `markdown` (up to ~1 MB): pages are read several times per question.
@@ -447,7 +448,7 @@ class PgRepository:
                             f.language,
                             hashlib.sha256(f.text.encode()).hexdigest(),
                             f.text,
-                            f.text.count("\n") + 1,
+                            len(f.text.splitlines()),
                         )
                         for f in files
                     ],
@@ -539,6 +540,18 @@ class PgRepository:
                 )
             ).fetchall()
         return [dict(r) for r in rows]
+
+    async def page_text(self, page_id):
+        """The page's stored text (a repository's: its repo map), which get_page leaves out for speed."""
+        if not _valid_uuid(page_id):
+            return ""
+        async with get_pool().connection() as conn:
+            row = await (
+                await conn.execute(
+                    "SELECT markdown FROM pages WHERE id = %s AND owner_id = %s", (page_id, current_owner())
+                )
+            ).fetchone()
+        return row["markdown"] if row else ""
 
     async def chunk_vectors(self, page_id):
         """Embeddings of a page's chunks by their vector key (code chunks: the embedded text without line
@@ -710,7 +723,7 @@ class InMemoryRepository:
                 f.path: {
                     "path": f.path, "kind": f.kind, "language": f.language,
                     "blob_hash": hashlib.sha256(f.text.encode()).hexdigest(), "content": f.text,
-                    "lines": f.text.count("\n") + 1,
+                    "lines": len(f.text.splitlines()),
                 }
                 for f in files
             },
@@ -775,6 +788,9 @@ class InMemoryRepository:
              "end_line": s.end_line, "signature": s.signature}
             for s in hits[:limit]
         ]  # fmt: skip
+
+    async def page_text(self, page_id):
+        return self.pages[page_id].markdown if self._mine(page_id) else ""
 
     async def chunk_vectors(self, page_id):
         if not self._mine(page_id):

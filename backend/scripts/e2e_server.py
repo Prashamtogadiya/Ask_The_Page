@@ -60,7 +60,7 @@ class BagOfWordsEmbedder:
     async def embed_documents(self, texts, progress=None):
         return [self._vec(t) for t in texts]
 
-    async def embed_query(self, text):
+    async def embed_query(self, text, code=False):
         return self._vec(text)
 
 

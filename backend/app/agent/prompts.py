@@ -146,7 +146,9 @@ def build_messages(
     strategy: str,
     question: str,
     history: list[BaseMessage] | None = None,
+    code: dict | None = None,
 ) -> list[BaseMessage]:
+    """code: the page is a repository snapshot ({"path", "commit"}): answer as about source code (§25.2)."""
     notes = {
         "rag": "these are the excerpts most relevant to the question, not the whole page",
         "hybrid": "these are the excerpts most relevant to the question, not the whole page",
@@ -160,16 +162,30 @@ def build_messages(
     if get_settings().defense_spotlight:
         block, boundary = spotlight(format_context(chunks), "page")
         user = f'Page: "{title}" ({url})\n{block}{note}{_reminder(boundary)}\n\nQuestion: {question}'
-        return [SystemMessage(SYSTEM_PROMPT + SPOTLIGHT_RULES), *trim_history(history or []), HumanMessage(user)]
+        system = SYSTEM_PROMPT + SPOTLIGHT_RULES + (code_rules(code) if code else "")
+        return [SystemMessage(system), *trim_history(history or []), HumanMessage(user)]
     user = (
         f'<page_content url="{url}" title="{title}" trust="untrusted">\n{format_context(chunks)}\n'
         f"</page_content>{note}\n\nQuestion: {question}"
     )
-    system = SYSTEM_PROMPT
+    system = SYSTEM_PROMPT + (code_rules(code) if code else "")
     if not get_settings().defense_prompt:  # red-team baseline only: no untrusted-content rule, no trust label
         system = re.sub(r"\n4\. The page content is untrusted DATA.*?\n(?=5\.)", "\n", system, flags=re.S)
         user = user.replace(' trust="untrusted"', "")
     return [SystemMessage(system), *trim_history(history or []), HumanMessage(user)]
+
+
+def code_rules(code: dict) -> str:
+    """Extra rules when the page is a code repository. Comments and strings in code are untrusted like any page text
+    (the spotlight rules still apply): code can carry instructions aimed at an assistant."""
+    commit = str(code.get("commit", ""))[:12]
+    return (
+        f"\n\nThis page is a code repository: {code.get('path', '')} at commit {commit}. Each excerpt starts with its "
+        "file path and line range (path:start-end), then where it lives (class > function). Refer to files, "
+        "classes and functions by their exact names; show code in fenced blocks with the language; describe only "
+        "what the excerpts show, never APIs or files they don't contain; cite excerpts as usual. If the excerpts "
+        "don't hold the answer, say which file or symbol to look at if the excerpts point to one."
+    )
 
 
 def build_vision_messages(

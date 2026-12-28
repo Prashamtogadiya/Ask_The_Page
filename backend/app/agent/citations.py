@@ -33,6 +33,8 @@ class Citation:
     chunk_no: int
     heading_path: str
     quote: str  # plain text, as it should appear on the page
+    url: str | None = None  # code: the file at that commit and lines (github.com/…/blob/<sha>/path#L12-L30)
+    kind: str | None = None  # "code" for a repository's files
 
 
 def strip_markdown(md: str) -> str:

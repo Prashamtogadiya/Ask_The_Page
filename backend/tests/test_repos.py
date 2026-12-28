@@ -85,7 +85,7 @@ def test_a_repository_becomes_a_page_with_code_chunks_symbols_and_a_map(client, 
     page = repo.pages[result["page_id"]]
     assert page.source_type == "repo" and page.title == "acme/demo"
     assert page.metadata["blob_base"] == f"https://github.com/acme/demo/blob/{SHA1}/"
-    assert "- src/store.py (13 lines): class PageStore" in page.markdown  # the repo map
+    assert "- src/store.py (12 lines): class PageStore" in page.markdown  # the repo map
     chunks = [c for c, _ in repo.chunks[page.id]]
     code = next(c for c in chunks if c.meta["path"] == "src/store.py")
     assert code.meta["start_line"] == 1 and "PageStore.get_page" in code.meta["defines"]
@@ -183,3 +183,51 @@ def test_asking_about_a_repository(client, auth, store, fake_llm):
     assert dict(events)["done"]["route"] == "page_qa"
     prompt = " ".join(str(m.content) for m in fake_llm[0])
     assert "def get_page" in prompt  # the code reached the model
+
+
+# ---------------------------------------------------------------- answering about code (D4a)
+def test_identifiers_are_found_in_questions():
+    from app.retrieval.context import identifiers
+
+    q = "Why does `delete_page` fail, and what calls PageStore.get_page or handleRequest? Is HttpClient used?"
+    assert identifiers(q) == ["delete_page", "PageStore.get_page", "handleRequest", "HttpClient"]
+    assert identifiers("how does the cache work") == []
+
+
+def test_named_symbols_come_first_and_citations_open_the_file_at_its_lines(client, auth, store, fake_llm):
+    _, result = index(client, auth, store)
+    fake_llm.answer = "It returns a dict with the id [c3]."
+    events = parse_sse(
+        client.post(
+            "/v1/chat", json={"page_id": result["page_id"], "question": "What does `get_page` return?"}, headers=auth
+        ).text
+    )
+    done = dict(events)["done"]
+    assert "+symbols" in done["context"]["strategy"]
+    cite = dict(events)["citations"][0]
+    assert cite["kind"] == "code"
+    assert cite["url"] == f"https://github.com/acme/demo/blob/{SHA1}/src/store.py#L1-L12"
+    system = fake_llm[0][0].content
+    assert "This page is a code repository: acme/demo at commit 111111111111" in system
+
+
+def test_gitlab_links_use_its_own_line_anchors():
+    from app.code.indexer import blob_base, line_anchor
+
+    assert blob_base("gitlab.com", "g/sub/p", SHA1) == f"https://gitlab.com/g/sub/p/-/blob/{SHA1}/"
+    assert line_anchor("gitlab.com", 3, 9) == "#L3-9" and line_anchor("github.com", 3, 9) == "#L3-L9"
+
+
+def test_structure_questions_get_the_repo_map(client, auth, store, fake_llm):
+    _, result = index(client, auth, store)
+    client.post("/v1/chat", json={"page_id": result["page_id"], "question": "How is this project structured?"},
+                headers=auth)  # fmt: skip
+    prompt = fake_llm[0][-1].content
+    assert "Repository map" in prompt and "- src/store.py (12 lines): class PageStore" in prompt
+
+
+def test_summaries_of_a_repository_use_its_map_and_readme(client, auth, store, fake_llm, small_model):
+    _, result = index(client, auth, store)
+    client.post("/v1/chat", json={"page_id": result["page_id"], "question": "Summarize this"}, headers=auth)
+    prompt = fake_llm[0][-1].content
+    assert "Repository map" in prompt and "A small repository for tests." in prompt

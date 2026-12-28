@@ -39,7 +39,7 @@ class FakeEmbedder:
             await asyncio.sleep(self.delay)
         return [self._vec(t) for t in texts]
 
-    async def embed_query(self, text):
+    async def embed_query(self, text, code=False):
         return self._vec(text)
 
 

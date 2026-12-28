@@ -95,6 +95,62 @@ def bm25_rank(chunks: list[ChunkRecord], question: str, k: int = TOP_K) -> list[
     return [dataclasses.replace(chunks[i], score=float(scores[i])) for i in order]
 
 
+_IDENT = re.compile(
+    r"`([^`\s]{2,80})`"  # `anything in backticks`
+    r"|\b([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+"  # dotted: PageStore.get_page
+    r"|[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+"  # snake_case
+    r"|[a-z]+[A-Z][A-Za-z0-9]*"  # camelCase
+    r"|[A-Z][a-z0-9]+[A-Z][A-Za-z0-9]*)\b"  # PascalCase with two humps
+)
+_OVERVIEW = re.compile(
+    r"\b(structure|structured|architecture|organi[sz]ed|overview|layout|folders?|directories|modules|"
+    r"entry ?points?|where (do|should) i start|what does (this|the) (repo|repository|project|code(base)?) do)\b",
+    re.I,
+)
+
+
+def identifiers(question: str, limit: int = 6) -> list[str]:
+    seen: list[str] = []
+    for m in _IDENT.finditer(question):
+        name = (m.group(1) or m.group(2) or "").strip("().:")
+        if name and name not in seen:
+            seen.append(name)
+    return seen[:limit]
+
+
+async def symbol_ranking(page: PageRecord, question: str, chunks: list[ChunkRecord]) -> list[ChunkRecord]:
+    """Chunks holding the definitions of the identifiers the question names, best (shortest name) first."""
+    repo_id = page.metadata.get("repo_id")
+    names = identifiers(question)
+    if not repo_id or not names:
+        return []
+    repo = get_repository()
+    out: list[ChunkRecord] = []
+    for name in names:
+        hits = await repo.find_symbols(repo_id, name, limit=3)
+        if not hits and "." in name:  # obj.method: try the last part
+            hits = await repo.find_symbols(repo_id, name.rsplit(".", 1)[1], limit=3)
+        for h in hits:
+            for c in chunks:
+                m = c.meta or {}
+                if (
+                    m.get("path") == h["path"]
+                    and m.get("start_line", 0) <= h["end_line"]
+                    and m.get("end_line", 0) >= h["start_line"]
+                    and c not in out
+                ):
+                    out.append(c)
+    return out[:8]
+
+
+async def _repo_map_chunk(page: PageRecord, max_tokens: int = 1500) -> ChunkRecord:
+    """The repository's outline as one excerpt (numbered after the real chunks, so it can be cited)."""
+    text = await get_repository().page_text(page.id)
+    while text and count_tokens(text) > max_tokens:
+        text = text[: int(len(text) * 0.8)].rsplit("\n", 1)[0] + "\n- …"
+    return ChunkRecord(page.n_chunks, "Repository map (files and their main symbols)", text, count_tokens(text))
+
+
 def rrf_merge(*rankings: list[ChunkRecord], k: int = 60) -> list[ChunkRecord]:
     """Reciprocal Rank Fusion: score = Σ 1/(k + rank). Merges rankings without tuning weights."""
     score: dict[int, float] = {}
@@ -131,12 +187,17 @@ async def build_context(
     Configuration chosen from the week-4 retrieval eval (see evals/results)."""
     s = get_settings()
     repo = get_repository()
+    is_code = page.source_type == "repo"  # a repository snapshot (§25.2)
     if page.strategy == "stuff":
         chunks = await repo.all_chunks(page.id)
         return Context(chunks, "stuff", sum(c.token_count for c in chunks), len(chunks))
 
     if mode == "summary":
         chunks = await repo.all_chunks(page.id)
+        if is_code:  # an overview of a repository: its map, then its README
+            readme = [c for c in chunks if (c.meta or {}).get("path", "").lower().endswith("readme.md")]
+            chosen = budget_fill([await _repo_map_chunk(page), *readme], s.context_budget_tokens)
+            return Context(chosen, "summary", sum(c.token_count for c in chosen), len(chunks))
         chosen = spread_for_summary(chunks, s.context_budget_tokens)
         return Context(chosen, "summary", sum(c.token_count for c in chosen), len(chunks))
 
@@ -148,7 +209,9 @@ async def build_context(
         # Embedding the question (API) and loading chunks for BM25 (Postgres) run in parallel.
         chunks_task = asyncio.create_task(repo.all_chunks(page.id))
         try:
-            qvec = await get_embedder(page.embed_model).embed_query(question)
+            embedder = get_embedder(page.embed_model)
+            # code=True only for repositories: other embedders (and plain pages) keep the one-argument call
+            qvec = await (embedder.embed_query(question, code=True) if is_code else embedder.embed_query(question))
             _background(repo.add_usage(today_pt(), usage_key(page.embed_model), 1, count_tokens(question)))
             vector = await repo.vector_search(page.id, qvec, top_k)
             all_chunks = await chunks_task
@@ -169,12 +232,23 @@ async def build_context(
             all_chunks = await chunks_task
             candidates, strategy = bm25_rank(all_chunks, question, k=top_k), "keyword"
 
+    if is_code:
+        # the identifiers the question names (`get_page`, PageStore.get_page, getUserById): their definitions
+        # first, from the symbol index (exact names: neither BM25 nor vectors guarantee them)
+        symbols = await symbol_ranking(page, question, all_chunks)
+        if symbols:
+            candidates = rrf_merge(symbols, candidates)[:top_k]
+            strategy += "+symbols"
+
     reranked = False
     if rerank_available() and len(candidates) > 1:
         ordered = await rerank(question, candidates)
         reranked = ordered is not candidates  # rerank() returns the input unchanged if the API failed
         candidates = ordered
-    lead = all_chunks[0] if all_chunks else None
+    # a page's opening chunk often defines its topic; a repository's first file (a CI config) doesn't
+    lead = all_chunks[0] if all_chunks and not is_code else None
+    if is_code and _OVERVIEW.search(question):  # "how is this structured?": the repo map helps
+        lead = await _repo_map_chunk(page, max_tokens=s.context_budget_tokens // 3)
     chosen = budget_fill(candidates, s.context_budget_tokens, lead)
     return Context(
         chosen, strategy + ("+rerank" if reranked else ""), sum(c.token_count for c in chosen), len(candidates)

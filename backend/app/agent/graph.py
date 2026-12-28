@@ -497,6 +497,7 @@ async def answer(state: AgentState, config: RunnableConfig) -> dict:
         strategy=state["strategy"],
         question=state["question"],
         history=_memory(state),
+        code=page.metadata if page.source_type == "repo" else None,
     )
     text, usage, model = await _stream_llm("answer", msgs, config, "answer")
     return {"answer": text, "usage": usage, "model": model}
@@ -561,7 +562,19 @@ async def finalize(state: AgentState) -> dict:
     warnings = list(state.get("warnings", []))
     cites: list[dict] = []
     if state["route"] != "chitchat":
-        found, invalid = extract_citations(text, [ChunkRecord(**c) for c in state.get("chunks", [])])
+        records = [ChunkRecord(**c) for c in state.get("chunks", [])]
+        found, invalid = extract_citations(text, records)
+        page = _page(state)
+        if page.source_type == "repo":  # a repository: each citation opens the file at that commit and lines
+            from app.code.indexer import line_anchor
+
+            meta_of = {r.chunk_no: r.meta or {} for r in records}
+            base, host = page.metadata.get("blob_base", ""), page.metadata.get("host", "")
+            for c in found:
+                m = meta_of.get(c.chunk_no, {})
+                if base and m.get("path"):
+                    c.url = base + m["path"] + line_anchor(host, m["start_line"], m["end_line"])
+                    c.kind = "code"
         cites = [asdict(c) for c in found]
         if invalid:
             warnings.append({"type": "invalid_citations", "message": f"Ignored unknown citations: {invalid}"})

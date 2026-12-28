@@ -44,7 +44,7 @@ class Embedder(Protocol):
     dim: int
 
     async def embed_documents(self, texts: list[str], progress: Progress | None = None) -> list[list[float]]: ...
-    async def embed_query(self, text: str) -> list[float]: ...
+    async def embed_query(self, text: str, code: bool = False) -> list[float]: ...
 
 
 class QuotaExhaustedError(RuntimeError):
@@ -183,8 +183,10 @@ class _BatchedEmbedder:
                 progress(end, len(texts))
         return out
 
-    async def embed_query(self, text: str) -> list[float]:
-        return (await self._with_retries([text], True, self._weight(text)))[0]
+    async def embed_query(self, text: str, code: bool = False) -> list[float]:
+        """code=True: a question about source code (Gemini 001 then uses its CODE_RETRIEVAL_QUERY task; the code
+        itself was embedded as RETRIEVAL_DOCUMENT, as Google's docs pair them)."""
+        return (await self._with_retries([text], "code" if code else True, self._weight(text)))[0]
 
 
 class _RateLimited(Exception):
@@ -206,7 +208,13 @@ class GeminiEmbedder(_BatchedEmbedder):
             texts = [f"task: search result | query: {t}" if is_query else f"title: none | text: {t}" for t in texts]
             config = types.EmbedContentConfig(output_dimensionality=self.dim)
         else:
-            task = "RETRIEVAL_QUERY" if is_query else "RETRIEVAL_DOCUMENT"
+            task = (
+                "CODE_RETRIEVAL_QUERY"
+                if is_query == "code"
+                else "RETRIEVAL_QUERY"
+                if is_query
+                else "RETRIEVAL_DOCUMENT"
+            )
             config = types.EmbedContentConfig(task_type=task, output_dimensionality=self.dim)
         # One Content per text: gemini-embedding-2 would merge a plain list into a single embedding.
         contents = [types.Content(parts=[types.Part(text=t)]) for t in texts]
