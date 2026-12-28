@@ -122,6 +122,7 @@ _BILLING = re.compile(
     re.I,
 )
 _BAD_KEY = re.compile(r"api key not valid|invalid api key|incorrect api key|invalid x-api-key|api_key_invalid", re.I)
+_NETWORK = re.compile(r"Timeout|ConnectError|ConnectionError|APIConnectionError|RemoteProtocolError|ReadError")
 _TOO_LARGE = re.compile(r"request too large|reduce the length|context length|too many tokens", re.I)
 
 
@@ -152,6 +153,10 @@ def classify(e: BaseException, provider: str, role: str | None = None) -> Provid
     through __cause__) as a ProviderError, or None when it isn't a provider's HTTP refusal."""
     if isinstance(e, ProviderError):
         return e
+    from app.resilience import CircuitOpenError
+
+    if isinstance(e, CircuitOpenError):  # this provider is failing right now: don't even try
+        return ProviderError(provider, "unavailable", None, e.retry_in, role)
     chain: list[BaseException] = []
     cur: BaseException | None = e
     while cur is not None and len(chain) < 5:
@@ -159,6 +164,9 @@ def classify(e: BaseException, provider: str, role: str | None = None) -> Provid
         cur = cur.__cause__ or cur.__context__
     status = next((s for s in map(_status_of, chain) if s is not None), None)
     if status is None:
+        # no HTTP answer at all: a timeout or a connection failure (any SDK's, or httpx's) is an outage
+        if any(isinstance(c, (TimeoutError, ConnectionError)) or _NETWORK.search(type(c).__name__) for c in chain):
+            return ProviderError(provider, "unavailable", None, None, role)
         return None
     text = " ".join(str(c) for c in chain)[:2000]
     retry = next((r for r in map(_retry_after, chain) if r is not None), None)

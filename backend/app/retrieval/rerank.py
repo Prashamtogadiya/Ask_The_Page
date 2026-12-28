@@ -11,6 +11,8 @@ import httpx
 
 from app.credentials import current
 from app.repository import ChunkRecord
+from app.resilience import guarded
+from app.telemetry import ProviderTimer
 
 log = logging.getLogger("askthepage.rerank")
 URL = "https://api.jina.ai/v1/rerank"
@@ -20,6 +22,7 @@ class RerankError(RuntimeError):
     def __init__(self, status: int, retry_after: float | None) -> None:
         super().__init__(f"Jina rerank HTTP {status}")
         self.status, self.retry_after = status, retry_after
+        self.status_code = status  # read by providers.classify
 
 
 def rerank_available() -> bool:
@@ -41,15 +44,16 @@ async def rerank(
         return chunks
     docs = [f"{c.heading_path}\n{c.content}" if c.heading_path else c.content for c in chunks]
     try:
-        async with httpx.AsyncClient(timeout=20) as client:
-            r = await client.post(
-                URL,
-                headers={"Authorization": f"Bearer {key}"},
-                json={"model": choice.model, "query": question, "documents": docs, "top_n": top_n or len(docs)},
-            )
-        if r.status_code != 200:
-            ra = r.headers.get("retry-after")
-            raise RerankError(r.status_code, float(ra) if ra else None)
+        async with guarded("jina"), httpx.AsyncClient(timeout=20) as client:
+            with ProviderTimer("jina", "rerank"):
+                r = await client.post(
+                    URL,
+                    headers={"Authorization": f"Bearer {key}"},
+                    json={"model": choice.model, "query": question, "documents": docs, "top_n": top_n or len(docs)},
+                )
+                if r.status_code != 200:  # inside the guard: a 5xx counts toward Jina's circuit breaker
+                    ra = r.headers.get("retry-after")
+                    raise RerankError(r.status_code, float(ra) if ra else None)
         results = r.json()["results"]
     except Exception as e:  # reranking is an optimisation: never fail the question because of it
         if raise_errors:

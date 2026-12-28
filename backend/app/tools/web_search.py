@@ -12,6 +12,8 @@ from urllib.parse import urlparse
 import httpx
 
 from app.credentials import current
+from app.resilience import CircuitOpenError, guarded
+from app.telemetry import ProviderTimer
 
 log = logging.getLogger("askthepage.web")
 
@@ -75,12 +77,19 @@ async def _tavily(query: str, max_results: int) -> list[WebResult]:
     if not key:
         raise WebSearchError("auth", "Web search needs a Tavily key: add one in Settings.")
     try:
-        async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
-            r = await client.post(
-                TAVILY_URL,
-                json={"query": query, "max_results": max_results, "search_depth": "basic", "include_answer": False},
-                headers={"Authorization": f"Bearer {key}"},
-            )
+        async with guarded("tavily"), httpx.AsyncClient(timeout=TIMEOUT_S) as client:
+            with ProviderTimer("tavily", "search"):
+                r = await client.post(
+                    TAVILY_URL,
+                    json={"query": query, "max_results": max_results, "search_depth": "basic", "include_answer": False},
+                    headers={"Authorization": f"Bearer {key}"},
+                )
+                if r.status_code >= 500:  # inside the guard: counts toward Tavily's circuit breaker
+                    raise _ServerError(r.status_code)
+    except CircuitOpenError as e:
+        raise WebSearchError("failed", "Web search isn't responding right now. Try again in a minute.") from e
+    except _ServerError as e:
+        raise WebSearchError("failed", f"The web search service returned an error (HTTP {e.status_code}).") from e
     except httpx.TimeoutException as e:
         raise WebSearchError("failed", "The web search took too long.") from e
     except httpx.HTTPError as e:
@@ -97,6 +106,12 @@ async def _tavily(query: str, max_results: int) -> list[WebResult]:
     except ValueError as e:
         raise WebSearchError("failed", "The web search service sent an unreadable reply.") from e
     return _parse(data.get("results") or [])
+
+
+class _ServerError(Exception):
+    def __init__(self, status: int) -> None:
+        super().__init__(f"HTTP {status}")
+        self.status_code = status
 
 
 # Swappable for tests (no network).

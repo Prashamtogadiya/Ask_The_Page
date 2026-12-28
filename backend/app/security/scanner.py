@@ -23,7 +23,9 @@ from pydantic import BaseModel, Field
 from app.agent.providers import STRUCTURED_METHOD, build_chat
 from app.config import get_settings
 from app.credentials import ModelChoice, current
+from app.resilience import guarded
 from app.security.guards import GuardResult
+from app.telemetry import ProviderTimer
 
 log = logging.getLogger("askthepage.scanner")
 
@@ -67,7 +69,11 @@ def _model():
 
 async def _scan_batch(texts: list[str]) -> dict[int, list[str]]:
     items = "\n\n".join(f"[{i}] {t[:MAX_CHARS_PER_TEXT]}" for i, t in enumerate(texts))
-    res = await _model().ainvoke(PROMPT.format(items=items))
+    choice = scan_choice()
+    provider = choice.provider if choice else "unknown"
+    async with guarded(provider):
+        with ProviderTimer(provider, "scan"):
+            res = await _model().ainvoke(PROMPT.format(items=items))
     out: dict[int, list[str]] = {}
     for f in res.findings:
         if f.verdict == "instruction_to_ai" and 0 <= f.id < len(texts):

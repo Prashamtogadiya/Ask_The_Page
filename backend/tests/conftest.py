@@ -99,6 +99,9 @@ def isolated_backend(monkeypatch):
     import app.agent.graph as graph_module
 
     monkeypatch.setattr(graph_module, "_skip_until", {})  # no rate-limit memory between tests
+    from app.resilience import reset_all
+
+    reset_all()  # no circuit-breaker memory between tests
     # Hermetic keys: every provider has a fake installation key, so tests never depend on (or use) backend/.env.
     # Nothing reaches a provider: models, embedder, scanner, reranker and search are all faked.
     from pydantic import SecretStr

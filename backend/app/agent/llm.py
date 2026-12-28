@@ -20,6 +20,8 @@ from pydantic import BaseModel, Field
 from app.agent.providers import STRUCTURED_METHOD, ProviderError, build_chat, classify
 from app.config import get_settings
 from app.credentials import ModelChoice, current
+from app.resilience import guarded
+from app.telemetry import ProviderTimer
 
 log = logging.getLogger("askthepage.llm")
 
@@ -132,7 +134,9 @@ async def _structured(schema: type[BaseModel], messages: list[BaseMessage]):
     llm = model.with_structured_output(schema, method=method, include_raw=True)
     for attempt in range(2):
         try:
-            out = await llm.ainvoke(messages)
+            async with guarded(choice.provider):
+                with ProviderTimer(choice.provider, "helper"):
+                    out = await llm.ainvoke(messages)
         except Exception as e:
             err = classify(e, choice.provider, "helper")
             if err is None:
@@ -215,7 +219,9 @@ async def summarize_history(previous: str, turns: list[BaseMessage]) -> str:
     ]
     model, choice = _small()
     try:
-        out = await model.ainvoke(msgs)
+        async with guarded(choice.provider):
+            with ProviderTimer(choice.provider, "helper"):
+                out = await model.ainvoke(msgs)
     except Exception as e:
         err = classify(e, choice.provider, "helper")
         if err is None:

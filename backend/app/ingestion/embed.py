@@ -139,10 +139,18 @@ class _BatchedEmbedder:
     async def _attempt(self, texts: list[str], is_query: bool, weight: int) -> list[list[float]]:
         """One call. A rejected key or model becomes a ProviderError naming the provider (not retried)."""
         from app.agent.providers import classify
+        from app.resilience import guarded
+        from app.telemetry import ProviderTimer
 
         await self.limiter.acquire(len(texts), weight)
         try:
-            vecs = await self._send(texts, is_query)
+            async with guarded(self.provider):
+                with ProviderTimer(self.provider, "embed") as timer:
+                    try:
+                        vecs = await self._send(texts, is_query)
+                    except _RateLimited:
+                        timer.outcome = "rate_limit"
+                        raise
         except (_RateLimited, QuotaExhaustedError):
             raise
         except Exception as e:

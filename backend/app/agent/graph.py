@@ -42,14 +42,16 @@ from app.agent.prompts import (
     format_context,
     format_web_results,
 )
-from app.agent.providers import PROVIDER_NAMES, classify
+from app.agent.providers import PROVIDER_NAMES, ProviderError, classify
 from app.config import get_settings
 from app.credentials import ModelChoice, current
 from app.ingestion.chunk import chunk_markdown
 from app.repository import ChunkRecord, PageRecord
+from app.resilience import guarded
 from app.retrieval.context import bm25_rank, budget_fill, build_context
 from app.retrieval.rerank import rerank, rerank_available
 from app.security.guards import output_guard, scrub
+from app.telemetry import TOKENS, ProviderTimer
 from app.tools import fetch_link as fetch_module
 from app.tools.fetch_link import FetchError, check_public, first_url
 from app.tools.web_search import WebSearchError, clean_query, web_search, web_search_available
@@ -207,12 +209,22 @@ def _status(message: str, node: str, wait_s: float | None = None) -> None:
 STREAM_TAG = "askthepage:answer"
 
 
-async def _consume(model, messages, config: RunnableConfig) -> tuple[str, dict]:
+async def _consume(model, messages, config: RunnableConfig, provider: str = "unknown") -> tuple[str, dict]:
+    """Stream one answer from `provider`, behind its circuit breaker and concurrency cap, timed and counted."""
     text, usage = "", {}
     tagged = {**config, "tags": [*(config.get("tags") or []), STREAM_TAG]}
-    async for chunk in model.astream(messages, tagged):
-        text += llm_helpers.chunk_text(chunk.content)
-        llm_helpers.add_usage(usage, getattr(chunk, "usage_metadata", None))
+    async with guarded(provider):
+        with ProviderTimer(provider, "chat") as timer:
+            try:
+                async for chunk in model.astream(messages, tagged):
+                    text += llm_helpers.chunk_text(chunk.content)
+                    llm_helpers.add_usage(usage, getattr(chunk, "usage_metadata", None))
+            except Exception as e:
+                err = classify(e, provider)
+                timer.outcome = err.kind if err else "error"
+                raise
+    TOKENS.labels(provider, "in").inc(usage.get("input_tokens") or 0)
+    TOKENS.labels(provider, "out").inc(usage.get("output_tokens") or 0)
     return text, usage
 
 
@@ -234,7 +246,7 @@ async def _stream_llm(role: str, messages, config: RunnableConfig, node: str) ->
         return await _stream_fallback(messages, config, node, choice, answer_skip_remaining(), None)
     for attempt in range(MAX_RATE_LIMIT_WAITS + 1):
         try:
-            text, usage = await _consume(model, messages, config)
+            text, usage = await _consume(model, messages, config, choice.provider)
             return text, usage, choice.model
         except Exception as e:
             err = classify(e, choice.provider, role)
@@ -244,6 +256,8 @@ async def _stream_llm(role: str, messages, config: RunnableConfig, node: str) ->
                 if llm_helpers.fallback_available():
                     return await _stream_fallback(messages, config, node, choice, 0.0, e, too_large=True)
                 raise RequestTooLargeError(str(err), choice.provider) from e
+            if err.kind == "unavailable" and llm_helpers.fallback_available():  # an outage or an open circuit
+                return await _stream_fallback(messages, config, node, choice, err.retry_after or 0.0, e, outage=True)
             if err.kind != "rate_limit":
                 raise err from e
             wait = err.retry_after if err.retry_after is not None else 10.0
@@ -267,21 +281,29 @@ async def _stream_fallback(
     wait: float,
     cause: Exception | None,
     too_large: bool = False,
+    outage: bool = False,
 ):
     backup = llm_helpers.fallback_choice()
     who = _name(backup) if backup and backup.provider != primary.provider else (backup.model if backup else "")
-    if too_large:
+    if outage:
+        log.warning("%s unavailable → answering with %s", primary, backup)
+        _status(f"{_name(primary)} isn't responding right now, so {who} is answering instead", node)
+    elif too_large:
         log.warning("request too large for %s's per-minute limit → answering with %s", primary, backup)
         _status(f"Too much for {_name(primary)}'s limit at once, so {who} is answering instead", node)
     else:
         log.warning("%s rate-limited (retry after %.0fs) → answering with %s", primary, wait, backup)
         _status(f"{_name(primary)}'s limit is reached, so {who} is answering instead", node)
     try:
-        text, usage = await _consume(llm_helpers.get_fallback_model(), messages, config)
+        text, usage = await _consume(
+            llm_helpers.get_fallback_model(), messages, config, backup.provider if backup else "unknown"
+        )
     except Exception as e:  # the fallback's own limit, network…: report the first refusal, as before
         log.warning("fallback model failed too (%s: %s)", type(e).__name__, str(e)[:200])
         if too_large:
             raise RequestTooLargeError(str(cause)[:200], primary.provider) from cause
+        if outage:
+            raise ProviderError(primary.provider, "unavailable", None, wait or None, "answer") from cause
         raise RateLimitedError(wait, primary.provider) from cause
     return text, usage, backup.model if backup else get_settings().fallback_model
 
