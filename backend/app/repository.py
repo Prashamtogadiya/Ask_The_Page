@@ -1,4 +1,8 @@
-"""Data access for pages and chunks. PgRepository talks to Postgres; InMemoryRepository is for tests."""
+"""Data access for pages and chunks. PgRepository talks to Postgres; InMemoryRepository is for tests.
+
+Every page belongs to an owner (app.principal): each query is filtered by `current_owner()`, so one user can never
+read, find or delete another user's page, its chunks or its cached answers (a self-hosted backend: owner "local").
+"""
 
 import datetime as dt
 import math
@@ -11,6 +15,7 @@ from psycopg.types.json import Jsonb
 
 from app.db import get_pool
 from app.ingestion.chunk import Chunk
+from app.principal import current_owner
 
 
 @dataclass
@@ -26,6 +31,7 @@ class PageRecord:
     strategy: str
     metadata: dict = field(default_factory=dict)
     embed_model: str | None = None
+    owner_id: str = "local"
 
 
 @dataclass
@@ -60,11 +66,13 @@ class Repository(Protocol):
     async def delete_page(self, page_id: str) -> bool: ...
     async def get_cached_answer(self, key: str, max_age_days: int) -> dict | None: ...
     async def put_cached_answer(self, key: str, page_id: str, answer: dict) -> None: ...
+    async def count_free_question(self, day: dt.date, subject: str, limit: int) -> bool: ...
+    async def free_questions(self, day: dt.date, subjects: list[str]) -> dict[str, int]: ...
 
 
 # Everything except `markdown` (up to ~1 MB): pages are read several times per question.
 _PAGE_COLS = (
-    "id, url, title, content_hash, source_type, metadata, n_tokens, n_chunks, strategy, embed_model, "
+    "id, url, title, content_hash, source_type, metadata, n_tokens, n_chunks, strategy, embed_model, owner_id, "
     "''::text AS markdown"
 )
 
@@ -82,7 +90,12 @@ def _page(row: dict) -> PageRecord:
         strategy=row["strategy"],
         metadata=row["metadata"] or {},
         embed_model=row["embed_model"],
+        owner_id=row["owner_id"],
     )
+
+
+# a chunk's page must belong to the current owner (defense in depth: page ids are also checked on every request)
+_OWNED = "EXISTS (SELECT 1 FROM pages WHERE pages.id = chunks.page_id AND pages.owner_id = %s)"
 
 
 def _vec(v: list[float]) -> np.ndarray:
@@ -102,8 +115,9 @@ class PgRepository:
         async with get_pool().connection() as conn:
             row = await (
                 await conn.execute(
-                    f"UPDATE pages SET last_used_at = now() WHERE content_hash = %s RETURNING {_PAGE_COLS}",
-                    (content_hash,),
+                    f"UPDATE pages SET last_used_at = now() WHERE owner_id = %s AND content_hash = %s "
+                    f"RETURNING {_PAGE_COLS}",
+                    (current_owner(), content_hash),
                 )
             ).fetchone()
         return _page(row) if row else None
@@ -112,7 +126,11 @@ class PgRepository:
         if not _valid_uuid(page_id):
             return None
         async with get_pool().connection() as conn:
-            row = await (await conn.execute(f"SELECT {_PAGE_COLS} FROM pages WHERE id = %s", (page_id,))).fetchone()
+            row = await (
+                await conn.execute(
+                    f"SELECT {_PAGE_COLS} FROM pages WHERE id = %s AND owner_id = %s", (page_id, current_owner())
+                )
+            ).fetchone()
         return _page(row) if row else None
 
     async def insert_page(self, page, chunks, vectors, embed):
@@ -120,9 +138,9 @@ class PgRepository:
             row = await (
                 await conn.execute(
                     """INSERT INTO pages (url, title, content_hash, source_type, markdown, metadata,
-                                          n_tokens, n_chunks, strategy, embed_model, embed_dim)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                       ON CONFLICT (content_hash) DO NOTHING RETURNING *""",
+                                          n_tokens, n_chunks, strategy, embed_model, embed_dim, owner_id)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                       ON CONFLICT (owner_id, content_hash) DO NOTHING RETURNING *""",
                     (
                         page.url,
                         page.title,
@@ -135,12 +153,16 @@ class PgRepository:
                         page.strategy,
                         embed[0] if embed else None,
                         embed[1] if embed else None,
+                        current_owner(),
                     ),
                 )
             ).fetchone()
             if row is None:  # a concurrent request inserted the same content first
                 existing = await (
-                    await conn.execute("SELECT * FROM pages WHERE content_hash = %s", (page.content_hash,))
+                    await conn.execute(
+                        "SELECT * FROM pages WHERE owner_id = %s AND content_hash = %s",
+                        (current_owner(), page.content_hash),
+                    )
                 ).fetchone()
                 return _page(existing)
             async with conn.cursor() as cur:
@@ -166,8 +188,8 @@ class PgRepository:
             rows = await (
                 await conn.execute(
                     "SELECT chunk_no, heading_path, content, token_count FROM chunks "
-                    "WHERE page_id = %s ORDER BY chunk_no",
-                    (page_id,),
+                    f"WHERE page_id = %s AND {_OWNED} ORDER BY chunk_no",
+                    (page_id, current_owner()),
                 )
             ).fetchall()
         return [ChunkRecord(**r) for r in rows]
@@ -177,8 +199,8 @@ class PgRepository:
             row = await (
                 await conn.execute(
                     "SELECT chunk_no, heading_path, content, token_count FROM chunks "
-                    "WHERE page_id = %s ORDER BY chunk_no LIMIT 1",
-                    (page_id,),
+                    f"WHERE page_id = %s AND {_OWNED} ORDER BY chunk_no LIMIT 1",
+                    (page_id, current_owner()),
                 )
             ).fetchone()
         return ChunkRecord(**row) if row else None
@@ -191,9 +213,10 @@ class PgRepository:
                               1 - (embedding <=> %(q)s) AS score
                        FROM chunks
                        WHERE page_id = %(p)s AND embedding IS NOT NULL AND NOT flagged
+                         AND EXISTS (SELECT 1 FROM pages WHERE pages.id = %(p)s AND pages.owner_id = %(o)s)
                        ORDER BY embedding <=> %(q)s
                        LIMIT %(k)s""",
-                    {"q": _vec(query_vec), "p": page_id, "k": k},
+                    {"q": _vec(query_vec), "p": page_id, "k": k, "o": current_owner()},
                 )
             ).fetchall()
         return [ChunkRecord(**r) for r in rows]
@@ -202,7 +225,11 @@ class PgRepository:
         if not _valid_uuid(page_id):
             return False
         async with get_pool().connection() as conn:
-            row = await (await conn.execute("DELETE FROM pages WHERE id = %s RETURNING id", (page_id,))).fetchone()
+            row = await (
+                await conn.execute(
+                    "DELETE FROM pages WHERE id = %s AND owner_id = %s RETURNING id", (page_id, current_owner())
+                )
+            ).fetchone()
         return row is not None  # chunks and cached answers go with it (ON DELETE CASCADE)
 
     async def get_cached_answer(self, key: str, max_age_days: int) -> dict | None:
@@ -210,8 +237,9 @@ class PgRepository:
             row = await (
                 await conn.execute(
                     "UPDATE answer_cache SET hits = hits + 1, last_hit_at = now() "
-                    "WHERE key = %s AND created_at > now() - make_interval(days => %s) RETURNING answer",
-                    (key, max_age_days),
+                    "WHERE key = %s AND created_at > now() - make_interval(days => %s) "
+                    "AND page_id IN (SELECT id FROM pages WHERE owner_id = %s) RETURNING answer",
+                    (key, max_age_days, current_owner()),
                 )
             ).fetchone()
         return row["answer"] if row else None
@@ -248,6 +276,30 @@ class PgRepository:
                 (day, model),
             )
 
+    async def count_free_question(self, day: dt.date, subject: str, limit: int) -> bool:
+        """Add one question to `subject`'s count for the day if it stays within `limit`; False (nothing counted)
+        when the limit is reached. One atomic statement, so concurrent requests can't both take the last one."""
+        async with get_pool().connection() as conn:
+            row = await (
+                await conn.execute(
+                    """INSERT INTO free_usage (day, subject, questions) VALUES (%s, %s, 1)
+                       ON CONFLICT (day, subject) DO UPDATE SET questions = free_usage.questions + 1
+                       WHERE free_usage.questions < %s
+                       RETURNING questions""",
+                    (day, subject, limit),
+                )
+            ).fetchone()
+        return row is not None and row["questions"] <= limit
+
+    async def free_questions(self, day: dt.date, subjects: list[str]) -> dict[str, int]:
+        async with get_pool().connection() as conn:
+            rows = await (
+                await conn.execute(
+                    "SELECT subject, questions FROM free_usage WHERE day = %s AND subject = ANY(%s)", (day, subjects)
+                )
+            ).fetchall()
+        return {r["subject"]: r["questions"] for r in rows}
+
 
 class InMemoryRepository:
     """Same behaviour as PgRepository, in memory — for tests and offline evals."""
@@ -256,23 +308,31 @@ class InMemoryRepository:
         self.pages: dict[str, PageRecord] = {}
         self.chunks: dict[str, list[tuple[Chunk, list[float] | None]]] = {}
         self.usage: dict[tuple[dt.date, str], UsageRow] = {}
+        self.free: dict[tuple[dt.date, str], int] = {}
+
+    def _mine(self, page_id) -> bool:
+        p = self.pages.get(page_id)
+        return p is not None and p.owner_id == current_owner()
 
     async def get_page_by_hash(self, content_hash):
-        return next((p for p in self.pages.values() if p.content_hash == content_hash), None)
+        owner = current_owner()
+        return next((p for p in self.pages.values() if p.content_hash == content_hash and p.owner_id == owner), None)
 
     async def get_page(self, page_id):
-        return self.pages.get(page_id)
+        return self.pages.get(page_id) if self._mine(page_id) else None
 
     async def insert_page(self, page, chunks, vectors, embed):
         if existing := await self.get_page_by_hash(page.content_hash):
             return existing
-        page.id, page.n_chunks = str(uuid.uuid4()), len(chunks)
+        page.id, page.n_chunks, page.owner_id = str(uuid.uuid4()), len(chunks), current_owner()
         page.embed_model = embed[0] if embed else None
         self.pages[page.id] = page
         self.chunks[page.id] = [(c, vectors[i] if vectors else None) for i, c in enumerate(chunks)]
         return page
 
     async def all_chunks(self, page_id):
+        if not self._mine(page_id):
+            return []
         return [ChunkRecord(c.chunk_no, c.heading_path, c.content, c.token_count) for c, _ in self.chunks[page_id]]
 
     async def first_chunk(self, page_id):
@@ -285,6 +345,8 @@ class InMemoryRepository:
                 math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
             )
 
+        if not self._mine(page_id):
+            return []
         scored = [
             ChunkRecord(c.chunk_no, c.heading_path, c.content, c.token_count, cos(query_vec, v))
             for c, v in self.chunks[page_id]
@@ -293,13 +355,15 @@ class InMemoryRepository:
         return sorted(scored, key=lambda r: r.score, reverse=True)[:k]
 
     async def delete_page(self, page_id):
+        if not self._mine(page_id):
+            return False
         self.chunks.pop(page_id, None)
         self.cache = {k: v for k, v in getattr(self, "cache", {}).items() if v[0] != page_id}
         return self.pages.pop(page_id, None) is not None
 
     async def get_cached_answer(self, key, max_age_days):
         hit = getattr(self, "cache", {}).get(key)
-        if not hit or (dt.datetime.now(dt.UTC) - hit[2]).days >= max_age_days:
+        if not hit or (dt.datetime.now(dt.UTC) - hit[2]).days >= max_age_days or not self._mine(hit[0]):
             return None
         return hit[1]
 
@@ -316,6 +380,16 @@ class InMemoryRepository:
 
     async def mark_exhausted(self, day, model):
         self.usage.setdefault((day, model), UsageRow(model, 0, 0, False)).exhausted = True
+
+    async def count_free_question(self, day, subject, limit):
+        n = self.free.get((day, subject), 0)
+        if n >= limit:
+            return False
+        self.free[(day, subject)] = n + 1
+        return True
+
+    async def free_questions(self, day, subjects):
+        return {s: self.free[(day, s)] for s in subjects if (day, s) in self.free}
 
 
 _repo: Repository | None = None

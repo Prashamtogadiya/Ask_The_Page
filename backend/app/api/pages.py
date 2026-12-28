@@ -21,6 +21,7 @@ from app.ingestion.pdf import MAX_PDF_BYTES, PdfError, pdf_to_markdown
 from app.ingestion.quota import today_pt, usage_snapshot
 from app.ingestion.service import content_hash_of, estimate, ingest_page
 from app.ingestion.youtube import YouTubeError, fetch_transcript, video_id_from_url, video_title
+from app.principal import scoped_thread
 from app.repository import PageRecord, get_repository
 
 router = APIRouter(prefix="/v1", tags=["pages"], dependencies=[Depends(verify_token)])
@@ -223,7 +224,7 @@ async def delete_page(page_id: str, thread_id: str | None = Query(default=None, 
 
         checkpointer = get_graph().checkpointer
         if checkpointer is not None:
-            await checkpointer.adelete_thread(thread_id)
+            await checkpointer.adelete_thread(scoped_thread(thread_id))
             forgot_thread = True
     return {"deleted": deleted, "conversation_deleted": forgot_thread}
 

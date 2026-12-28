@@ -14,6 +14,7 @@ from app.agent.prompts import PROMPT_VERSION
 from app.config import get_settings
 from app.credentials import current
 from app.ingestion.chunk import CHUNKER_VERSION
+from app.principal import current_owner
 from app.repository import PageRecord
 
 _ABSTAIN = re.compile(r"this page doesn['’]t say", re.I)
@@ -28,6 +29,7 @@ def cache_key(page: PageRecord, question: str) -> str:
     s = get_settings()
     creds = current()
     parts = [
+        current_owner(),  # each user's own cache (a shared one would tell one user what pages another asked about)
         page.content_hash,
         normalize_question(question),
         str(creds.model("answer")),  # provider:model (the user's choice, or this installation's default)

@@ -39,6 +39,7 @@ from app.agent.providers import ProviderError
 from app.api.deps import provider_error_body, verify_token
 from app.config import get_settings
 from app.ingestion.embed import QuotaExhaustedError
+from app.principal import scoped_thread
 from app.repository import get_repository
 from app.tools.web_search import MAX_QUERY_CHARS
 
@@ -109,6 +110,7 @@ def _config(thread_id: str, page_id: str, trace_name: str, traced: bool = True) 
     """traced=False: no Langfuse trace for this run (questions with images: the Langfuse SDK uploads images it
     finds in prompts as media, before any masking, and the user's images must not be stored anywhere)."""
     handler, trace_id = observability.new_trace_handler() if traced else (None, None)
+    thread_id = scoped_thread(thread_id)  # the checkpointer's key: namespaced by owner on a hosted backend
     return {
         "configurable": {"thread_id": thread_id},
         "recursion_limit": 25,
@@ -134,12 +136,12 @@ async def _run(
     """Stream one graph run (a new question, or a resume after an approval) as SSE events. Attached images are
     held for this run only (it runs inside the conversation's lock) and dropped when it ends, however it ends."""
     if images:
-        attach_images(thread_id, images)
+        attach_images(scoped_thread(thread_id), images)
     try:
         async for ev in _run_graph(graph_input, config, thread_id, trace_id, cache, run_config):
             yield ev
     finally:
-        detach_images(thread_id)
+        detach_images(scoped_thread(thread_id))
 
 
 async def _run_graph(
@@ -243,6 +245,7 @@ async def _run_graph(
 
 
 async def _locked(thread_id: str, events: AsyncGenerator[ServerSentEvent]) -> AsyncIterable[ServerSentEvent]:
+    thread_id = scoped_thread(thread_id)
     lock = _thread_locks.setdefault(thread_id, asyncio.Lock())
     if lock.locked():
         await events.aclose()  # never started: nothing to clean up, but don't leave it pending
