@@ -1,0 +1,52 @@
+# AskThePage, self-hosted (PROJECT_PLAN.md §24.5): the backend and its database on your own computer.
+#
+#     docker compose up -d                 # start (the first time builds the image: a few minutes)
+#     docker compose logs backend          # the first start prints the access token to paste in the extension
+#     docker compose down                  # stop (your data stays in the "pgdata" volume)
+#
+# Your AI provider keys go in the extension (recommended). backend/.env is optional: keys there are this
+# installation's own defaults. The backend is reachable from this computer only (127.0.0.1); the database isn't
+# published at all.
+name: askthepage
+
+services:
+  db:
+    image: pgvector/pgvector:1.0.0-pg18
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: askthepage
+      POSTGRES_USER: askthepage
+      # only reachable inside this compose network; set your own in a .env file next to this one if you like
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-askthepage-local}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U askthepage -d askthepage"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  backend:
+    build: ./backend
+    image: askthepage-backend:local
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - path: ./backend/.env
+        required: false
+    environment:
+      # these win over backend/.env: the database is the one above
+      DATABASE_URL: postgresql://askthepage:${POSTGRES_PASSWORD:-askthepage-local}@db:5432/askthepage
+      # the extension's pinned ID (extension/wxt.config.ts); empty = accept any chrome-extension:// origin
+      EXTENSION_ORIGIN: ${EXTENSION_ORIGIN:-chrome-extension://nnkgigimiomkacioionclchigpjmhoki}
+      TRACING_ENABLED: ${TRACING_ENABLED:-true}
+    volumes:
+      - backend-data:/data # this installation's access token
+    ports:
+      - "127.0.0.1:8000:8000"
+
+volumes:
+  pgdata:
+  backend-data:

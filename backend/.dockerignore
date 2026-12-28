@@ -1,0 +1,13 @@
+# Never in the image: secrets, local environments, test and eval material, snapshots of other people's pages
+.env
+.env.*
+!.env.example
+.venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+tests
+evals
+snapshots
+*.log

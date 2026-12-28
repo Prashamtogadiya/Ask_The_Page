@@ -9,11 +9,15 @@ SelectorEventLoop.
 """
 
 import asyncio
+import os
 import sys
 
 import uvicorn
 
-HOST, PORT = "127.0.0.1", 8000
+# 127.0.0.1: only this computer can reach the backend. In Docker the server listens on 0.0.0.0 inside the
+# container (ASKTHEPAGE_HOST), and docker-compose.yml publishes it on the host's 127.0.0.1 only.
+HOST = os.environ.get("ASKTHEPAGE_HOST", "127.0.0.1")
+PORT = int(os.environ.get("ASKTHEPAGE_PORT", "8000"))
 
 
 def main() -> None:
