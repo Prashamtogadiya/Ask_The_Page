@@ -123,23 +123,40 @@ def _end_row(n: Node) -> int:
     return row - 1 if col == 0 and row > n.start_point[0] else row
 
 
-def _split(nodes: list[Node], sizer: _Sizer, budget: int) -> list[list[Node]]:
+def _split(nodes: list[Node], sizer: _Sizer, budget: int, first_room: int | None = None) -> list[list[Node]]:
+    """Pack sibling nodes into groups within the budget; split an oversized node into its children. `first_room`:
+    the space left in the first group (its head is waiting to be prepended)."""
     groups: list[list[Node]] = []
     cur: list[Node] = []
     cur_size = 0
+
+    def room() -> int:
+        return first_room if first_room is not None and not groups else budget
+
     for n in nodes:
         size = sizer.node(n)
-        if size > budget:
-            sub = _split(list(n.children), sizer, budget) if n.children else [[n]]
-            # the small siblings before it (a definition's head: `def huge(factor):`, decorators, a comment) go
-            # with its first piece when they fit, rather than standing alone as a one-line chunk
-            if cur and sizer.span(cur[0].start_byte, sub[0][-1].end_byte) <= budget:
-                sub[0] = cur + sub[0]
-            elif cur:
-                groups.append(cur)
-            cur, cur_size = [], 0
+        if size > room() and not cur and n.children:
+            sub = _split(list(n.children), sizer, budget, room() if first_room is not None and not groups else None)
             groups.extend(sub)
-        elif cur and cur_size + size > budget:
+        elif size > budget:
+            if n.children:
+                # the small siblings before it (a definition's head: `def huge(factor):`, decorators, a comment)
+                # go with its first piece: split it leaving room for them, rather than leave a one-line chunk
+                head = sizer.span(cur[0].start_byte, cur[-1].end_byte) if cur else 0
+                if cur and head <= budget // 4:
+                    sub = _split(list(n.children), sizer, budget, first_room=room() - head)
+                    sub[0] = cur + sub[0]
+                else:
+                    if cur:
+                        groups.append(cur)
+                    sub = _split(list(n.children), sizer, budget)
+                groups.extend(sub)
+            else:
+                if cur:
+                    groups.append(cur)
+                groups.append([n])  # an oversized leaf (a huge string): cut by lines later
+            cur, cur_size = [], 0
+        elif cur and cur_size + size > room():
             groups.append(cur)
             cur, cur_size = [n], size
         else:
