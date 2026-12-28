@@ -164,6 +164,27 @@ What runs in production:
 
 ## Run it
 
+### The easy way: Docker (backend and database in one command)
+
+You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) (on Windows it uses WSL2) and Chrome.
+
+```bash
+git clone <this repository> && cd AskThePage-AI-Extension
+docker compose up -d              # builds and starts the backend and Postgres + pgvector (first time: a few minutes)
+docker compose logs backend       # shows the access token to paste in the extension (first start only)
+```
+
+- The backend listens on `http://127.0.0.1:8000`, reachable from this computer only; the database isn't published.
+- Your data lives in Docker volumes and survives restarts and upgrades. `docker compose down` stops everything;
+  `docker compose down -v` also deletes your data.
+- Lost the token? `docker compose exec backend python scripts/docker_start.py --show-token`.
+- Update: `git pull`, then `docker compose up -d --build`.
+- No `.env` is needed: paste your AI provider keys in the extension. `backend/.env` is optional (see below).
+
+Then build and load the extension (next section, "extension" and "load the extension").
+
+### Without Docker
+
 **You need:**
 - Python 3.12 with [uv](https://docs.astral.sh/uv/), Node 20+ with pnpm, and Chrome.
 - A Postgres database with pgvector: a free [Neon](https://neon.tech) project, or a local install.
