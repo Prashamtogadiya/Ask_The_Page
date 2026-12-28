@@ -1,6 +1,6 @@
 // The model picker in the chat box: which model answers this conversation (lib/models.ts has the logic).
 // Always shown; its list ends with "Add a provider" (a key in Settings) and a way to the model settings.
-import { Check, ChevronDown, Cpu, KeyRound, Plus, Settings2, Shuffle } from 'lucide-react';
+import { Check, ChevronDown, Cpu, KeyRound, Plus, Settings2, Shuffle, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from '@/components/ui/command';
@@ -76,6 +76,20 @@ function ModelList(props: {
       {props.note}
       <CommandList className="max-h-[22rem] min-h-0 flex-1">
         <CommandEmpty>No model matches.</CommandEmpty>
+        {choices.auto && (
+          <CommandGroup>
+            <CommandItem value={choices.auto.value} keywords={['auto', 'smart', 'fast']} onSelect={props.onPick} className="items-start">
+              <Check className={cn('mt-0.5 size-3.5', props.selected === choices.auto.value ? 'opacity-100' : 'opacity-0')} aria-hidden />
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="flex items-center gap-1.5">
+                  <Sparkles className="size-3.5 text-brand" aria-hidden />
+                  Auto
+                </span>
+                <span className="text-xs text-muted-foreground">A fast model for simple lookups, your default for the rest</span>
+              </span>
+            </CommandItem>
+          </CommandGroup>
+        )}
         {choices.builtin && (
           <CommandGroup heading={choices.builtin.providerName}>
             {item(choices.builtin, [choices.builtin.model, choices.builtin.providerName, 'built in'])}
@@ -172,7 +186,7 @@ export function ModelPicker(props: {
             current.unavailable && 'border-amber-400/60',
           )}
         >
-          {option ? <Cpu className="size-3.5 shrink-0" /> : <KeyRound className="size-3.5 shrink-0" />}
+          {!option ? <KeyRound className="size-3.5 shrink-0" /> : option.value === 'auto' ? <Sparkles className="size-3.5 shrink-0" /> : <Cpu className="size-3.5 shrink-0" />}
           <span className="truncate">{label}</span>
           <ChevronDown className="size-3 shrink-0 opacity-60" />
         </button>

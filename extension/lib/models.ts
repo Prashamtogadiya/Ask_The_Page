@@ -9,6 +9,9 @@ import { type Catalog, type Keys, modelsFor, type Prefs, type ProviderId, type P
 
 /** The backend's own answer key (self-hosted .env), or AskThePage Cloud's free questions. Sends no model header. */
 export const BUILTIN = 'builtin';
+/** Auto: each question goes to the default model, or to the helper's faster one when it's a simple lookup (the
+ *  backend decides, by rules: backend/app/agent/auto.py). */
+export const AUTO = 'auto';
 
 export interface AnswerOption {
   value: string; // "provider:model", or BUILTIN
@@ -22,6 +25,7 @@ export interface AnswerOption {
 }
 
 export interface AnswerChoices {
+  auto: AnswerOption | null; // offered whenever something can answer
   builtin: AnswerOption | null;
   groups: { provider: ProviderInfo; options: AnswerOption[] }[]; // providers with a key, in the catalogue's order
   addable: ProviderInfo[]; // providers that can answer but have no key yet: "Add a … key"
@@ -83,6 +87,7 @@ export function answerChoices(
   const defaultValue = resolvedAnswer && resolvedAnswer !== 'off' ? resolvedAnswer : builtinOption ? BUILTIN : null;
   const mark = (o: AnswerOption) => ({ ...o, isDefault: o.value === defaultValue });
   return {
+    auto: defaultValue ? { value: AUTO, provider: null, providerName: 'Auto', model: 'Auto' } : null,
     builtin: builtinOption && mark(builtinOption),
     groups: groups.map((g) => ({ ...g, options: g.options.map(mark) })),
     addable,
@@ -93,6 +98,7 @@ export function answerChoices(
 export function findOption(choices: AnswerChoices, value: string | null | undefined): AnswerOption | null {
   if (!value) return null;
   if (value === BUILTIN) return choices.builtin;
+  if (value === AUTO) return choices.auto;
   for (const g of choices.groups) {
     const o = g.options.find((x) => x.value === value);
     if (o) return o;
@@ -119,7 +125,8 @@ export function conversationModel(choices: AnswerChoices, pick: string | undefin
 
 /** The X-Model-Answer header for this conversation: the pick, nothing for the built-in model (the backend's own
  *  default), or undefined to leave the panel's usual headers alone. */
-export function answerHeader(option: AnswerOption | null, defaultValue: string | null): { set?: string; remove?: true } {
+export function answerHeader(option: AnswerOption | null, defaultValue: string | null): { set?: string; remove?: true; auto?: true } {
+  if (option?.value === AUTO) return { auto: true }; // the default answers what needs it; the backend decides per question
   if (!option || option.value === defaultValue) return {};
   return option.value === BUILTIN ? { remove: true } : { set: option.value };
 }

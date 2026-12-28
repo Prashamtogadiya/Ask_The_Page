@@ -107,6 +107,8 @@ export interface DoneInfo {
   tokens: { in: number | null; out: number | null };
   context: { strategy: string; chunks: number[]; tokens: number; search_query?: string }; // e.g. 'hybrid+rerank'
   model: string;
+  auto?: { tier: 'fast' | 'strong'; reason: string }; // Auto's pick for this answer, and why
+  backup?: boolean; // the backup model wrote it (the conversation's model hit a limit or was down)
   awaiting_approval?: boolean;
   cached?: boolean; // served from the answer cache (no model call)
   web_decision?: 'approved' | 'rejected' | null;
@@ -161,12 +163,13 @@ export async function userHeaders(): Promise<Record<string, string>> {
 
 /** answer: this conversation's model from the picker (lib/models.ts answerHeader): set it, or send none so the
  *  backend's own answer model is used. */
-export type AnswerOverride = { set?: string; remove?: true };
+export type AnswerOverride = { set?: string; remove?: true; auto?: true };
 
 async function authHeaders(answer?: AnswerOverride): Promise<Record<string, string>> {
   const user = await userHeaders();
   if (answer?.remove) delete user['X-Model-Answer'];
   if (answer?.set) user['X-Model-Answer'] = answer.set;
+  if (answer?.auto) user['X-Answer-Mode'] = 'auto';
   return { 'Content-Type': 'application/json', ...(await authHeader()), ...user };
 }
 

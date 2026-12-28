@@ -679,6 +679,17 @@ export function searched(strategy?: string): boolean {
   return ['rag', 'hybrid', 'keyword'].includes((strategy ?? '').split('+')[0] ?? '');
 }
 
+/** " · gpt-oss-20b (Auto: a simple lookup)", " · gemini-3.5-flash-lite (backup: …)": which model wrote it. */
+function modelLabel(d: DoneInfo): string {
+  if (!d.model) return '';
+  const name = d.model.split('/').pop() ?? d.model;
+  if (d.backup) return ` · ${name} (backup: your model hit its limit or was down)`;
+  if (d.auto) return ` · ${name} (Auto: ${d.auto.reason})`;
+  return ` · ${name}`;
+}
+
+export { modelLabel as _modelLabelForTests };
+
 function verdictLabel(d: DoneInfo): string | null {
   if (d.verdict === 'supported') return d.attempts > 0 ? 'checked ✓ (after a wider search)' : 'checked ✓';
   return null;
@@ -1286,7 +1297,7 @@ export function AssistantMessage(props: {
             ? `${(msg.done.latency_ms / 1000).toFixed(1)}s` // no model ran (e.g. a refused link)
             : `${((msg.done.ttft_ms ?? 0) / 1000).toFixed(1)}s to first word · ${(msg.done.latency_ms / 1000).toFixed(1)}s total · ${strategyLabel(msg.done)} · ${msg.done.tokens.in.toLocaleString()}→${msg.done.tokens.out ?? '?'} tokens`}
           {verdictLabel(msg.done) ? ` · ${verdictLabel(msg.done)}` : ''}
-          {msg.done.model?.startsWith('gemini') ? ' · answered by Gemini (Groq limit reached)' : ''}
+          {modelLabel(msg.done)}
         </div>
       )}
       </MessageContent>

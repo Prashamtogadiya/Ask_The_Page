@@ -99,7 +99,8 @@ def test_cors_lets_the_extension_send_key_and_model_headers(client):
     assert r.status_code == 200
     allowed = r.headers["access-control-allow-headers"].lower()
     assert "x-provider-key-anthropic" in allowed and "x-model-helper" in allowed
-    assert len(HEADER_NAMES) == 14
+    assert "x-answer-mode" in allowed  # Auto, from the model picker
+    assert len(HEADER_NAMES) == 15  # 7 provider keys, 7 roles, the answer mode
 
 
 def test_repr_and_fingerprint_never_show_the_key():
@@ -215,6 +216,7 @@ def test_a_rate_limited_user_model_falls_back_to_the_users_backup(client, auth, 
     pid = ingest(client, auth)
     events = chat(client, auth, pid, "What does Pro cost?", {**OPENAI, "X-Model-Fallback": "groq:openai/gpt-oss-20b"})
     assert dict(events)["done"]["model"] == "openai/gpt-oss-20b"
+    assert dict(events)["done"]["backup"] is True  # the panel says the backup answered, and why
     assert backups == [ModelChoice("groq", "openai/gpt-oss-20b")]
     assert any("OpenAI's limit is reached, so Groq is answering" in d["message"] for n, d in events if n == "status")
 

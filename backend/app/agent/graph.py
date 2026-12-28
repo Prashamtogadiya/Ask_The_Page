@@ -145,6 +145,7 @@ class AgentState(TypedDict, total=False):
     answer: str
     usage: dict
     model: str  # which model wrote the answer (the fallback when Groq was rate-limited)
+    auto: dict  # Auto's pick for this answer: {"tier": "fast"|"strong", "reason": "..."} (app/agent/auto.py)
     verdict: str | None  # supported | partial | unsupported | skipped | unchecked
     unsupported_claims: list[str]
     attempts: int
@@ -255,13 +256,15 @@ def _name(choice: ModelChoice) -> str:
     return PROVIDER_NAMES.get(choice.provider, choice.provider)
 
 
-async def _stream_llm(role: str, messages, config: RunnableConfig, node: str) -> tuple[str, dict, str]:
+async def _stream_llm(
+    role: str, messages, config: RunnableConfig, node: str, choice: ModelChoice | None = None
+) -> tuple[str, dict, str]:
     """Stream one answer from the role's model (tokens reach the client via the graph's 'messages' stream) →
     (text, usage, model id). A 429 before any token: a short wait is waited out; a longer one (or a repeat) switches
     to the fallback model so the user isn't stuck; without a fallback, wait (bounded) or give up. Works the same for
     every provider (errors are read by providers.classify). Only the answer role's waits are remembered: each model
     has its own quota, so the vision model being limited says nothing about the answer model."""
-    choice = llm_helpers.role_choice(role)
+    choice = choice or llm_helpers.role_choice(role)  # choice: Auto's pick for this answer
     model = llm_helpers.chat_model_factory(choice)
     remember = role == "answer"
     skip_key = _skip_key(choice)
@@ -507,6 +510,24 @@ async def retrieve(state: AgentState, config: RunnableConfig) -> dict:
     }
 
 
+def _auto_choice(state: AgentState, route: str, context_tokens: int = 0) -> tuple[ModelChoice | None, dict]:
+    """Auto (the panel's picker): the helper's faster model for a simple question, else the answer model (None).
+    Returns (choice, what to report). Off unless the request asked for it."""
+    if not current().auto_answer:
+        return None, {}
+    from app.agent import auto
+
+    page = _page(state)
+    p = auto.pick(state["question"], route=route, context_tokens=context_tokens, code=page.source_type == "repo")
+    if p.tier == "fast":
+        try:
+            fast = llm_helpers.role_choice("helper")
+        except Exception:  # no helper model here: the answer model it is
+            return None, {"auto": {"tier": "strong", "reason": p.reason}}
+        return fast, {"auto": {"tier": "fast", "reason": p.reason}}
+    return None, {"auto": {"tier": "strong", "reason": p.reason}}
+
+
 async def answer(state: AgentState, config: RunnableConfig) -> dict:
     page = _page(state)
     chunks = [ChunkRecord(**c) for c in state["chunks"]]
@@ -522,8 +543,9 @@ async def answer(state: AgentState, config: RunnableConfig) -> dict:
         history=_memory(state),
         code=page.metadata if page.source_type == "repo" else None,
     )
-    text, usage, model = await _stream_llm("answer", msgs, config, "answer")
-    return {"answer": text, "usage": usage, "model": model}
+    choice, auto = _auto_choice(state, state.get("route") or "page_qa", state.get("ctx_tokens", 0))
+    text, usage, model = await _stream_llm("answer", msgs, config, "answer", choice)
+    return {"answer": text, "usage": usage, "model": model, **auto}
 
 
 async def vision_answer(state: AgentState, config: RunnableConfig) -> dict:
@@ -576,8 +598,17 @@ async def verify(state: AgentState) -> dict:
 async def direct_reply(state: AgentState, config: RunnableConfig) -> dict:
     page = _page(state)
     msgs = build_chitchat_messages(title=page.title, question=state["question"], history=_memory(state))
-    text, usage, model = await _stream_llm("answer", msgs, config, "direct_reply")
-    return {"answer": text, "usage": usage, "model": model, "strategy": "none", "chunks": [], "verdict": "skipped"}
+    choice, auto = _auto_choice(state, "chitchat")
+    text, usage, model = await _stream_llm("answer", msgs, config, "direct_reply", choice)
+    return {
+        "answer": text,
+        "usage": usage,
+        "model": model,
+        "strategy": "none",
+        "chunks": [],
+        "verdict": "skipped",
+        **auto,
+    }
 
 
 async def finalize(state: AgentState) -> dict:
@@ -769,8 +800,9 @@ async def answer_web(state: AgentState, config: RunnableConfig) -> dict:
         history=_memory(state),
         page_chunks=page_chunks or None,
     )
-    text, usage, model = await _stream_llm("answer", msgs, config, "answer_web")
-    return {"answer": text, "usage": usage, "model": model, "chunks": [asdict(c) for c in page_chunks]}
+    choice, auto = _auto_choice(state, "link" if state.get("route") == "link" else "web")
+    text, usage, model = await _stream_llm("answer", msgs, config, "answer_web", choice)
+    return {"answer": text, "usage": usage, "model": model, "chunks": [asdict(c) for c in page_chunks], **auto}
 
 
 async def verify_web(state: AgentState) -> dict:

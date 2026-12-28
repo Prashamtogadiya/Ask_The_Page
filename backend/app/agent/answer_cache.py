@@ -33,6 +33,7 @@ def cache_key(page: PageRecord, question: str) -> str:
         page.content_hash,
         normalize_question(question),
         str(creds.model("answer")),  # provider:model (the user's choice, or this installation's default)
+        f"auto{creds.auto_answer}",  # Auto may answer with the helper's model: its answers are kept apart
         PROMPT_VERSION,
         f"chunker{CHUNKER_VERSION}",
         f"budget{s.context_budget_tokens}",
@@ -50,13 +51,27 @@ def cacheable(state: dict) -> bool:
         and not _ABSTAIN.search(answer)
         and not state.get("web_results")
         and state.get("verdict") in ("supported", "skipped")
-        and state.get("model") == _answer_model_id()  # don't pin a fallback-model answer for a week
+        # don't pin a fallback-model answer for a week (Auto's own pick of the helper's model is fine)
+        and state.get("model") in _intended_model_ids(state)
     )
 
 
 def _answer_model_id() -> str | None:
     choice = current().model("answer")
     return choice.model if choice else None
+
+
+def intended_model_ids(state: dict) -> set[str]:
+    """The models meant to write this answer: the answer model, or (Auto's fast pick) the helper's."""
+    return _intended_model_ids(state)
+
+
+def _intended_model_ids(state: dict) -> set[str | None]:
+    ids = {_answer_model_id()}
+    if current().auto_answer and (state.get("auto") or {}).get("tier") == "fast":
+        helper = current().model("helper")
+        ids.add(helper.model if helper else None)
+    return ids - {None}
 
 
 def entry(state: dict) -> dict:
@@ -71,4 +86,7 @@ def entry(state: dict) -> dict:
         "chunks": [c["chunk_no"] for c in state.get("chunks", [])],
         "ctx_tokens": state.get("ctx_tokens", 0),
         "model": state.get("model"),
+        **(
+            {"auto": state["auto"]} if current().auto_answer and state.get("auto") else {}
+        ),  # this run's, never an old one
     }

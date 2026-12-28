@@ -240,6 +240,13 @@ async def _run_graph(
                 "search_query": state.get("web_query") if this_run.get("web_results") else state.get("search_query"),
             },
             "model": this_run.get("model") or s.answer_model,
+            **({"auto": this_run["auto"]} if this_run.get("auto") else {}),  # Auto's pick, and why
+            # the backup model wrote it (the answer model hit a limit or was down); images have their own model
+            "backup": bool(
+                this_run.get("model")
+                and state.get("route") != "visual"
+                and this_run["model"] not in answer_cache.intended_model_ids({**state, **this_run})
+            ),
             "prompt_version": PROMPT_VERSION,
             "awaiting_approval": bool(snap.interrupts),
             "cached": False,
@@ -433,6 +440,7 @@ async def _replay(hit: dict, page, question: str, config: dict, thread_id: str) 
                 "tokens": hit.get("ctx_tokens", 0),
             },
             "model": hit.get("model"),
+            **({"auto": hit["auto"]} if hit.get("auto") else {}),
             "prompt_version": PROMPT_VERSION,
             "awaiting_approval": False,
             "cached": True,

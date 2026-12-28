@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alternativeTo, answerChoices, answerHeader, BUILTIN, conversationModel, findOption } from '@/lib/models';
+import { alternativeTo, answerChoices, answerHeader, AUTO, BUILTIN, conversationModel, findOption } from '@/lib/models';
 import { type Catalog, type Keys, type Prefs, resolveModels } from '@/lib/providers';
 
 const p = (id: string, name: string, roles: string[], defaults: Record<string, string>) =>
@@ -142,5 +142,22 @@ describe('what to offer when the model failed', () => {
 
   it('nothing at all can answer: nothing to offer', () => {
     expect(alternativeTo(choices({}, PREFS, { ...OWN, available: false }), { value: null, providers: ['groq'], sameProviderOk: false })).toBeNull();
+  });
+});
+
+describe('Auto', () => {
+  it('is offered whenever something can answer, and never when nothing can', () => {
+    expect(choices({ groq: 'k1' }).auto?.value).toBe(AUTO);
+    expect(choices({}).auto?.value).toBe(AUTO); // the backend's own model can answer
+    expect(choices({}, PREFS, { ...OWN, available: false }).auto).toBeNull();
+  });
+  it('keeps the default as the strong model and asks the backend to decide per question', () => {
+    const c = choices({ groq: 'k1', gemini: 'k2' });
+    const m = conversationModel(c, AUTO);
+    expect(m).toMatchObject({ option: { value: AUTO }, unavailable: null });
+    expect(answerHeader(m.option, c.defaultValue)).toEqual({ auto: true }); // no X-Model-Answer change
+  });
+  it('a pick of Auto falls back to the default when nothing can answer any more', () => {
+    expect(conversationModel(choices({}, PREFS, { ...OWN, available: false }), AUTO)).toEqual({ option: null, unavailable: AUTO });
   });
 });

@@ -277,3 +277,18 @@ test('waiting out a rate limit offers another provider’s model at once; it ans
   await expect(panel.getByText('Stopped.')).toHaveCount(0);
   await expect(panel.getByRole('button', { name: /^Model: gemini-3\.8-flash \(Google Gemini\)/ })).toBeVisible();
 });
+
+test('Auto: a simple question goes to the fast model, and the footer says which and why', async () => {
+  const panel = await openPanel();
+  await panel.getByRole('button', { name: 'Use this page' }).click();
+  await expect(panel.getByText('Ready', { exact: true })).toBeVisible({ timeout: 15_000 });
+  const picker = panel.getByRole('button', { name: /^Model: / });
+  await picker.click();
+  await panel.getByRole('option', { name: /^Auto/ }).click();
+  await expect(picker).toHaveAttribute('aria-label', /^Model: Auto/);
+  const ask = panel.getByLabel('Ask a question');
+  await ask.fill('How much is Pro?');
+  await ask.press('Enter');
+  await expect(panel.getByText('The Pro plan costs $12 per month').first()).toBeVisible({ timeout: 20_000 });
+  await expect(panel.getByText(/gpt-oss-20b \(Auto: a simple lookup\)/)).toBeVisible(); // the helper's faster model
+});

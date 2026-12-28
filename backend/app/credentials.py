@@ -53,6 +53,9 @@ KEY_HEADER = "x-provider-key-"
 MODEL_HEADER = "x-model-"
 # every header the extension may send (CORS needs the exact names)
 HEADER_NAMES = [f"X-Provider-Key-{p.capitalize()}" for p in PROVIDERS] + [f"X-Model-{r.capitalize()}" for r in ROLES]
+# "auto": the picker's Auto. Each question goes to the answer model or the helper's faster one (app/agent/auto.py)
+AUTO_HEADER = "x-answer-mode"
+HEADER_NAMES.append("X-Answer-Mode")
 
 MAX_KEY_CHARS = 512
 _KEY_RE = re.compile(r"^[A-Za-z0-9._\-:+/=]{8,512}$")  # printable token characters only
@@ -145,9 +148,11 @@ class Credentials:
 
     keys: Mapping[str, SecretStr] = field(default_factory=dict)  # from the request only
     models: Mapping[str, ModelChoice | None] = field(default_factory=dict)  # from the request; None = turned off
+    auto_answer: bool = False  # X-Answer-Mode: auto
 
     def __repr__(self) -> str:
-        return f"Credentials(keys={sorted(self.keys)}, models={ {r: str(m) for r, m in self.models.items()} })"
+        models = {r: str(m) for r, m in self.models.items()}
+        return f"Credentials(keys={sorted(self.keys)}, models={models}, auto_answer={self.auto_answer})"
 
     __str__ = __repr__
 
@@ -192,8 +197,15 @@ def parse_headers(headers: Mapping[str, str]) -> Credentials:
     """Read X-Provider-Key-* and X-Model-* headers (names case-insensitive). Raises CredentialsError."""
     keys: dict[str, SecretStr] = {}
     models: dict[str, ModelChoice | None] = {}
+    auto = False
     for raw_name, raw_value in headers.items():
         name = raw_name.lower()
+        if name == AUTO_HEADER:
+            mode = raw_value.strip().lower()
+            if mode not in ("auto", "fixed", ""):
+                raise CredentialsError("X-Answer-Mode is 'auto' or 'fixed'")
+            auto = mode == "auto"
+            continue
         if name.startswith(KEY_HEADER):
             provider = name.removeprefix(KEY_HEADER)
             if provider not in PROVIDERS:
@@ -215,7 +227,7 @@ def parse_headers(headers: Mapping[str, str]) -> Credentials:
                 models[role] = None
             elif value:
                 models[role] = ModelChoice.parse(value, role)
-    return Credentials(keys=keys, models=models)
+    return Credentials(keys=keys, models=models, auto_answer=auto)
 
 
 _current: ContextVar[Credentials | None] = ContextVar("askthepage_credentials", default=None)
