@@ -193,3 +193,51 @@ def test_chunks_end_on_their_last_line_with_text():
     assert [(c.start_line, c.end_line) for c in chunks] == [(1, 3)]
     code, _ = chunk_code("a.py", "def f():\n    return 1\n\n\n")
     assert code[0].end_line == 2
+
+
+# ---------------------------------------------------------------- code and tables inside pages (D6)
+def _page_with(code: str, table_rows: int = 0) -> str:
+    table = ""
+    if table_rows:
+        table = "| Plan | Price | Seats |\n|---|---|---|\n" + "".join(
+            f"| Plan {i} with a longer description | ${i}.00 per month | {i} seats |\n" for i in range(table_rows)
+        )
+    return f"# Guide\n\nSome text before the code.\n\n```python\n{code}```\n\n## Pricing\n\n{table}\nAfter the table.\n"
+
+
+def test_a_long_code_block_in_a_page_is_split_along_its_syntax_and_stays_fenced():
+    from app.ingestion.chunk import chunk_markdown
+
+    funcs = "".join(
+        f"def handler_{i}(event, context):\n" + "".join(f"    step_{j} = event.get('k{j}') or {i}\n" for j in range(14))
+        + "    return step_0\n\n"
+        for i in range(12)
+    )  # fmt: skip
+    chunks = chunk_markdown(_page_with(funcs))
+    code_chunks = [c for c in chunks if "def handler_" in c.content]
+    assert len(code_chunks) > 1
+    for c in code_chunks:
+        assert c.content.count("```python") == c.content.count("```") - c.content.count("```python")  # fenced pairs
+        for i in range(12):  # a function is never cut: if it starts here, it ends here
+            if f"def handler_{i}(" in c.content:
+                body = c.content.split(f"def handler_{i}(", 1)[1]
+                assert "return step_0" in body.split("def handler_", 1)[0]
+
+
+def test_a_long_table_keeps_its_header_row_in_every_piece():
+    from app.ingestion.chunk import chunk_markdown
+
+    chunks = chunk_markdown(_page_with("x = 1\n", table_rows=60))
+    table_chunks = [c for c in chunks if "Plan 1" in c.content or "| Plan 5" in c.content or "seats |" in c.content]
+    assert len(table_chunks) > 1
+    assert all("| Plan | Price | Seats |" in c.content for c in table_chunks)
+
+
+def test_prose_only_sections_are_untouched_and_code_is_never_cleaned_like_links():
+    from app.ingestion.chunk import _blocks, clean_markdown
+
+    prose = "Para one.\n\nPara two with [a link](https://x.test)."
+    assert _blocks(prose) == [("prose", prose, "")]
+    md = "See [the docs](https://x.test).\n\n```js\nhandlers[key](event);\nconst a = [b](c);\n```\n"
+    out = clean_markdown(md)
+    assert "See the docs." in out and "handlers[key](event);" in out and "const a = [b](c);" in out
