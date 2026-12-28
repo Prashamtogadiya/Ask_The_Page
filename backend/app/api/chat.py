@@ -16,7 +16,7 @@ import uuid
 from collections.abc import AsyncGenerator, AsyncIterable
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.types import Command
@@ -172,7 +172,12 @@ async def _run_graph(
                 if data.get("type") == "status":
                     yield ServerSentEvent(
                         event="status",
-                        data={"node": data["node"], "message": data["message"], "wait_s": data.get("wait_s")},
+                        data={
+                            "node": data["node"],
+                            "message": data["message"],
+                            "wait_s": data.get("wait_s"),
+                            **({"waiting_for": data["waiting_for"]} if data.get("waiting_for") else {}),
+                        },
                     )
                 elif data.get("type") == "text":
                     yield ServerSentEvent(event="token", data={"text": data["text"]})
@@ -246,9 +251,25 @@ async def _run_graph(
 LEASE_TTL_S = 60.0  # renewed every LEASE_TTL_S / 3 while the answer streams; a crashed instance's lease expires
 
 
-async def _locked(thread_id: str, events: AsyncGenerator[ServerSentEvent]) -> AsyncIterable[ServerSentEvent]:
+async def _disconnected(request: Request) -> None:
+    """Returns when the client goes away. The body was read already, so the next message is the disconnect."""
+    while (await request.receive())["type"] != "http.disconnect":
+        pass
+
+
+_END = object()
+
+
+async def _locked(
+    thread_id: str, events: AsyncGenerator[ServerSentEvent], request: Request | None = None
+) -> AsyncIterable[ServerSentEvent]:
     """One answer per conversation at a time, across every backend instance: a lease in Postgres (a double-clicked
-    "Search" must not search twice, even if the two clicks reach two instances)."""
+    "Search" must not search twice, even if the two clicks reach two instances).
+
+    The run streams from its own task, and the client's connection is watched: when the panel stops (Stop, or
+    "Answer with … instead of waiting"), the run is cancelled at once and the conversation freed. Otherwise the
+    server would notice only at its next write, up to 15 s later in a quiet step (a rate-limit wait), and the
+    panel's next question would be refused as "still answering"."""
     thread_id = scoped_thread(thread_id)
     name, holder = f"thread:{thread_id}", uuid.uuid4().hex
     repo = get_repository()
@@ -265,10 +286,41 @@ async def _locked(thread_id: str, events: AsyncGenerator[ServerSentEvent]) -> As
                 return
 
     renewer = asyncio.create_task(renew())
+    # unbounded, so the end marker never waits for room (a cancelled run must finish its cleanup, not block)
+    queue: asyncio.Queue = asyncio.Queue()
+
+    async def pump() -> None:  # the run, in its own task: cancelling it is clean (its finally blocks run there)
+        try:
+            async for ev in events:
+                queue.put_nowait(ev)
+        finally:
+            queue.put_nowait(_END)
+
+    runner = asyncio.create_task(pump())
+    gone = asyncio.create_task(_disconnected(request)) if request is not None else None
     try:
-        async for ev in events:
+        while True:
+            nxt = asyncio.create_task(queue.get())
+            done, _ = await asyncio.wait({nxt, *([gone] if gone else [])}, return_when=asyncio.FIRST_COMPLETED)
+            if nxt not in done:  # the client went away
+                nxt.cancel()
+                log.info("client disconnected mid-answer: stopping the run")
+                break
+            ev = nxt.result()
+            if ev is _END:
+                break
             yield ev
     finally:
+        if gone is not None:
+            gone.cancel()
+        runner.cancel()
+        try:
+            await runner
+        except asyncio.CancelledError:
+            if not runner.cancelled():
+                raise
+        except Exception as e:  # the run's own errors were sent as events already
+            log.warning("answer run ended with %s", type(e).__name__)
         renewer.cancel()
         # the client went away mid-answer: close the run now (its cleanup, e.g. dropping the images, runs here,
         # still holding the lease, not whenever the garbage collector gets to it)
@@ -280,7 +332,7 @@ async def _locked(thread_id: str, events: AsyncGenerator[ServerSentEvent]) -> As
 
 
 @router.post("/chat", response_class=EventSourceResponse)
-async def chat(req: ChatRequest) -> AsyncIterable[ServerSentEvent]:
+async def chat(req: ChatRequest, request: Request) -> AsyncIterable[ServerSentEvent]:
     page = await get_repository().get_page(req.page_id)
     if page is None:
         yield _error("page_not_found", "Page is not indexed on the server. Re-sending it.")
@@ -306,7 +358,7 @@ async def chat(req: ChatRequest) -> AsyncIterable[ServerSentEvent]:
             skip = req.fresh or req.regenerate
             hit = None if skip else await get_repository().get_cached_answer(key, s.answer_cache_days)
             if hit:
-                async for ev in _locked(thread_id, _replay(hit, page, req.question, config, thread_id)):
+                async for ev in _locked(thread_id, _replay(hit, page, req.question, config, thread_id), request):
                     yield ev
                 return
     if free.uses_our_keys():  # hosted, and the user's own keys don't cover this question: a free one, if any left
@@ -323,7 +375,7 @@ async def chat(req: ChatRequest) -> AsyncIterable[ServerSentEvent]:
         "web_auto": not req.ask_before_web,  # search the web without asking first, unless the user wants to approve
     }
     run = _run(graph_input, config, thread_id, trace_id, cache, run_config, images=req.images)
-    async for ev in _locked(thread_id, run):
+    async for ev in _locked(thread_id, run, request):
         yield ev
 
 
@@ -389,7 +441,7 @@ async def _replay(hit: dict, page, question: str, config: dict, thread_id: str) 
 
 
 @router.post("/chat/resume", response_class=EventSourceResponse)
-async def resume(req: ResumeRequest) -> AsyncIterable[ServerSentEvent]:
+async def resume(req: ResumeRequest, request: Request) -> AsyncIterable[ServerSentEvent]:
     """Continue a conversation paused for approval: approve (optionally with an edited query) or reject."""
     config, trace_id = _config(req.thread_id, req.page_id, "chat_resume")
     snap = await get_graph().aget_state(config)
@@ -403,7 +455,7 @@ async def resume(req: ResumeRequest) -> AsyncIterable[ServerSentEvent]:
         yield _error("invalid_query", "The search query is empty.")
         return
     command = Command(resume={"action": req.action, "query": query})
-    async for ev in _locked(req.thread_id, _run(command, config, req.thread_id, trace_id)):
+    async for ev in _locked(req.thread_id, _run(command, config, req.thread_id, trace_id), request):
         yield ev
 
 

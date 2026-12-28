@@ -454,3 +454,80 @@ def test_forget_page_and_its_conversation(client, auth, fake_llm):
     assert r == {"deleted": True, "conversation_deleted": True}
     assert not get_graph().get_state(cfg).values.get("messages")  # memory is gone too
     assert dict(ask(client, auth, page_id, "again?"))["error"]["code"] == "page_not_found"
+
+
+async def test_a_client_that_stops_frees_the_conversation_at_once(auth, fake_llm, monkeypatch):
+    """The panel stops while the run is in a quiet step (here: a model that hangs; in life, a rate-limit wait with
+    nothing written for up to 15 s). The run must be cancelled and the conversation's lock freed right away, or the
+    panel's next question ("Answer with … instead of waiting", or a new one after Stop) is refused as busy."""
+    import asyncio
+    import json
+
+    import app.agent.llm as llm_module
+    from app.main import create_app
+    from app.principal import scoped_thread
+    from app.repository import get_repository
+
+    cancelled = asyncio.Event()
+
+    class HangingModel:
+        async def astream(self, *_a, **_k):
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+            yield  # an async generator
+
+    monkeypatch.setattr(llm_module, "chat_model_factory", lambda *a, **k: HangingModel())
+    app = create_app(with_db=False)
+
+    async def call(path: str, body: dict, *, stop_on: bytes | None) -> list[bytes]:
+        raw = json.dumps(body).encode()
+        sent: list[bytes] = []
+        seen, stop = asyncio.Event(), asyncio.Event()
+        messages = [{"type": "http.request", "body": raw, "more_body": False}]
+
+        async def receive():
+            if messages:
+                return messages.pop(0)
+            await stop.wait()  # the body's read: the next message is the client leaving
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            if message["type"] == "http.response.body":
+                sent.append(message.get("body", b""))
+                if stop_on and stop_on in message.get("body", b""):
+                    seen.set()
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.4"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": path,
+            "raw_path": path.encode(),
+            "query_string": b"",
+            "root_path": "",
+            "headers": [
+                (b"content-type", b"application/json"),
+                *((k.lower().encode(), v.encode()) for k, v in auth.items()),
+            ],
+            "client": ("127.0.0.1", 1234),
+            "server": ("127.0.0.1", 8000),
+        }
+        task = asyncio.create_task(app(scope, receive, send))
+        if stop_on:
+            await asyncio.wait_for(seen.wait(), 10)
+            stop.set()  # the panel stops
+        await asyncio.wait_for(task, 5)  # well before the 15 s keep-alive would have noticed
+        return sent
+
+    async with app.router.lifespan_context(app):
+        ingest = await call("/v1/pages/ingest", SMALL, stop_on=None)
+        page_id = json.loads(b"".join(ingest))["page_id"]
+        thread = "stop-test-thread"
+        await call("/v1/chat", {"page_id": page_id, "question": "q", "thread_id": thread}, stop_on=b"event: status")
+        assert cancelled.is_set()  # the run itself was stopped, not left to finish in the background
+        assert await get_repository().acquire_lease(f"thread:{scoped_thread(thread)}", "next-question", 30)  # free
