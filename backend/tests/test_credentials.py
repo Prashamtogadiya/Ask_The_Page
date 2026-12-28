@@ -409,3 +409,15 @@ def test_health_says_which_jobs_this_installation_can_do(client, monkeypatch):
     monkeypatch.setattr(get_settings(), "groq_api_key", None)
     roles = client.get("/v1/health").json()["installation_roles"]
     assert roles["answer"] is False and roles["helper"] is False  # → the panel shows first-run setup
+
+
+def test_the_default_embedding_model_needs_no_key_to_be_named(monkeypatch):
+    # regression: naming the installation's default embedding model must not depend on keys (it crashed when no
+    # embedding provider had one)
+    from app.config import get_settings
+    from app.credentials import installation_model
+
+    for attr in ("google_api_key", "jina_api_key"):
+        monkeypatch.setattr(get_settings(), attr, None)
+    assert installation_model("embed") == ModelChoice("gemini", "gemini-embedding-001")
+    assert current().usable("embed") is None
