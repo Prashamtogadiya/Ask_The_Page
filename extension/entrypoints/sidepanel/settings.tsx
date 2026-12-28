@@ -648,6 +648,7 @@ export function SettingsView(props: {
   installation?: Partial<Record<Role, boolean>>;
   /** signed out, or switching backend: back to the connect screen */
   onDisconnected?: () => void;
+  onSwitch?: () => void; // change where questions are answered, keeping the current connection until a new one is saved
   cloud?: boolean; // connected to AskThePage Cloud
 }) {
   const { state } = props;
@@ -693,7 +694,7 @@ export function SettingsView(props: {
                 <LockSection state={state} />
               </Section>
               <Section title="Account">
-                <AccountSection onDisconnected={props.onDisconnected ?? (() => undefined)} />
+                <AccountSection onDisconnected={props.onDisconnected ?? (() => undefined)} onSwitch={props.onSwitch ?? (() => undefined)} />
               </Section>
             </>
           )}

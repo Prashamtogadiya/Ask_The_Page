@@ -122,3 +122,17 @@ test('lock the keys with a password and unlock them after a restart', async () =
   await panel.getByRole('button', { name: 'AI providers and keys' }).click();
   await expect(panel.getByText('Works', { exact: true })).toBeVisible({ timeout: 15_000 }); // a real key check can take seconds
 });
+
+test('changing the backend keeps the current connection until a new one is saved, so Cancel goes back', async () => {
+  const panel = await openPanel();
+  await expect(panel.getByRole('button', { name: 'Use this page' })).toBeVisible();
+  await panel.getByRole('button', { name: 'AI providers and keys' }).click();
+  await panel.getByRole('button', { name: 'Switch backend' }).click(); // "Change access token" without a cloud
+  await expect(panel.getByText('Connect AskThePage')).toBeVisible();
+  const stored = await worker.evaluate(async () => (await chrome.storage.local.get(null)).apiToken);
+  expect(stored).toBe(TOKEN); // nothing removed yet
+  await panel.getByRole('button', { name: 'Cancel, keep my current connection' }).click();
+  await expect(panel.getByRole('button', { name: 'Use this page' })).toBeVisible();
+  await panel.reload(); // and it survives a reopen of the panel
+  await expect(panel.getByRole('button', { name: 'Use this page' })).toBeVisible();
+});

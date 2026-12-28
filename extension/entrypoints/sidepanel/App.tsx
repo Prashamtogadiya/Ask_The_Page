@@ -138,6 +138,7 @@ export default function App() {
   const [settings, setSettings] = useState<{ focus: ProviderId | null } | null>(null);
   const openSettings = useCallback((focus: ProviderId | null = null) => setSettings({ focus }), []);
   const [hasToken, setHasToken] = useState<boolean | null>(null);
+  const [switching, setSwitching] = useState(false); // Settings → "Change access token" / "Switch backend"
   const [tab, setTab] = useState<ActiveTab | null>(null);
   const [page, setPage] = useState<PageState>({ kind: 'idle' });
   // Conversations are keyed by page_id (= the page CONTENT), not the URL: single-page apps can show
@@ -888,11 +889,13 @@ export default function App() {
   };
 
   // ---------- render
-  if (hasToken === false)
+  if (hasToken === false || switching)
     return (
       <ConnectScreen
+        onCancel={hasToken ? () => setSwitching(false) : undefined}
         onConnected={() => {
           loadedKey.current = null;
+          setSwitching(false);
           setHasToken(true);
           void getConnection().then((c) => setMode(c?.mode ?? null));
           void checkBackend();
@@ -1245,6 +1248,10 @@ export default function App() {
           onDisconnected={() => {
             setSettings(null);
             setHasToken(false);
+          }}
+          onSwitch={() => {
+            setSettings(null);
+            setSwitching(true);
           }}
         />
       )}

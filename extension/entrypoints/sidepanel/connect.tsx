@@ -1,7 +1,7 @@
 // Connecting the panel to a backend (PROJECT_PLAN.md §24.5b): AskThePage Cloud (sign in with Google: a few free
 // questions a day, unlimited with your own keys) or your own backend (self-hosted: its access token). Plus the
 // account section in Settings (free questions left, sign out, delete my data).
-import { Cloud, Loader2, LogOut, Server, Trash2 } from 'lucide-react';
+import { ArrowLeft, Cloud, Loader2, LogOut, Server, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -94,7 +94,8 @@ function CloudSignIn({ onConnected }: { onConnected: () => void }) {
 }
 
 /** The first screen: how to connect. */
-export function ConnectScreen({ onConnected }: { onConnected: () => void }) {
+/** onCancel: shown when changing a working connection; nothing is removed until a new one is saved, so Cancel goes back. */
+export function ConnectScreen({ onConnected, onCancel }: { onConnected: () => void; onCancel?: () => void }) {
   const [own, setOwn] = useState(!CLOUD_URL);
   return (
     <main className="flex h-screen flex-col justify-center gap-3 overflow-y-auto p-5">
@@ -122,6 +123,12 @@ export function ConnectScreen({ onConnected }: { onConnected: () => void }) {
             </button>
             {own && <OwnBackendForm onConnected={onConnected} />}
           </section>
+          {onCancel && (
+            <Button variant="ghost" size="sm" className="self-start" onClick={onCancel}>
+              <ArrowLeft />
+              Cancel, keep my current connection
+            </Button>
+          )}
         </CardContent>
       </Card>
     </main>
@@ -129,7 +136,7 @@ export function ConnectScreen({ onConnected }: { onConnected: () => void }) {
 }
 
 /** Settings → Account: where you're connected; on the cloud, today's free questions, sign out, delete my data. */
-export function AccountSection({ onDisconnected }: { onDisconnected: () => void }) {
+export function AccountSection({ onDisconnected, onSwitch }: { onDisconnected: () => void; onSwitch: () => void }) {
   const [mode, setMode] = useState<Mode | null>(null);
   const [free, setFree] = useState<FreeStatus | null>(null);
   const [confirm, setConfirm] = useState(false);
@@ -164,7 +171,7 @@ export function AccountSection({ onDisconnected }: { onDisconnected: () => void 
           Connected to <span className="font-medium">your own backend</span> at <code className="rounded bg-muted px-1">{SELF_URL}</code>.
         </p>
         <div className="flex gap-2">
-          <Button size="xs" variant="outline" onClick={() => void signOut().then(() => browser.storage.local.remove('apiToken')).then(onDisconnected)}>
+          <Button size="xs" variant="outline" onClick={onSwitch}>
             <LogOut />
             {CLOUD_URL ? 'Switch backend' : 'Change access token'}
           </Button>
