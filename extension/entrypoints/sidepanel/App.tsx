@@ -80,6 +80,8 @@ import {
   type RepoRun,
 } from './components';
 import { type AttachedImage, Composer, type ComposerContext } from './composer';
+import { ModelPicker } from './model-picker';
+import { answerChoices, answerHeader, conversationModel } from '@/lib/models';
 import { canAnswer, SettingsView, SetupCard, UnlockCard, useProviders } from './settings';
 import { ConnectScreen } from './connect';
 import { getConnection, type Mode } from '@/lib/connection';
@@ -167,6 +169,8 @@ export default function App() {
   const [chats, setChats] = useState<Record<string, Msg[]>>({});
   // conversation memory lives in the backend (LangGraph checkpointer), addressed by thread id
   const [threads, setThreads] = useState<Record<string, string>>({});
+  // the model each conversation answers with, from the picker in the chat box (none: the default from Settings)
+  const [picks, setPicks] = useState<Record<string, string>>({});
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
@@ -542,6 +546,20 @@ export default function App() {
   // ---------- chat
   const lastQuestionId = [...messages].reverse().find((m) => m.role === 'user')?.id;
   const lastAnswerId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
+  const choices = providers.catalog
+    ? answerChoices(providers.catalog, providers.keys, providers.prefs, providers.models.answer, {
+        available: health?.installation_roles?.answer === true,
+        cloud: mode === 'cloud',
+        model: health?.installation_answer,
+      })
+    : null;
+  const convModel = choices ? conversationModel(choices, chatKey ? picks[chatKey] : undefined) : null;
+  // the X-Model-Answer header for this conversation's questions (nothing when it's the default)
+  const answerFor = (key: string) => {
+    if (!choices) return undefined;
+    const m = conversationModel(choices, picks[key]);
+    return answerHeader(m.option, choices.defaultValue);
+  };
   // A one-time tip: no reranker anywhere (no Jina key of the user's, none on this backend) and not turned off on purpose
   const rerankModel = providers.models.rerank;
   const rerankTipDue =
@@ -724,6 +742,7 @@ export default function App() {
           },
         },
         ac.signal,
+        answerFor(key),
       );
       if (needsRetry) {
         // the stored page was deleted (e.g. "Re-index"): send it again, then retry once
@@ -768,6 +787,7 @@ export default function App() {
     }
     setChats(({ [key]: _gone, ...rest }) => rest);
     setThreads(({ [key]: _gone, ...rest }) => rest);
+    setPicks(({ [key]: _gone, ...rest }) => rest);
     if (selectionId === key) clearSelection();
     else void loadPage(tab, true); // the page now needs your OK again before anything is sent
   };
@@ -833,6 +853,7 @@ export default function App() {
           },
         },
         ac.signal,
+        answerFor(key),
       );
     } catch (e) {
       const aborted = e instanceof DOMException && e.name === 'AbortError';
@@ -1051,6 +1072,7 @@ export default function App() {
           if (!chatKey) return;
           setChats((c) => ({ ...c, [chatKey]: [] }));
           setThreads(({ [chatKey]: _old, ...rest }) => rest); // next question starts a fresh memory thread
+          setPicks(({ [chatKey]: _old, ...rest }) => rest); // and with the default model
         }}
       />
 
@@ -1235,6 +1257,18 @@ export default function App() {
       </MessageScrollerProvider>
 
       <Composer
+        modelPicker={
+          choices &&
+          convModel && (
+            <ModelPicker
+              choices={choices}
+              current={convModel}
+              disabled={busy || !chatKey}
+              onPick={(value) => chatKey && setPicks((s) => ({ ...s, [chatKey]: value }))}
+              onSettings={openSettings}
+            />
+          )
+        }
         value={input}
         onChange={setInput}
         onSubmit={send}

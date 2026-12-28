@@ -171,3 +171,42 @@ test('Settings is a proper dialog: nothing behind it is reachable, Escape closes
   await expect(keysButton).toBeFocused();
   await expect(panel.getByLabel('Ask a question')).toBeVisible();
 });
+
+test('the model picker: add a provider from it, pick a model for this conversation, a new chat starts with the default', async () => {
+  const panel = await openPanel();
+  await panel.getByRole('button', { name: 'Use this page' }).click();
+  await expect(panel.getByText('Ready', { exact: true })).toBeVisible({ timeout: 15_000 });
+  const picker = panel.getByRole('button', { name: /^Model: / });
+  await expect(picker).toContainText('gpt-oss'); // no key yet: the backend's own model
+
+  // "Add a provider" from the list opens Settings at that provider
+  await picker.click();
+  await panel.getByRole('option', { name: /Add a Google Gemini key/ }).click();
+  await panel.getByLabel('Google Gemini API key').fill(GOOD);
+  await panel.getByRole('button', { name: 'Check & save' }).click();
+  await expect(panel.getByText('Works', { exact: true })).toBeVisible({ timeout: 15_000 });
+  await panel.getByRole('button', { name: /^Groq/ }).click();
+  await panel.getByLabel('Groq API key').fill(GOOD);
+  await panel.getByRole('button', { name: 'Check & save' }).click();
+  await expect(panel.getByText('Works', { exact: true }).nth(1)).toBeVisible({ timeout: 15_000 });
+  await panel.getByRole('button', { name: 'Back to the chat' }).click();
+
+  // the default is Groq (first in the preference order); pick a Gemini model for this conversation
+  await expect(picker).toHaveAttribute('aria-label', /\(Groq\)/);
+  await panel.keyboard.press('Control+/'); // the shortcut opens the list
+  await expect(panel.getByRole('option', { name: /Add a Groq key/ })).toHaveCount(0); // you have that key now
+  await panel.getByPlaceholder('Search models…').fill('gemini model-b');
+  await panel.getByRole('option', { name: /e2e-model-b/ }).click();
+  await expect(picker).toHaveAttribute('aria-label', /e2e-model-b \(Google Gemini\)/);
+  const ask = panel.getByLabel('Ask a question');
+  await ask.fill('How much is Pro?');
+  await ask.press('Enter');
+  await expect(panel.getByText('Your Gemini model says: The Pro plan costs $12 per month')).toBeVisible({ timeout: 20_000 });
+
+  // a new conversation starts with the default again
+  await panel.getByRole('button', { name: 'New chat' }).click();
+  await expect(picker).toHaveAttribute('aria-label', /\(Groq\)/);
+  await ask.fill('How much is Pro?');
+  await ask.press('Enter');
+  await expect(panel.getByText('Your Groq model says: The Pro plan costs $12 per month')).toBeVisible({ timeout: 20_000 });
+});

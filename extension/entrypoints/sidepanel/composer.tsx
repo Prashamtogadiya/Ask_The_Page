@@ -16,7 +16,7 @@ import {
   TextIcon,
   VideoIcon,
 } from '@radix-ui/react-icons';
-import { type RefObject, useEffect, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -176,6 +176,8 @@ export function Composer(props: {
   onPasteLong?: (text: string) => void;
   /** Suggested questions: they rotate in the empty input's placeholder, and Tab fills the one shown in. */
   hints?: string[];
+  /** The model picker (model-picker.tsx), shown in the toolbar. */
+  modelPicker?: ReactNode;
   /** Images attached to the next question (pasted, dropped or uploaded): url is null while one is being prepared. */
   images?: {
     items: AttachedImage[];
@@ -277,8 +279,9 @@ export function Composer(props: {
       {props.images && <Attachments items={images} note={props.images.note} onRemove={props.images.onRemove} />}
 
       {/* toolbar: what the answer will read, and quick actions */}
-      <div className="flex min-w-0 items-center gap-2">
+      <div data-composer-toolbar className="flex min-w-0 items-center gap-2">
         <div className="min-w-0 flex-1">{props.context && <ContextChip ctx={props.context} />}</div>
+        {props.modelPicker}
         {/* frosted, so the icons stay readable when the theme's art passes behind them */}
         <div className={cn(glass, 'flex shrink-0 items-center rounded-full px-0.5')}>
           {COMMANDS.map((c) => {

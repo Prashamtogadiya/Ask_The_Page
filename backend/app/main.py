@@ -13,7 +13,7 @@ from app import observability
 from app.agent.graph import init_graph
 from app.api import account, chat, jobs, keys, pages, repos
 from app.config import get_settings
-from app.credentials import HEADER_NAMES, ROLES, Credentials, CredentialsMiddleware, as_free_tier
+from app.credentials import HEADER_NAMES, ROLES, Credentials, CredentialsMiddleware, as_free_tier, installation_model
 from app.db import close_pool, get_pool, open_checkpointer, open_pool, pool_open
 from app.hardening import HardeningMiddleware, validate_settings
 from app.jobs import Worker, get_store
@@ -137,6 +137,9 @@ def create_app(*, with_db: bool = True) -> FastAPI:
             "accepts_user_keys": True,  # the panel may send the user's keys and model choices with each request
             # which jobs this installation can do with its own keys and defaults (no keys from the panel)
             "installation_roles": _installation_roles(),
+            # its own answer model, as "provider:model": the panel's model picker offers it as "built in" (only when
+            # the user has no key for that provider: their own key always comes first)
+            "installation_answer": str(installation_model("answer")),
             "models": {
                 "answer": settings.answer_model,
                 "small": settings.small_model,

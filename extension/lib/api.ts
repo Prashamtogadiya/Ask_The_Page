@@ -26,6 +26,7 @@ export interface Health {
   models: Record<string, string>;
   accepts_user_keys?: boolean;
   installation_roles?: Partial<Record<Role, boolean>>; // jobs this backend can do with its own keys (backend/.env)
+  installation_answer?: string; // its own answer model, "provider:model"
 }
 
 export interface IngestResult {
@@ -158,8 +159,15 @@ export async function userHeaders(): Promise<Record<string, string>> {
   return providerHeaders(keys, models);
 }
 
-async function authHeaders(): Promise<Record<string, string>> {
-  return { 'Content-Type': 'application/json', ...(await authHeader()), ...(await userHeaders()) };
+/** answer: this conversation's model from the picker (lib/models.ts answerHeader): set it, or send none so the
+ *  backend's own answer model is used. */
+export type AnswerOverride = { set?: string; remove?: true };
+
+async function authHeaders(answer?: AnswerOverride): Promise<Record<string, string>> {
+  const user = await userHeaders();
+  if (answer?.remove) delete user['X-Model-Answer'];
+  if (answer?.set) user['X-Model-Answer'] = answer.set;
+  return { 'Content-Type': 'application/json', ...(await authHeader()), ...user };
 }
 
 /** Ask the backend to check one key with its provider (a free call where the provider has one). Only that key is
@@ -390,21 +398,23 @@ export const streamChat = (
   },
   handlers: ChatHandlers,
   signal: AbortSignal,
+  answer?: AnswerOverride, // the conversation's model, from the picker in the chat box
 ) =>
   // the user's setting: search the web straight away (default, each step shown) or approve each search first
-  loadPrefs().then((p) => streamSse('/v1/chat', { ...body, ask_before_web: p.askBeforeWeb ?? false }, handlers, signal));
+  loadPrefs().then((p) => streamSse('/v1/chat', { ...body, ask_before_web: p.askBeforeWeb ?? false }, handlers, signal, answer));
 
 /** Answer a paused conversation's approval request: approve (optionally with an edited query) or reject. */
 export const resumeChat = (
   body: { page_id: string; thread_id: string; action: 'approve' | 'reject'; query?: string },
   handlers: ChatHandlers,
   signal: AbortSignal,
-) => streamSse('/v1/chat/resume', body, handlers, signal);
+  answer?: AnswerOverride, // the web answer comes from the conversation's model too
+) => streamSse('/v1/chat/resume', body, handlers, signal, answer);
 
-async function streamSse(path: string, body: unknown, handlers: ChatHandlers, signal: AbortSignal): Promise<void> {
+async function streamSse(path: string, body: unknown, handlers: ChatHandlers, signal: AbortSignal, answer?: AnswerOverride): Promise<void> {
   const res = await fetch(`${await baseUrl()}${path}`, {
     method: 'POST',
-    headers: await authHeaders(),
+    headers: await authHeaders(answer),
     body: JSON.stringify(body),
     signal,
   });

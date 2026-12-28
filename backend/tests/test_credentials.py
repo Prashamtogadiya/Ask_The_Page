@@ -412,8 +412,10 @@ def test_optional_roles_can_be_turned_off_but_required_ones_cannot(client, auth)
 def test_health_says_which_jobs_this_installation_can_do(client, monkeypatch):
     from app.config import get_settings
 
-    roles = client.get("/v1/health").json()["installation_roles"]
+    health = client.get("/v1/health").json()
+    roles = health["installation_roles"]
     assert roles["answer"] is True and roles["helper"] is True  # conftest's fake installation Groq key
+    assert health["installation_answer"] == f"groq:{get_settings().answer_model}"  # the picker's "built in" model
     monkeypatch.setattr(get_settings(), "groq_api_key", None)
     roles = client.get("/v1/health").json()["installation_roles"]
     assert roles["answer"] is False and roles["helper"] is False  # → the panel shows first-run setup
