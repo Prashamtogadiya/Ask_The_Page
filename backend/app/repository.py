@@ -6,6 +6,7 @@ read, find or delete another user's page, its chunks or its cached answers (a se
 
 import datetime as dt
 import math
+import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -71,6 +72,10 @@ class Repository(Protocol):
     async def refund_free_question(self, day: dt.date, subject: str) -> None: ...
     async def upsert_user(self, user_id: str, terms_version: str) -> None: ...
     async def delete_owner_data(self, owner: str) -> dict[str, int]: ...
+    async def acquire_lease(self, name: str, holder: str, ttl_s: float) -> bool: ...
+    async def renew_lease(self, name: str, holder: str, ttl_s: float) -> bool: ...
+    async def release_lease(self, name: str, holder: str) -> None: ...
+    async def count_request(self, key: str, limit: int) -> tuple[bool, float]: ...
 
 
 # Everything except `markdown` (up to ~1 MB): pages are read several times per question.
@@ -321,6 +326,50 @@ class PgRepository:
                 (user_id, terms_version),
             )
 
+    async def acquire_lease(self, name: str, holder: str, ttl_s: float) -> bool:
+        """Take `name` if it's free or expired (or already ours). One statement: two instances can't both win."""
+        async with get_pool().connection() as conn:
+            row = await (
+                await conn.execute(
+                    """INSERT INTO leases (name, holder, expires_at) VALUES (%s, %s, now() + make_interval(secs => %s))
+                       ON CONFLICT (name) DO UPDATE SET holder = EXCLUDED.holder, expires_at = EXCLUDED.expires_at
+                       WHERE leases.expires_at < now() OR leases.holder = EXCLUDED.holder
+                       RETURNING holder""",
+                    (name, holder, ttl_s),
+                )
+            ).fetchone()
+        return row is not None
+
+    async def renew_lease(self, name: str, holder: str, ttl_s: float) -> bool:
+        async with get_pool().connection() as conn:
+            row = await (
+                await conn.execute(
+                    "UPDATE leases SET expires_at = now() + make_interval(secs => %s) "
+                    "WHERE name = %s AND holder = %s RETURNING 1",
+                    (ttl_s, name, holder),
+                )
+            ).fetchone()
+        return row is not None
+
+    async def release_lease(self, name: str, holder: str) -> None:
+        async with get_pool().connection() as conn:
+            await conn.execute("DELETE FROM leases WHERE name = %s AND holder = %s", (name, holder))
+
+    async def count_request(self, key: str, limit: int) -> tuple[bool, float]:
+        """One more request in this minute for `key`: (allowed, seconds until the next minute). Shared by every
+        instance, unlike an in-memory window."""
+        async with get_pool().connection() as conn:
+            row = await (
+                await conn.execute(
+                    """INSERT INTO rate_windows (key, window_start, count) VALUES (%s, date_trunc('minute', now()), 1)
+                       ON CONFLICT (key, window_start) DO UPDATE SET count = rate_windows.count + 1
+                       RETURNING count,
+                         extract(epoch FROM date_trunc('minute', now()) + interval '1 minute' - now()) AS wait""",
+                    (key,),
+                )
+            ).fetchone()
+        return row["count"] <= limit, float(row["wait"])
+
     async def delete_owner_data(self, owner: str) -> dict[str, int]:
         """Everything kept about one user: pages (their chunks and cached answers cascade), conversations
         (checkpoints of threads "<owner>/…"), usage counts and the account row."""
@@ -439,6 +488,34 @@ class InMemoryRepository:
     async def upsert_user(self, user_id, terms_version):
         self.users = getattr(self, "users", {})
         self.users[user_id] = terms_version
+
+    async def acquire_lease(self, name, holder, ttl_s):
+        self.leases = getattr(self, "leases", {})
+        now = time.monotonic()
+        current = self.leases.get(name)
+        if current and current[1] > now and current[0] != holder:
+            return False
+        self.leases[name] = (holder, now + ttl_s)
+        return True
+
+    async def renew_lease(self, name, holder, ttl_s):
+        current = getattr(self, "leases", {}).get(name)
+        if not current or current[0] != holder:
+            return False
+        self.leases[name] = (holder, time.monotonic() + ttl_s)
+        return True
+
+    async def release_lease(self, name, holder):
+        leases = getattr(self, "leases", {})
+        if leases.get(name, ("",))[0] == holder:
+            del leases[name]
+
+    async def count_request(self, key, limit):
+        self.windows = getattr(self, "windows", {})
+        minute = int(time.time() // 60)
+        n = self.windows.get((key, minute), 0) + 1
+        self.windows[(key, minute)] = n
+        return n <= limit, 60 - time.time() % 60
 
     async def delete_owner_data(self, owner):
         mine = [pid for pid, p in self.pages.items() if p.owner_id == owner]

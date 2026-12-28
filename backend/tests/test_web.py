@@ -184,10 +184,11 @@ def test_concurrent_runs_on_one_conversation_are_refused():
     from app.api import chat as chat_module
 
     async def scenario():
-        lock = chat_module._thread_locks.setdefault("t-busy", asyncio.Lock())
-        async with lock:
-            events = [ev async for ev in chat_module._locked("t-busy", _never())]
-        return events
+        from app.repository import get_repository
+
+        # another instance holds the conversation's lease: this one refuses at once
+        await get_repository().acquire_lease("thread:t-busy", "another-instance", 60)
+        return [ev async for ev in chat_module._locked("t-busy", _never())]
 
     async def _never():
         raise AssertionError("must not run")

@@ -189,13 +189,15 @@ def test_a_busy_conversation_does_not_keep_the_images(client, auth, fake_llm):
     tid = dict(parse_sse(ask(client, auth, pid, "How much is Pro?").text))["done"]["thread_id"]
 
     async def busy():
-        lock = chat_module._thread_locks.setdefault(tid, asyncio.Lock())
-        await lock.acquire()
+        from app.repository import get_repository
+
+        repo = get_repository()
+        await repo.acquire_lease(f"thread:{tid}", "another-instance", 60)  # someone else is answering
         try:
             run = chat_module._run({}, {}, tid, None, images=[JPEG])
             return [ev async for ev in chat_module._locked(tid, run)]
         finally:
-            lock.release()
+            await repo.release_lease(f"thread:{tid}", "another-instance")
 
     events = asyncio.run(busy())
     assert events[0].event == "error" and events[0].data["code"] == "busy"

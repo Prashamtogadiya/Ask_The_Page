@@ -41,9 +41,7 @@ def hosted(monkeypatch, fake_llm):
     monkeypatch.setattr(auth_module, "google_verifier", verifier)
     monkeypatch.setattr(auth_module, "limiter", auth_module.RateLimiter())
     import app.api.account as account_module
-    import app.api.deps as deps_module
 
-    monkeypatch.setattr(deps_module, "limiter", auth_module.limiter)
     monkeypatch.setattr(account_module, "limiter", auth_module.limiter)
     return fake_llm
 

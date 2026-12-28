@@ -45,8 +45,6 @@ from app.tools.web_search import MAX_QUERY_CHARS
 
 log = logging.getLogger("askthepage.chat")
 router = APIRouter(prefix="/v1", tags=["chat"], dependencies=[Depends(verify_token)])
-# one run per conversation at a time (a double-clicked "Search" must not search twice)
-_thread_locks: dict[str, asyncio.Lock] = {}
 
 
 # the image types the panel sends (it re-encodes every image as JPEG; PNG and WebP are accepted too), and how
@@ -244,23 +242,40 @@ async def _run_graph(
     )
 
 
+LEASE_TTL_S = 60.0  # renewed every LEASE_TTL_S / 3 while the answer streams; a crashed instance's lease expires
+
+
 async def _locked(thread_id: str, events: AsyncGenerator[ServerSentEvent]) -> AsyncIterable[ServerSentEvent]:
+    """One answer per conversation at a time, across every backend instance: a lease in Postgres (a double-clicked
+    "Search" must not search twice, even if the two clicks reach two instances)."""
     thread_id = scoped_thread(thread_id)
-    lock = _thread_locks.setdefault(thread_id, asyncio.Lock())
-    if lock.locked():
+    name, holder = f"thread:{thread_id}", uuid.uuid4().hex
+    repo = get_repository()
+    if not await repo.acquire_lease(name, holder, LEASE_TTL_S):
         await events.aclose()  # never started: nothing to clean up, but don't leave it pending
         yield _error("busy", "This conversation is still answering; wait for it to finish.")
         return
-    async with lock:
+
+    async def renew() -> None:
+        while True:
+            await asyncio.sleep(LEASE_TTL_S / 3)
+            if not await repo.renew_lease(name, holder, LEASE_TTL_S):
+                log.warning("lost the lease on a conversation while answering")
+                return
+
+    renewer = asyncio.create_task(renew())
+    try:
+        async for ev in events:
+            yield ev
+    finally:
+        renewer.cancel()
+        # the client went away mid-answer: close the run now (its cleanup, e.g. dropping the images, runs here,
+        # still holding the lease, not whenever the garbage collector gets to it)
+        await events.aclose()
         try:
-            async for ev in events:
-                yield ev
-        finally:
-            # the client went away mid-answer: close the run now (its cleanup, e.g. dropping the images,
-            # runs here inside the lock, not whenever the garbage collector gets to it)
-            await events.aclose()
-    if not lock.locked():
-        _thread_locks.pop(thread_id, None)
+            await repo.release_lease(name, holder)
+        except Exception as e:  # the lease expires on its own; never fail the answer for it
+            log.warning("couldn't release a conversation lease (%s)", type(e).__name__)
 
 
 @router.post("/chat", response_class=EventSourceResponse)

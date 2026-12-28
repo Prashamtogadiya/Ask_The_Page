@@ -5,9 +5,10 @@ import secrets
 from fastapi import Header, HTTPException, status
 
 from app.agent.providers import ProviderError
-from app.auth import AuthError, limiter, verify_session
+from app.auth import AuthError, verify_session
 from app.config import get_settings
 from app.principal import set_owner
+from app.repository import get_repository
 
 
 async def verify_token(
@@ -28,7 +29,7 @@ async def verify_token(
             user = verify_session(authorization.removeprefix("Bearer ").strip())
         except AuthError as e:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, {"code": "sign_in", "message": str(e)}) from None
-        ok, wait = limiter.allow(user, s.requests_per_minute)
+        ok, wait = await get_repository().count_request(f"user:{user}", s.requests_per_minute)  # every instance
         if not ok:
             raise HTTPException(
                 status.HTTP_429_TOO_MANY_REQUESTS,
