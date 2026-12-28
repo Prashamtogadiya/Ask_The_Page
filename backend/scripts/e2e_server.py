@@ -87,11 +87,40 @@ class FakeVisionModel(GenericFakeChatModel):
         return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
 
 
+LIMITED: set[str] = set()  # providers whose (user-key) models answer with a rate limit: POST /e2e/limit
+
+
+class RateLimitedModel(GenericFakeChatModel):
+    """A model whose provider says "rate limit" (429, try again in 30 s), as Groq's free tier does."""
+
+    provider: str = "groq"
+
+    def _error(self):
+        from app.agent.providers import ProviderError
+
+        return ProviderError(self.provider, "rate_limit", 429, 30.0)
+
+    def _generate(self, *a, **k):
+        raise self._error()
+
+    async def _agenerate(self, *a, **k):
+        raise self._error()
+
+    def _stream(self, *a, **k):
+        raise self._error()
+
+    async def _astream(self, *a, **k):
+        raise self._error()
+        yield  # an async generator
+
+
 def fake_chat(choice=None, *_a):
     model = getattr(choice, "model", choice)  # the factory gets a ModelChoice (provider + model)
     if model == get_settings().vision_model:
         return FakeVisionModel(messages=iter([]))
     provider = getattr(choice, "provider", None)
+    if provider in LIMITED and current().from_request(provider):
+        return RateLimitedModel(messages=iter([]), provider=provider)
     if provider and current().from_request(provider):  # the panel sent the user's own key for this provider
         text = f"Your {PROVIDER_NAMES[provider]} model says: {ANSWER}"
         return GenericFakeChatModel(messages=iter([AIMessage(content=text)]))
@@ -151,6 +180,12 @@ def configure() -> None:
 
 def add_test_routes(app) -> None:
     """POST /e2e/installation {"answer": bool}: give or take this server's own answer key (Groq)."""
+
+    @app.post("/e2e/limit")
+    async def limit(body: dict) -> dict:
+        """{"provider": "groq", "on": true}: that provider's models (with the user's key) answer with a rate limit."""
+        (LIMITED.add if body.get("on", True) else LIMITED.discard)(body["provider"])
+        return {"limited": sorted(LIMITED)}
 
     @app.post("/e2e/installation")
     async def installation(body: dict) -> dict:

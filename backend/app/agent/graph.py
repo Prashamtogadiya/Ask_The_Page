@@ -217,9 +217,13 @@ def needs_rewrite(question: str) -> bool:
     return len(question.split()) <= 6 or bool(_FOLLOWUP.search(question))
 
 
-def _status(message: str, node: str, wait_s: float | None = None) -> None:
-    """wait_s: the client shows a live countdown after the message (the text itself stays fixed)."""
-    get_stream_writer()({"type": "status", "node": node, "message": message, "wait_s": wait_s})
+def _status(message: str, node: str, wait_s: float | None = None, waiting_for: dict | None = None) -> None:
+    """wait_s: the client shows a live countdown after the message (the text itself stays fixed). waiting_for:
+    {"provider", "role"} of a rate limit being waited out, so the panel can offer another model meanwhile."""
+    event = {"type": "status", "node": node, "message": message, "wait_s": wait_s}
+    if waiting_for:
+        event["waiting_for"] = waiting_for
+    get_stream_writer()(event)
 
 
 # Only model calls carrying this tag are streamed to the user. Helper models (verifier, router, rewrite)
@@ -287,7 +291,12 @@ async def _stream_llm(role: str, messages, config: RunnableConfig, node: str) ->
                 return await _stream_fallback(messages, config, node, choice, wait, e)
             if last or wait > MAX_WAIT_S:
                 raise RateLimitedError(wait, choice.provider) from e
-            _status(f"{_name(choice)}'s per-minute limit reached. Retrying automatically", node, wait_s=wait)
+            _status(
+                f"{_name(choice)}'s per-minute limit reached. Retrying automatically",
+                node,
+                wait_s=wait,
+                waiting_for={"provider": choice.provider, "role": role},
+            )
             await asyncio.sleep(wait + 0.5)
     raise RuntimeError("unreachable")
 

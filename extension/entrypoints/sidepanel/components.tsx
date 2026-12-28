@@ -1,6 +1,6 @@
 // Presentational components for the side panel, built on shadcn/ui (Tailwind + Radix).
 // State and data flow live in App.tsx.
-import { AlertCircle, AlertTriangle, ArrowUp, Check, Code2, ImageIcon, KeyRound, Palette, Shield, ShieldAlert, Trash2, ChevronDown, ChevronRight, Clock, Copy, ExternalLink, Globe, LocateFixed, Search, TextSelect, X, RotateCw, Sparkles, Square, SquarePen, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { AlertCircle, AlertTriangle, ArrowUp, Check, Code2, ImageIcon, KeyRound, Palette, Shield, ShieldAlert, Trash2, ChevronDown, ChevronRight, Clock, Copy, ExternalLink, Globe, LocateFixed, Search, Shuffle, TextSelect, X, RotateCw, Sparkles, Square, SquarePen, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
@@ -610,11 +610,13 @@ export interface Msg {
   text: string;
   status?: string;
   statusUntil?: number; // epoch ms: show a live countdown after the status (rate-limit waits)
+  statusWaitingFor?: { provider: string; role: string | null }; // that wait is a rate limit: whose, for which job
   streaming?: boolean;
   done?: DoneInfo;
   error?: string;
   errorCode?: string; // e.g. 'rate_limited', 'missing_key', 'key_invalid'
   errorProvider?: string; // whose key or limit it was ('groq', 'openai'…)
+  errorRole?: string | null; // which job failed ('answer', 'fallback', 'helper'…)
   retryAfterS?: number;
   retryAt?: number; // epoch ms
   citations?: Citation[];
@@ -717,7 +719,24 @@ const KEY_ERROR_TITLES: Record<string, string> = {
   free_limit: 'Free questions used up for today',
 };
 
-function ErrorAlert({ msg, onRetry, onSettings }: { msg: Msg; onRetry?: () => void; onSettings?: () => void }) {
+/** "Answer with …": another model to use now instead of waiting (lib/models.ts alternativeTo). */
+export interface SwitchOffer {
+  label: string; // the model
+  provider: string;
+  onClick: () => void;
+}
+
+function SwitchButton({ offer }: { offer?: SwitchOffer }) {
+  if (!offer) return null;
+  return (
+    <Button size="sm" className="text-primary-foreground" onClick={offer.onClick} aria-label={`Answer with ${offer.label} (${offer.provider})`}>
+      <Shuffle />
+      Answer with {offer.label}
+    </Button>
+  );
+}
+
+function ErrorAlert({ msg, onRetry, onSettings, switchTo }: { msg: Msg; onRetry?: () => void; onSettings?: () => void; switchTo?: SwitchOffer }) {
   const left = useSecondsLeft(msg.retryAt);
   const who = PROVIDER_NAMES[msg.errorProvider ?? 'groq'] ?? msg.errorProvider ?? 'The provider';
   if (msg.errorCode && KEY_ERROR_TITLES[msg.errorCode]) {
@@ -728,7 +747,8 @@ function ErrorAlert({ msg, onRetry, onSettings }: { msg: Msg; onRetry?: () => vo
         <AlertTitle>{KEY_ERROR_TITLES[msg.errorCode]}</AlertTitle>
         <AlertDescription>
           <p>{msg.error}</p>
-          <div className="mt-2 flex gap-2">
+          <div className="mt-2 flex flex-wrap gap-2">
+            <SwitchButton offer={switchTo} />
             {onSettings && (
               <Button variant="outline" size="sm" className="text-foreground" onClick={onSettings}>
                 <KeyRound />
@@ -763,12 +783,15 @@ function ErrorAlert({ msg, onRetry, onSettings }: { msg: Msg; onRetry?: () => vo
               'You can try again now.'
             )}
           </p>
-          {onRetry && (
-            <Button variant="outline" size="sm" className="mt-2" disabled={!!left} onClick={onRetry}>
-              <RotateCw />
-              Try again
-            </Button>
-          )}
+          <div className="mt-2 flex flex-wrap gap-2">
+            <SwitchButton offer={switchTo} />
+            {onRetry && (
+              <Button variant="outline" size="sm" disabled={!!left} onClick={onRetry}>
+                <RotateCw />
+                Try again
+              </Button>
+            )}
+          </div>
         </AlertDescription>
       </Alert>
     );
@@ -779,12 +802,15 @@ function ErrorAlert({ msg, onRetry, onSettings }: { msg: Msg; onRetry?: () => vo
       <AlertTitle>Couldn't answer</AlertTitle>
       <AlertDescription>
         <p>{msg.error}</p>
-        {onRetry && (
-          <Button variant="outline" size="sm" className="mt-2 text-foreground" onClick={onRetry}>
-            <RotateCw />
-            Try again
-          </Button>
-        )}
+        <div className="mt-2 flex flex-wrap gap-2">
+          <SwitchButton offer={switchTo} />
+          {onRetry && (
+            <Button variant="outline" size="sm" className="text-foreground" onClick={onRetry}>
+              <RotateCw />
+              Try again
+            </Button>
+          )}
+        </div>
       </AlertDescription>
     </Alert>
   );
@@ -1014,6 +1040,7 @@ export function AssistantMessage(props: {
   onOpenSettings?: (focus: ProviderId | null) => void; // a note's "Add a … key": Settings, opened at that provider
   rerankTip?: { onAdd: () => void; onDismiss: () => void }; // once: a free Jina key ranks the excerpts better
   tryAnother?: React.ReactNode; // "Try with another model" (model-picker.tsx), on the last answer
+  switchTo?: SwitchOffer; // the model failed (a limit, an outage, a retired model): answer with another now
 }) {
   const { msg } = props;
   const allowedHosts = [linkHost(props.pageUrl), ...(msg.citations ?? []).map((c) => linkHost(c.url))];
@@ -1083,6 +1110,13 @@ export function AssistantMessage(props: {
         </div>
       )}
       {msg.status && <StatusLine text={msg.status} until={msg.statusUntil} />}
+      {msg.streaming && props.switchTo && (
+        // waiting out a rate limit: answer with another provider's model now instead
+        <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <SwitchButton offer={props.switchTo} />
+          <span>instead of waiting</span>
+        </div>
+      )}
       {msg.warnings
         ?.filter((w) => w.type in WARNING_STYLE)
         .map((w) => {
@@ -1120,7 +1154,7 @@ export function AssistantMessage(props: {
         </div>
       )}
       {msg.approval && <ApprovalCard approval={msg.approval} onDecide={props.onDecide} />}
-      {msg.error && <ErrorAlert msg={msg} onRetry={props.onRetry} onSettings={props.onSettings} />}
+      {msg.error && <ErrorAlert msg={msg} onRetry={props.onRetry} onSettings={props.onSettings} switchTo={props.switchTo} />}
       {msg.stopped ? (
         // stopped: say so, and offer the way on (ask again, or change the question)
         <div className="mt-1 flex flex-wrap items-center gap-1 text-xs text-muted-foreground">

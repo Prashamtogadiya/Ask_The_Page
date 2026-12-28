@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { answerChoices, answerHeader, BUILTIN, conversationModel, findOption } from '@/lib/models';
+import { alternativeTo, answerChoices, answerHeader, BUILTIN, conversationModel, findOption } from '@/lib/models';
 import { type Catalog, type Keys, type Prefs, resolveModels } from '@/lib/providers';
 
 const p = (id: string, name: string, roles: string[], defaults: Record<string, string>) =>
@@ -105,5 +105,42 @@ describe('the header sent with each question', () => {
   it('the built-in model while you have keys for other providers: no answer header, so the backend’s own is used', () => {
     const k = choices({ gemini: 'k2' });
     expect(answerHeader(k.builtin, k.defaultValue)).toEqual({ remove: true });
+  });
+});
+
+describe('what to offer when the model failed', () => {
+  it('a rate limit or outage: another provider’s model, never the same provider’s', () => {
+    const c = choices({ groq: 'k1', gemini: 'k2' });
+    const alt = alternativeTo(c, { value: 'groq:openai/gpt-oss-120b', providers: ['groq'], sameProviderOk: false });
+    expect(alt?.value).toBe('gemini:gemini-3.8-flash');
+  });
+
+  it('the default failed on Gemini: Groq’s recommended model', () => {
+    const prefs: Prefs = { ...PREFS, models: { answer: 'gemini:gemini-3.8-flash' } };
+    const c = choices({ groq: 'k1', gemini: 'k2' }, prefs);
+    expect(alternativeTo(c, { value: 'gemini:gemini-3.8-flash', providers: ['gemini'], sameProviderOk: false })?.value).toBe('groq:openai/gpt-oss-120b');
+  });
+
+  it('the built-in model counts as its provider: Groq’s limit rules out the backend’s Groq model too', () => {
+    const c = choices({ gemini: 'k2' }); // built in (Groq) + your Gemini
+    expect(alternativeTo(c, { value: 'gemini:gemini-3.8-flash', providers: ['gemini'], sameProviderOk: false })?.value).toBe(BUILTIN);
+    expect(alternativeTo(c, { value: BUILTIN, providers: ['groq'], sameProviderOk: false })?.value).toBe('gemini:gemini-3.8-flash');
+  });
+
+  it('the answer model and the backup both limited: neither provider is offered', () => {
+    const c = choices({ groq: 'k1', gemini: 'k2', openrouter: 'k3' });
+    const alt = alternativeTo(c, { value: 'groq:openai/gpt-oss-120b', providers: ['gemini', 'groq'], sameProviderOk: false });
+    expect(alt?.value).toBe('openrouter:deepseek/deepseek-v4:free');
+  });
+
+  it('only one provider: nothing to offer for a limit, but another of its models for a retired one', () => {
+    const prefs: Prefs = { ...PREFS, models: { answer: 'groq:old-model' } };
+    const c = choices({ groq: 'k1' }, prefs);
+    expect(alternativeTo(c, { value: 'groq:old-model', providers: ['groq'], sameProviderOk: false })).toBeNull();
+    expect(alternativeTo(c, { value: 'groq:old-model', providers: ['groq'], sameProviderOk: true })?.value).toBe('groq:openai/gpt-oss-120b');
+  });
+
+  it('nothing at all can answer: nothing to offer', () => {
+    expect(alternativeTo(choices({}, PREFS, { ...OWN, available: false }), { value: null, providers: ['groq'], sameProviderOk: false })).toBeNull();
   });
 });

@@ -38,7 +38,11 @@ test.beforeEach(async () => {
   worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
 });
 
+const setLimited = (provider: string, on: boolean) =>
+  fetch(`${BACKEND}/e2e/limit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider, on }) });
+
 test.afterEach(async () => {
+  await setLimited('groq', false);
   await setInstallationAnswer(true); // the other tests expect the backend's own answer key
   await context?.close();
   rmSync(profile, { recursive: true, force: true });
@@ -243,4 +247,33 @@ test('try with another model: the same question again, and that model answers th
   await ask.fill('And Basic?');
   await ask.press('Enter');
   await expect(panel.getByText('Your Gemini model says: The Pro plan costs $12 per month')).toHaveCount(2, { timeout: 20_000 });
+});
+
+test('waiting out a rate limit offers another provider’s model at once; it answers and stays for the conversation', async () => {
+  const panel = await openPanel();
+  await worker.evaluate(async (good) => {
+    const check = { status: 'valid', message: 'Key works.', at: Date.now(), models: [{ id: 'e2e-model-a', free: true }] };
+    await chrome.storage.local.set({
+      providerKeys: { mode: 'plain', keys: { groq: good, gemini: good } },
+      providerPrefs: { models: {}, off: ['fallback'], checks: { groq: check, gemini: check } }, // no automatic backup
+    });
+  }, GOOD);
+  await panel.getByRole('button', { name: 'Use this page' }).click();
+  await expect(panel.getByText('Ready', { exact: true })).toBeVisible({ timeout: 15_000 });
+  const ask = panel.getByLabel('Ask a question');
+  await ask.fill('How much is Pro?'); // a first answer: the conversation exists (its lock must be free again later)
+  await ask.press('Enter');
+  await expect(panel.getByText('Your Groq model says: The Pro plan costs $12 per month')).toBeVisible({ timeout: 20_000 });
+
+  await setLimited('groq', true);
+  await ask.fill('And per year?');
+  await ask.press('Enter');
+  await expect(panel.getByText("Groq's per-minute limit reached")).toBeVisible({ timeout: 20_000 }); // the countdown
+  const t0 = Date.now();
+  await panel.getByRole('button', { name: /^Answer with gemini-3\.8-flash \(Google Gemini\)/ }).click();
+  await expect(panel.getByText('Your Gemini model says: The Pro plan costs $12 per month')).toBeVisible({ timeout: 15_000 });
+  expect(Date.now() - t0).toBeLessThan(15_000); // right away, not after the ~60 s wait
+  await expect(panel.getByText('And per year?')).toHaveCount(1); // asked once, not twice
+  await expect(panel.getByText('Stopped.')).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: /^Model: gemini-3\.8-flash \(Google Gemini\)/ })).toBeVisible();
 });

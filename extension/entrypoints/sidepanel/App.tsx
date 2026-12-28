@@ -81,7 +81,7 @@ import {
 } from './components';
 import { type AttachedImage, Composer, type ComposerContext } from './composer';
 import { ModelPicker, TryAnotherModel } from './model-picker';
-import { answerChoices, answerHeader, conversationModel } from '@/lib/models';
+import { alternativeTo, answerChoices, answerHeader, conversationModel, shortModel } from '@/lib/models';
 import { canAnswer, SettingsView, SetupCard, UnlockCard, useProviders } from './settings';
 import { ConnectScreen } from './connect';
 import { getConnection, type Mode } from '@/lib/connection';
@@ -554,6 +554,37 @@ export default function App() {
       })
     : null;
   const convModel = choices ? conversationModel(choices, chatKey ? picks[chatKey] : undefined) : null;
+  // The model failed (rate limit, outage, retired model), or a rate limit is being waited out: offer another
+  // model, to answer now. While waiting, the waiting request is stopped first (switchNow).
+  const switchFor = (m: Msg) => {
+    if (!choices || m.id !== lastAnswerId || m.web) return undefined;
+    const waiting = m.streaming && busy ? m.statusWaitingFor : undefined;
+    const failed = !busy && m.error ? m.errorCode ?? '' : '';
+    if (!waiting && !['rate_limited', 'provider_unavailable', 'model_not_found'].includes(failed)) return undefined;
+    const role = waiting ? waiting.role : m.errorRole;
+    if (role && role !== 'answer' && role !== 'fallback') return undefined; // another job's limit: another model won't help
+    const provider = waiting ? waiting.provider : m.errorProvider;
+    const current = convModel?.option ?? null;
+    const currentProvider = current ? (current.provider ?? current.via) : null;
+    const alt = alternativeTo(choices, {
+      value: current?.value ?? null,
+      // the backup failed too: neither its provider nor the answer model's
+      providers: role === 'fallback' ? [provider, currentProvider] : [provider ?? currentProvider],
+      sameProviderOk: failed === 'model_not_found',
+    });
+    if (!alt) return undefined;
+    return {
+      label: alt.provider ? shortModel(alt.model) : alt.model,
+      provider: alt.providerName,
+      onClick: () => (waiting ? switchNow(m, alt.value) : retry(m, false, alt.value)),
+    };
+  };
+  // Stop the request that's waiting out a limit; once it has stopped, ask again with the other model
+  const pendingSwitch = useRef<{ id: number; model: string } | null>(null);
+  const switchNow = (m: Msg, model: string) => {
+    pendingSwitch.current = { id: m.id, model };
+    abortRef.current?.abort();
+  };
   // the X-Model-Answer header for this conversation's questions (nothing when it's the default)
   const answerFor = (key: string, pick?: string) => {
     if (!choices) return undefined;
@@ -585,6 +616,15 @@ export default function App() {
     const withModel = model ? { model } : {};
     void ask(question, regenerate ? { fresh: true, regenerate: true, ...withImages, ...withModel } : { ...withImages, ...withModel });
   };
+  // "Answer with … instead of waiting": the waiting request has stopped (busy is off) → ask again with that model
+  useEffect(() => {
+    const pending = pendingSwitch.current;
+    if (busy || !pending || !chatKey) return;
+    pendingSwitch.current = null;
+    const msg = (chats[chatKey] ?? []).find((m) => m.id === pending.id);
+    if (msg) retry(msg, false, pending.model);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the stopped request has finished
+  }, [busy]);
   /** A stopped answer: its question back in the input (and the answer gone), to change and send again. */
   const editQuestion = (stopped: Msg) => {
     if (!chatKey) return;
@@ -700,9 +740,15 @@ export default function App() {
           ...(opts.regenerate ? { regenerate: true } : {}),
         },
         {
-          onStatus: (s, waitS) =>
-            updateLast(key, (m) => ({ ...m, status: s, statusUntil: waitS ? Date.now() + waitS * 1000 : undefined })),
-          onToken: (t) => updateLast(key, (m) => ({ ...m, text: m.text + t, status: undefined, statusUntil: undefined })),
+          onStatus: (s, waitS, waitingFor) =>
+            updateLast(key, (m) => ({
+              ...m,
+              status: s,
+              statusUntil: waitS ? Date.now() + waitS * 1000 : undefined,
+              statusWaitingFor: waitingFor,
+            })),
+          onToken: (t) =>
+            updateLast(key, (m) => ({ ...m, text: m.text + t, status: undefined, statusUntil: undefined, statusWaitingFor: undefined })),
           // the checker found the first draft unsupported → a better answer replaces it
           onAnswerReset: () => updateLast(key, (m) => ({ ...m, text: '', citations: undefined, status: 'Double-checking…' })),
           onCitations: (c) => updateLast(key, (m) => ({ ...m, citations: c })),
@@ -736,6 +782,7 @@ export default function App() {
               error: err.message,
               errorCode: err.code,
               errorProvider: err.provider,
+              errorRole: err.role,
               retryAfterS: wait,
               retryAt: wait ? Date.now() + wait * 1000 : undefined,
               streaming: false,
@@ -1243,6 +1290,7 @@ export default function App() {
                 pageUrl={page.kind === 'ready' ? page.url : tab?.url}
                 onSettings={() => openSettings((m.errorProvider as ProviderId | undefined) ?? null)}
                 onOpenSettings={openSettings}
+                switchTo={switchFor(m)}
                 tryAnother={
                   choices && !busy && m.done && !m.web && !m.error && m.id === lastAnswerId ? (
                     <TryAnotherModel

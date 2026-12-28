@@ -376,7 +376,8 @@ export async function getUsage(): Promise<ModelUsage[]> {
 }
 
 export interface ChatHandlers {
-  onStatus?: (message: string, waitS?: number | null) => void; // waitS → live countdown
+  // waitS → live countdown; waitingFor: a rate limit being waited out (whose, for which job)
+  onStatus?: (message: string, waitS?: number | null, waitingFor?: { provider: string; role: string | null }) => void;
   onToken: (text: string) => void;
   onCitations?: (cites: Citation[]) => void;
   onWarning?: (warning: { type: string; message: string }) => void;
@@ -449,7 +450,7 @@ function dispatch(block: string, h: ChatHandlers): void {
   if (!dataLines.length) return;
   const data = JSON.parse(dataLines.join('\n'));
   if (event === 'token') h.onToken(data.text);
-  else if (event === 'status') h.onStatus?.(data.message, data.wait_s);
+  else if (event === 'status') h.onStatus?.(data.message, data.wait_s, data.waiting_for);
   else if (event === 'citations') h.onCitations?.(data as Citation[]);
   else if (event === 'warning') h.onWarning?.(data as { type: string; message: string });
   else if (event === 'answer_reset') h.onAnswerReset?.();

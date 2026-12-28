@@ -13,6 +13,7 @@ export const BUILTIN = 'builtin';
 export interface AnswerOption {
   value: string; // "provider:model", or BUILTIN
   provider: ProviderId | null; // null: built in
+  via?: ProviderId; // built in: the provider behind it (its limits and outages are that provider's)
   providerName: string;
   model: string;
   recommended?: boolean; // the provider's default for answers
@@ -75,6 +76,7 @@ export function answerChoices(
           provider: null,
           providerName: builtin.cloud ? 'AskThePage Cloud' : 'Your backend',
           model: builtin.cloud ? 'Free questions' : own ? shortModel(own.model) : "Backend's own key",
+          ...(own ? { via: own.provider } : {}),
         }
       : null;
   // Settings' choice: the resolved model when the user has a key that can answer, else the built-in one
@@ -124,3 +126,23 @@ export function answerHeader(option: AnswerOption | null, defaultValue: string |
 
 /** "gpt-oss-120b" from "openai/gpt-oss-120b"; the trigger shows the short name, the list the full id. */
 export const shortModel = (model: string) => model.split('/').pop() ?? model;
+
+/** Where a model's limits and outages come from. */
+const providerOf = (o: AnswerOption) => o.provider ?? o.via ?? null;
+
+/**
+ * A model to offer when the conversation's model failed ("Answer with …" on the error):
+ *  - rate limit or outage: another provider's model (the same provider's limit or outage hits its other models too);
+ *  - model retired (model_not_found): any other model, the same provider's too.
+ * In order: the default, each provider's recommended model, the built-in one. Null: nothing else can answer.
+ */
+export function alternativeTo(
+  choices: AnswerChoices,
+  failed: { value: string | null; providers: (string | null | undefined)[]; sameProviderOk: boolean },
+): AnswerOption | null {
+  // providers: whose limit or outage it was (the answer model's, and the backup's when that failed too)
+  const out = new Set(failed.providers.filter(Boolean));
+  const recommended = choices.groups.map((g) => g.options.find((o) => o.recommended) ?? g.options[0]).filter(Boolean) as AnswerOption[];
+  const candidates = [findOption(choices, choices.defaultValue), ...recommended, choices.builtin].filter(Boolean) as AnswerOption[];
+  return candidates.find((o) => o.value !== failed.value && (failed.sameProviderOk || !out.has(providerOf(o) ?? ''))) ?? null;
+}

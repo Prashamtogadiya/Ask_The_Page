@@ -277,6 +277,8 @@ def test_groq_rate_limit_waits_and_tells_the_user(client, auth, monkeypatch):
     waits = [d for n, d in events if n == "status" and d.get("wait_s") is not None]
     assert waits and "limit" in waits[0]["message"].lower()
     assert waits[0]["wait_s"] == 0.01  # seconds from Groq's retry-after header → the panel counts down
+    # whose limit, for which job: the panel offers another provider's model meanwhile ("Answer with … now")
+    assert waits[0]["waiting_for"] == {"provider": "groq", "role": "answer"}
     assert events[-1][0] == "done" and calls["n"] == 2
 
 
