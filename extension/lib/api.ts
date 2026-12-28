@@ -185,6 +185,7 @@ export class ApiError extends Error {
     message: string,
     readonly status: number,
     readonly code?: string,
+    readonly provider?: string, // a provider's refusal: whose key or model
   ) {
     super(message);
   }
@@ -194,17 +195,18 @@ export class ApiError extends Error {
 async function toApiError(res: Response): Promise<ApiError> {
   let message = '';
   let code: string | undefined;
+  let provider: string | undefined;
   try {
     const detail = ((await res.json()) as { detail?: unknown }).detail;
     if (typeof detail === 'string') message = detail;
     else if (Array.isArray(detail)) message = detail.map((d) => (d as { msg?: string }).msg ?? '').filter(Boolean).join('; ');
     else if (detail && typeof detail === 'object') {
-      ({ message = '', code } = detail as { message?: string; code?: string });
+      ({ message = '', code, provider } = detail as { message?: string; code?: string; provider?: string });
     }
   } catch {
     /* not JSON */
   }
-  return new ApiError(message || `Request failed (HTTP ${res.status})`, res.status, code);
+  return new ApiError(message || `Request failed (HTTP ${res.status})`, res.status, code, provider);
 }
 
 async function postJson<T>(path: string, body: unknown): Promise<T> {

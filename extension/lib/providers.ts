@@ -24,6 +24,7 @@ export interface ProviderInfo {
   roles: Role[];
   steps: string[];
   free_tier: string;
+  tagline?: string;
   notes: string[];
   defaults: Partial<Record<Role, string>>;
 }

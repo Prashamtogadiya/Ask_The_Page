@@ -7,6 +7,8 @@ import {
   getYoutubeTranscript,
   type Estimate,
   getHealth,
+  type Health,
+  KEY_ERRORS,
   getToken,
   getUsage,
   ingestPage,
@@ -71,8 +73,11 @@ import {
   type SelectionView,
   TokenSetup,
   UserMessage,
+  dataFlows,
 } from './components';
 import { type AttachedImage, Composer, type ComposerContext } from './composer';
+import { canAnswer, SettingsView, SetupCard, UnlockCard, useProviders } from './settings';
+import type { ProviderId } from '@/lib/providers';
 import { SceneCanvas } from './scene-canvas';
 
 type PageState =
@@ -81,7 +86,7 @@ type PageState =
   | { kind: 'restricted'; reason: string }
   | { kind: 'needs_permission' }
   | { kind: 'needs_file_access' }
-  | { kind: 'error'; message: string }
+  | { kind: 'error'; message: string; keyProvider?: ProviderId | null } // keyProvider: a key problem (fix in Settings)
   | {
       kind: 'needs_index';
       body: PageBody;
@@ -115,6 +120,11 @@ let nextId = 1;
 
 export default function App() {
   const [backendOk, setBackendOk] = useState<boolean | null>(null);
+  const [health, setHealth] = useState<Health | null>(null);
+  const providers = useProviders();
+  // AI providers & keys: open (with a provider to show first), or closed
+  const [settings, setSettings] = useState<{ focus: ProviderId | null } | null>(null);
+  const openSettings = useCallback((focus: ProviderId | null = null) => setSettings({ focus }), []);
   const [hasToken, setHasToken] = useState<boolean | null>(null);
   const [tab, setTab] = useState<ActiveTab | null>(null);
   const [page, setPage] = useState<PageState>({ kind: 'idle' });
@@ -157,7 +167,7 @@ export default function App() {
   // ---------- backend + token
   const checkBackend = useCallback(async () => {
     try {
-      await getHealth();
+      setHealth(await getHealth());
       setBackendOk(true);
     } catch {
       setBackendOk(false);
@@ -168,6 +178,12 @@ export default function App() {
     void checkBackend();
     void getToken().then((t) => setHasToken(Boolean(t)));
   }, [checkBackend]);
+
+  // the provider catalogue needs the access token and a running backend: load it again once both are there
+  const reloadProviders = providers.reload;
+  useEffect(() => {
+    if (hasToken && backendOk) void reloadProviders();
+  }, [hasToken, backendOk, reloadProviders]);
 
   // ---------- page loading: extract → check (free) → ready | ask the user (nothing is sent without a click)
   const readyState = (res: IngestResult, url: string, title: string, method: string, extra?: PageExtra): PageState => ({
@@ -196,6 +212,8 @@ export default function App() {
     else if (e instanceof UnauthorizedError) {
       setHasToken(false);
       set({ kind: 'error', message: 'The access token is missing or wrong.' });
+    } else if (e instanceof ApiError && e.code && KEY_ERRORS.has(e.code)) {
+      set({ kind: 'error', message: e.message, keyProvider: (e.provider as ProviderId | undefined) ?? null });
     } else set({ kind: 'error', message: e instanceof Error ? e.message : String(e) });
   };
 
@@ -562,6 +580,7 @@ export default function App() {
               ...m,
               error: err.message,
               errorCode: err.code,
+              errorProvider: err.provider,
               retryAfterS: wait,
               retryAt: wait ? Date.now() + wait * 1000 : undefined,
               streaming: false,
@@ -776,6 +795,15 @@ export default function App() {
       />
     );
 
+  // No way to answer yet: the keys are locked, or no provider can answer (no key of the user's, and this backend has
+  // no answer key of its own). Shown instead of the page's choices; nothing is sent meanwhile.
+  const needsKeys =
+    providers.ready && backendOk === true && health !== null && (providers.lock === 'locked' || !canAnswer(providers, health));
+  // where data goes: the user's choice per job; a job with no choice runs on the backend's own keys, if it has them
+  const flowModels: Record<string, string | undefined> = {};
+  for (const role of ['answer', 'helper', 'vision', 'fallback', 'embed', 'rerank', 'web'] as const)
+    flowModels[role] = providers.models[role] ?? (health?.installation_roles?.[role] === false ? 'off' : undefined);
+
   // What the next answer will read, shown at the input (scope visible where you type).
   const composerContext: ComposerContext | null = selection
     ? {
@@ -867,6 +895,8 @@ export default function App() {
         }
         theme={theme}
         onTheme={chooseTheme}
+        onSettings={() => openSettings()}
+        flows={dataFlows(flowModels)}
         backendOk={backendOk}
         onForget={chatKey && !busy ? () => void forget() : undefined}
         canReset={messages.length > 0 && !busy}
@@ -933,6 +963,8 @@ export default function App() {
         <MessageScroller className="flex-1">
           <MessageScrollerViewport aria-label="Conversation">
             <MessageScrollerContent className="scene-text reading-column-padded gap-5 px-4 py-4">
+        {needsKeys &&
+          (providers.lock === 'locked' ? <UnlockCard /> : <SetupCard state={providers} onOpenSettings={() => openSettings()} />)}
         {!selection && page.kind === 'needs_permission' && (
           <Notice
             title="Allow AskThePage to read pages"
@@ -963,8 +995,9 @@ export default function App() {
             }
           />
         )}
-        {!selection && page.kind === 'needs_index' && (
+        {!needsKeys && !selection && page.kind === 'needs_index' && (
           <IndexCard
+            onSettings={() => openSettings('gemini')}
             body={page.body}
             estimate={page.estimate}
             usage={page.usage}
@@ -978,15 +1011,22 @@ export default function App() {
             description={page.message}
             destructive
             action={
-              <Button size="sm" variant="outline" onClick={refresh}>
-                Try again
-              </Button>
+              <div className="flex gap-2">
+                {page.keyProvider !== undefined && (
+                  <Button size="sm" onClick={() => openSettings(page.keyProvider ?? null)}>
+                    Fix in Settings
+                  </Button>
+                )}
+                <Button size="sm" variant="outline" onClick={refresh}>
+                  Try again
+                </Button>
+              </div>
             }
           />
         )}
 
         {/* animated themes keep the empty panel for the art: the suggestions live in the input instead */}
-        {chatKey && messages.length === 0 && theme === 'plain' && (
+        {!needsKeys && chatKey && messages.length === 0 && theme === 'plain' && (
           <EmptyState
             className={centered ? 'mt-auto mb-1' : undefined}
             suggestions={suggestions}
@@ -1012,6 +1052,7 @@ export default function App() {
                 }
                 onDecide={!busy && m.approval?.status === 'pending' ? (a, q) => void decide(m, a, q) : undefined}
                 pageUrl={page.kind === 'ready' ? page.url : tab?.url}
+                onSettings={() => openSettings((m.errorProvider as ProviderId | undefined) ?? null)}
               />
             )}
           </MessageScrollerItem>
@@ -1030,7 +1071,7 @@ export default function App() {
         images={{ items: images, note: imageNote, onAdd: addImages, onRemove: removeImage }}
         onStop={() => abortRef.current?.abort()}
         busy={busy}
-        disabled={!chatKey}
+        disabled={!chatKey || needsKeys}
         inputRef={inputRef}
         context={composerContext}
         lastQuestion={[...messages].reverse().find((m) => m.role === 'user')?.text}
@@ -1041,7 +1082,11 @@ export default function App() {
           void sendSelection({ tabId: tab.id, url: tab.url, title: 'Pasted text', text: n.text, truncated: n.truncated, at: Date.now(), pasted: true });
         }}
         placeholder={
-          selection?.status === 'loading'
+          needsKeys
+            ? providers.lock === 'locked'
+              ? 'Unlock your keys to ask…'
+              : 'Add an AI provider key to start…'
+            : selection?.status === 'loading'
             ? 'Preparing the text…'
             : images.length && chatKey
               ? images.length > 1
@@ -1064,6 +1109,14 @@ export default function App() {
         className="basis-0 transition-[flex-grow] duration-500 ease-out motion-reduce:transition-none"
         style={{ flexGrow: centered ? (theme === 'plain' ? 1 : 1.6) : 0 }}
       />
+      {settings && (
+        <SettingsView
+          state={providers}
+          focus={settings.focus}
+          installation={health?.installation_roles}
+          onClose={() => setSettings(null)}
+        />
+      )}
     </main>
   );
 }

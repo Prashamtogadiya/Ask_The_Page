@@ -1,6 +1,6 @@
 // Presentational components for the side panel, built on shadcn/ui (Tailwind + Radix).
 // State and data flow live in App.tsx.
-import { AlertCircle, AlertTriangle, ArrowUp, Check, ImageIcon, Palette, Shield, ShieldAlert, Trash2, ChevronDown, ChevronRight, Clock, Copy, ExternalLink, Globe, LocateFixed, Search, TextSelect, X, RotateCw, Sparkles, Square, SquarePen, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { AlertCircle, AlertTriangle, ArrowUp, Check, ImageIcon, KeyRound, Palette, Shield, ShieldAlert, Trash2, ChevronDown, ChevronRight, Clock, Copy, ExternalLink, Globe, LocateFixed, Search, TextSelect, X, RotateCw, Sparkles, Square, SquarePen, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
@@ -30,6 +30,17 @@ export const MODEL_NAMES: Record<string, string> = {
   'gemini-embedding-001': 'Gemini 001',
   'gemini-embedding-2': 'Gemini 2',
   'jina-embeddings-v5-text-nano': 'Jina',
+  'text-embedding-3-small': 'OpenAI',
+};
+
+const PROVIDER_NAMES: Record<string, string> = {
+  groq: 'Groq',
+  gemini: 'Gemini',
+  openrouter: 'OpenRouter',
+  openai: 'OpenAI',
+  anthropic: 'Anthropic',
+  jina: 'Jina',
+  tavily: 'Tavily',
 };
 
 export function fmtDuration(s: number): string {
@@ -48,6 +59,9 @@ export function Header(props: {
   onTheme: (id: ThemeId, from?: { x: number; y: number }) => void;
   /** the page button (PageButton); without it, the app's name */
   page?: React.ReactNode;
+  onSettings?: () => void;
+  /** where data goes, by provider: built from the user's providers (DataPopover) */
+  flows?: [string, string][];
 }) {
   const { backendOk } = props;
   const label = backendOk ? 'Backend connected' : backendOk === false ? 'Backend offline' : 'Checking backend…';
@@ -59,7 +73,17 @@ export function Header(props: {
       {props.page ?? <span className="flex-1 text-[15px] font-semibold tracking-tight">AskThePage</span>}
       <div className="flex shrink-0 items-center gap-1">
         <ThemePicker theme={props.theme} onTheme={props.onTheme} />
-        <DataPopover onForget={props.onForget} />
+        {props.onSettings && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="ghost" size="icon-sm" onClick={props.onSettings} aria-label="AI providers and keys">
+                <KeyRound />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>AI providers and keys</TooltipContent>
+          </Tooltip>
+        )}
+        <DataPopover onForget={props.onForget} flows={props.flows} />
         <Tooltip>
           <TooltipTrigger asChild>
             <span
@@ -85,15 +109,36 @@ export function Header(props: {
   );
 }
 
-const DATA_FLOWS: [string, string][] = [
-  ['Groq', 'Answers: up to ~3,000 tokens of excerpts, your question and recent chat.'],
-  ['Google Gemini', 'Embeddings when you index with embeddings; backup answers when Groq is busy.'],
-  ['Jina', 'Reranks excerpts of long pages against your question.'],
-  ['Tavily', 'Only a web-search query you approved.'],
-  ['Linked sites', 'Only links you approved; never private or local addresses.'],
-  ['Langfuse', 'Quality traces. Emails, card and phone numbers and keys are masked first.'],
-  ['Database (Neon)', 'Pages you indexed and conversation memory, until you forget them.'],
-];
+/** What each job sends to its provider, in plain words. */
+const JOB_FLOWS: Record<string, string> = {
+  answer: 'Answers: up to ~3,000 tokens of excerpts, your question and recent chat.',
+  helper: 'Short jobs: follow-up rewording, answer checks, scanning pages for hidden instructions.',
+  vision: 'Images you attach, with a few excerpts.',
+  fallback: 'Backup answers when your answer model is at its limit.',
+  embed: 'Page chunks when you index with embeddings, and your questions about them.',
+  rerank: 'Excerpts of long pages, with your question, to put the best first.',
+  web: 'Only a web-search query you approved.',
+};
+
+/** "Where your data goes", from the model each job uses ("groq:openai/gpt-oss-120b"); jobs whose provider is
+ *  unknown (the backend's own defaults) are listed as such. */
+export function dataFlows(models: Record<string, string | undefined>): [string, string][] {
+  const byProvider = new Map<string, string[]>();
+  for (const [job, text] of Object.entries(JOB_FLOWS)) {
+    const value = models[job];
+    if (value === 'off') continue;
+    const who = value ? (PROVIDER_NAMES[value.split(':')[0] ?? ''] ?? value.split(':')[0]!) : 'Backend default';
+    byProvider.set(who, [...(byProvider.get(who) ?? []), text]);
+  }
+  return [
+    ...[...byProvider.entries()].map(([who, texts]) => [who, texts.join(' ')] as [string, string]),
+    ['Linked sites', 'Only links you approved; never private or local addresses.'],
+    ['Langfuse', 'Quality traces, if your backend has Langfuse keys. Emails, card and phone numbers and keys are masked first.'],
+    ['Your database', 'Pages you indexed and conversation memory, until you forget them.'],
+  ];
+}
+
+const DATA_FLOWS = dataFlows({});
 
 /** Turn the background's animation off and on (a still frame stays). Under the system's "reduce motion" it's
  *  always still, and the switch says so. */
@@ -241,7 +286,7 @@ function ThemePicker(props: { theme: ThemeId; onTheme: (id: ThemeId, from?: { x:
 }
 
 /** Where data goes, in plain words, plus a way to delete what's stored for the open page. */
-function DataPopover(props: { onForget?: () => void }) {
+function DataPopover(props: { onForget?: () => void; flows?: [string, string][] }) {
   const [confirm, setConfirm] = useState(false);
   return (
     <Popover onOpenChange={() => setConfirm(false)}>
@@ -259,11 +304,12 @@ function DataPopover(props: { onForget?: () => void }) {
         <div className="border-b px-4 py-3">
           <div className="text-sm font-semibold">Where your data goes</div>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Nothing is sent until you choose to use a page, a selection, a search or a link.
+            Nothing is sent until you choose to use a page, a selection, a search or a link. Your keys go only to your own
+            backend, which passes each to its provider.
           </p>
         </div>
         <ul className="flex flex-col gap-2 px-4 py-3">
-          {DATA_FLOWS.map(([who, what]) => (
+          {(props.flows ?? DATA_FLOWS).map(([who, what]) => (
             <li key={who} className="text-xs leading-snug">
               <span className="font-medium">{who}</span>
               <span className="text-muted-foreground"> · {what}</span>
@@ -401,6 +447,7 @@ export function IndexCard(props: {
   usage: ModelUsage[] | null;
   reindex?: boolean;
   onIndex: (embed: boolean) => void;
+  onSettings?: () => void;
 }) {
   const e = props.estimate;
   if (e.chunks_to_embed === 0) {
@@ -438,10 +485,18 @@ export function IndexCard(props: {
           <p className="mt-1.5 text-xs text-muted-foreground">
             {model
               ? `Best answers · ~${fmtDuration(e.est_seconds)} · ${e.chunks_to_embed} chunks on ${MODEL_NAMES[model] ?? model}` +
-                (u?.remaining != null ? ` (${u.remaining.toLocaleString()} left today)` : ' (prepaid tokens)')
-              : 'All free embedding quotas are used up today (reset: midnight Pacific ≈ 1:30 PM IST).'}
+                (u?.remaining != null ? ` (${u.remaining.toLocaleString()} left today)` : ' (no daily cap)')
+              : e.no_embed_key
+                ? 'Needs an embedding key (Gemini, Jina or OpenAI), or turn embeddings on in Settings.'
+                : 'All free embedding quotas are used up today (reset: midnight Pacific ≈ 1:30 PM IST).'}
             {e.partial ? ` Only the first ${e.chunks_to_embed} chunks get embeddings.` : ''}
           </p>
+          {e.no_embed_key && props.onSettings && (
+            <Button size="xs" variant="link" className="h-auto px-0" onClick={props.onSettings}>
+              <KeyRound />
+              Add an embedding key
+            </Button>
+          )}
         </div>
         <div>
           <Button size="sm" variant="outline" onClick={() => props.onIndex(false)}>
@@ -454,7 +509,7 @@ export function IndexCard(props: {
             <span className="text-xs text-muted-foreground">Today</span>
             {props.usage.map((x) => {
               const n = MODEL_NAMES[x.model] ?? x.model;
-              const text = x.exhausted ? `${n}: used up` : x.remaining != null ? `${n}: ${x.remaining.toLocaleString()} left` : `${n}: prepaid`;
+              const text = x.exhausted ? `${n}: used up` : x.remaining != null ? `${n}: ${x.remaining.toLocaleString()} left` : `${n}: no daily cap`;
               return (
                 <Badge key={x.model} variant={x.exhausted ? 'outline' : 'secondary'} className={cn(x.exhausted && 'text-muted-foreground')}>
                   {text}
@@ -478,7 +533,8 @@ export interface Msg {
   streaming?: boolean;
   done?: DoneInfo;
   error?: string;
-  errorCode?: string; // e.g. 'rate_limited'
+  errorCode?: string; // e.g. 'rate_limited', 'missing_key', 'key_invalid'
+  errorProvider?: string; // whose key or limit it was ('groq', 'openai'…)
   retryAfterS?: number;
   retryAt?: number; // epoch ms
   citations?: Citation[];
@@ -562,17 +618,51 @@ function StatusLine({ text, until }: { text: string; until?: number }) {
 }
 
 /** Errors as a shadcn Alert. Rate limits say what happened in plain words, count down, and offer a retry. */
-function ErrorAlert({ msg, onRetry }: { msg: Msg; onRetry?: () => void }) {
+const KEY_ERROR_TITLES: Record<string, string> = {
+  missing_key: 'A key is needed',
+  key_invalid: 'Your key was rejected',
+  no_credit: 'No credit left',
+  model_not_found: "That model isn't available",
+  bad_credentials: 'A saved key looks broken',
+};
+
+function ErrorAlert({ msg, onRetry, onSettings }: { msg: Msg; onRetry?: () => void; onSettings?: () => void }) {
   const left = useSecondsLeft(msg.retryAt);
+  const who = PROVIDER_NAMES[msg.errorProvider ?? 'groq'] ?? msg.errorProvider ?? 'The provider';
+  if (msg.errorCode && KEY_ERROR_TITLES[msg.errorCode]) {
+    return (
+      <Alert variant="destructive" className="mt-1">
+        <KeyRound />
+        <AlertTitle>{KEY_ERROR_TITLES[msg.errorCode]}</AlertTitle>
+        <AlertDescription>
+          <p>{msg.error}</p>
+          <div className="mt-2 flex gap-2">
+            {onSettings && (
+              <Button variant="outline" size="sm" className="text-foreground" onClick={onSettings}>
+                <KeyRound />
+                Fix in Settings
+              </Button>
+            )}
+            {onRetry && (
+              <Button variant="ghost" size="sm" className="text-foreground" onClick={onRetry}>
+                <RotateCw />
+                Try again
+              </Button>
+            )}
+          </div>
+        </AlertDescription>
+      </Alert>
+    );
+  }
   if (msg.errorCode === 'rate_limited') {
     const daily = (msg.retryAfterS ?? 0) > 120;
     return (
       <Alert className="mt-1">
         <Clock />
-        <AlertTitle>{daily ? "Groq's free daily limit is used up for now" : "Groq's per-minute limit reached"}</AlertTitle>
+        <AlertTitle>{daily ? `${who}'s daily limit is used up for now` : `${who}'s per-minute limit reached`}</AlertTitle>
         <AlertDescription>
           <p>
-            {daily ? 'It refills gradually, a little every few minutes. ' : ''}
+            {daily ? "It refills gradually. A backup model from another provider (Settings) answers while it's used up. " : ''}
             {left ? (
               <>
                 You can try again in <span className="font-medium text-foreground tabular-nums">{clock(left)}</span>.
@@ -828,6 +918,7 @@ export function AssistantMessage(props: {
   onEdit?: () => void; // put the question back in the input, to change and send again
   onDecide?: (action: 'approve' | 'reject', query: string) => void;
   pageUrl?: string; // links to this site (and to cited sources) stay clickable
+  onSettings?: () => void; // open AI providers & keys (for errors about the user's keys)
 }) {
   const { msg } = props;
   const allowedHosts = [linkHost(props.pageUrl), ...(msg.citations ?? []).map((c) => linkHost(c.url))];
@@ -910,7 +1001,7 @@ export function AssistantMessage(props: {
           );
         })}
       {msg.approval && <ApprovalCard approval={msg.approval} onDecide={props.onDecide} />}
-      {msg.error && <ErrorAlert msg={msg} onRetry={props.onRetry} />}
+      {msg.error && <ErrorAlert msg={msg} onRetry={props.onRetry} onSettings={props.onSettings} />}
       {msg.stopped ? (
         // stopped: say so, and offer the way on (ask again, or change the question)
         <div className="mt-1 flex flex-wrap items-center gap-1 text-xs text-muted-foreground">

@@ -17,6 +17,7 @@ class Provider:
     roles: tuple[str, ...]
     steps: tuple[str, ...]  # how to get a key, shown in the panel
     free_tier: str
+    tagline: str = ""  # one line for the first-run choice
     notes: tuple[str, ...] = ()  # privacy and billing facts the user should know before choosing
     defaults: dict[str, str] = field(default_factory=dict)  # role → model id
 
@@ -24,6 +25,7 @@ class Provider:
 PROVIDERS: tuple[Provider, ...] = (
     Provider(
         id="groq",
+        tagline="Very fast open models. Free tier.",
         name="Groq",
         key_url="https://console.groq.com/keys",
         key_hint="gsk_…",
@@ -44,6 +46,7 @@ PROVIDERS: tuple[Provider, ...] = (
     ),
     Provider(
         id="gemini",
+        tagline="Google's models, also for search. Free tier.",
         name="Google Gemini",
         key_url="https://aistudio.google.com/apikey",
         key_hint="AQ.… or AIza…",
@@ -69,6 +72,7 @@ PROVIDERS: tuple[Provider, ...] = (
     ),
     Provider(
         id="openrouter",
+        tagline="One key, hundreds of models; some are free.",
         name="OpenRouter",
         key_url="https://openrouter.ai/keys",
         key_hint="sk-or-v1-…",
@@ -90,6 +94,7 @@ PROVIDERS: tuple[Provider, ...] = (
     ),
     Provider(
         id="openai",
+        tagline="GPT models. Paid.",
         name="OpenAI",
         key_url="https://platform.openai.com/api-keys",
         key_hint="sk-…",
@@ -110,6 +115,7 @@ PROVIDERS: tuple[Provider, ...] = (
     ),
     Provider(
         id="anthropic",
+        tagline="Claude models. Paid.",
         name="Anthropic (Claude)",
         key_url="https://platform.claude.com/keys/api-keys",
         key_hint="sk-ant-…",
@@ -129,6 +135,7 @@ PROVIDERS: tuple[Provider, ...] = (
     ),
     Provider(
         id="jina",
+        tagline="Search (embeddings) and reranking. Free tokens.",
         name="Jina AI",
         key_url="https://jina.ai/api-dashboard/key-manager",
         key_hint="jina_…",
@@ -143,6 +150,7 @@ PROVIDERS: tuple[Provider, ...] = (
     ),
     Provider(
         id="tavily",
+        tagline="Web search. Free monthly searches.",
         name="Tavily",
         key_url="https://app.tavily.com",
         key_hint="tvly-…",
