@@ -259,8 +259,10 @@ def test_the_agent_looks_code_up_when_retrieval_may_have_missed_it(client, auth,
     from langchain_core.messages import AIMessage
 
     import app.agent.llm as llm_module
+    from app.config import get_settings
 
     _, result = index(client, auth, store)
+    monkeypatch.setattr(get_settings(), "context_budget_tokens", 30)  # retrieval keeps only part of the repo
     script = _ToolScript(
         [
             [("find_symbol", {"name": "delete_page"})],
@@ -311,3 +313,34 @@ def test_without_tool_calling_the_answer_comes_from_retrieval_alone(client, auth
     )
     done = dict(events)["done"]  # the fake answer model can't bind tools: exploration is skipped, nothing breaks
     assert "+explore" not in done["context"]["strategy"] and "error" not in dict(events)
+
+
+def test_a_small_repository_is_never_explored(client, auth, store, monkeypatch):
+    # every chunk already reaches the answer: nothing to look up, no extra model calls
+    _, result = index(client, auth, store)
+    called = []
+    from langchain_core.language_models import GenericFakeChatModel
+    from langchain_core.messages import AIMessage
+
+    import app.agent.llm as llm_module
+
+    def factory(choice, *a):
+        called.append(a)
+        return GenericFakeChatModel(messages=iter([AIMessage(content="It deletes the page [c3].")]))
+
+    monkeypatch.setattr(llm_module, "chat_model_factory", factory)
+    client.post("/v1/chat", json={"page_id": result["page_id"], "question": "How are pages removed?"}, headers=auth)
+    assert called == [()]  # only the answer model: no helper round for exploring
+
+
+def test_plain_words_find_the_function_they_name(client, auth, store, fake_llm):
+    from app.retrieval.context import name_keys
+
+    assert name_keys("what does upload documents function does") == ["uploaddocuments"]
+    assert "getpage" in name_keys("explain get page please")
+    _, result = index(client, auth, store)
+    events = parse_sse(
+        client.post("/v1/chat", json={"page_id": result["page_id"], "question": "what does handle request do"},
+                    headers=auth).text
+    )  # fmt: skip
+    assert "+symbols" in dict(events)["done"]["context"]["strategy"]  # handleRequest, from plain words

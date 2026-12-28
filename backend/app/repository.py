@@ -87,6 +87,7 @@ class Repository(Protocol):
     async def finish_repo(self, repo_id: str, status: str, page_id: str | None, stats: dict) -> None: ...
     async def insert_symbols(self, repo_id: str, symbols: list) -> None: ...
     async def find_symbols(self, repo_id: str, name: str, limit: int = 10) -> list[dict]: ...
+    async def find_symbols_by_key(self, repo_id: str, keys: list[str], limit: int = 10) -> list[dict]: ...
     async def chunk_vectors(self, page_id: str) -> dict[str, list[float]]: ...
     async def page_text(self, page_id: str) -> str: ...
 
@@ -553,6 +554,23 @@ class PgRepository:
             ).fetchone()
         return row["markdown"] if row else ""
 
+    async def find_symbols_by_key(self, repo_id, keys, limit=10):
+        """Symbols whose name, lowercased without underscores, is one of `keys` ("uploaddocuments" finds
+        uploadDocuments and upload_documents)."""
+        if not keys:
+            return []
+        async with get_pool().connection() as conn:
+            rows = await (
+                await conn.execute(
+                    """SELECT s.name, s.qualified, s.kind, s.path, s.start_line, s.end_line, s.signature
+                       FROM symbols s JOIN repos r ON r.id = s.repo_id
+                       WHERE s.repo_id = %s AND r.owner_id = %s AND lower(replace(s.name, '_', '')) = ANY(%s)
+                       ORDER BY length(s.qualified), s.path LIMIT %s""",
+                    (repo_id, current_owner(), keys, limit),
+                )
+            ).fetchall()
+        return [dict(r) for r in rows]
+
     async def chunk_vectors(self, page_id):
         """Embeddings of a page's chunks by their vector key (code chunks: the embedded text without line
         numbers), so a new commit reuses them for unchanged code."""
@@ -791,6 +809,18 @@ class InMemoryRepository:
 
     async def page_text(self, page_id):
         return self.pages[page_id].markdown if self._mine(page_id) else ""
+
+    async def find_symbols_by_key(self, repo_id, keys, limit=10):
+        r = self._mine_repo(repo_id)
+        if not r or not keys:
+            return []
+        hits = [s for s in r["symbols"] if s.name.lower().replace("_", "") in keys]
+        hits.sort(key=lambda s: (len(s.qualified), s.path))
+        return [
+            {"name": s.name, "qualified": s.qualified, "kind": s.kind, "path": s.path, "start_line": s.start_line,
+             "end_line": s.end_line, "signature": s.signature}
+            for s in hits[:limit]
+        ]  # fmt: skip
 
     async def chunk_vectors(self, page_id):
         if not self._mine(page_id):

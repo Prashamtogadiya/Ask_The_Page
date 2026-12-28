@@ -118,28 +118,56 @@ def identifiers(question: str, limit: int = 6) -> list[str]:
     return seen[:limit]
 
 
+_STOP = set(
+    "a an the of to in on for and or is are was be it this that these those what which who how why when where does do "
+    "did can could would should function method class file code repo repository with from by about me my please "
+    "explain show tell work works working".split()
+)
+
+
+def name_keys(question: str) -> list[str]:
+    """Plain words that may name a symbol: "upload documents function" → "uploaddocuments" (matches
+    uploadDocuments and upload_documents). Runs of 2–3 consecutive non-common words, joined."""
+    words = [w.lower() for w in re.findall(r"[A-Za-z][A-Za-z0-9]*", question)]
+    keys: list[str] = []
+    for n in (3, 2):
+        for i in range(len(words) - n + 1):
+            run = words[i : i + n]
+            if not any(w in _STOP for w in run):
+                key = "".join(run)
+                if key not in keys:
+                    keys.append(key)
+    return keys[:12]
+
+
 async def symbol_ranking(page: PageRecord, question: str, chunks: list[ChunkRecord]) -> list[ChunkRecord]:
-    """Chunks holding the definitions of the identifiers the question names, best (shortest name) first."""
+    """Chunks holding the definitions of the identifiers the question names (exactly, or in plain words: "upload
+    documents" → uploadDocuments), best (shortest name) first."""
     repo_id = page.metadata.get("repo_id")
     names = identifiers(question)
-    if not repo_id or not names:
+    keys = name_keys(question)
+    if not repo_id or not (names or keys):
         return []
     repo = get_repository()
-    out: list[ChunkRecord] = []
+    found: list[dict] = []
     for name in names:
         hits = await repo.find_symbols(repo_id, name, limit=3)
         if not hits and "." in name:  # obj.method: try the last part
             hits = await repo.find_symbols(repo_id, name.rsplit(".", 1)[1], limit=3)
-        for h in hits:
-            for c in chunks:
-                m = c.meta or {}
-                if (
-                    m.get("path") == h["path"]
-                    and m.get("start_line", 0) <= h["end_line"]
-                    and m.get("end_line", 0) >= h["start_line"]
-                    and c not in out
-                ):
-                    out.append(c)
+        found.extend(hits)
+    if keys:
+        found.extend(await repo.find_symbols_by_key(repo_id, keys, limit=5))
+    out: list[ChunkRecord] = []
+    for h in found:
+        for c in chunks:
+            m = c.meta or {}
+            if (
+                m.get("path") == h["path"]
+                and m.get("start_line", 0) <= h["end_line"]
+                and m.get("end_line", 0) >= h["start_line"]
+                and c not in out
+            ):
+                out.append(c)
     return out[:8]
 
 
