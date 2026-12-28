@@ -420,6 +420,10 @@ async def route(state: AgentState, config: RunnableConfig) -> dict:
     q, history = state["question"], state.get("messages", [])
     decision, source = rule_route(q), "rules"
     shot = bool(_attached(config))
+    warnings = []
+    if shot and current().turned_off("vision"):  # Images is off in Settings: answer from the text, and say so
+        shot = False
+        warnings.append(IMAGES_OFF)
     if decision == "link" and _same_page(first_url(q) or "", _page(state).url):
         decision = "page_qa"  # a link to the page that's already open: answer from it
     if decision == "web" and shot and not web_search_available():
@@ -428,7 +432,6 @@ async def route(state: AgentState, config: RunnableConfig) -> dict:
         # the user attached images: answer from them. A "thanks" needs no picture, and an explicit
         # "search the web for…" or another page's link is a different request: those go their own way.
         return {"route": "visual", "route_source": "images"}
-    warnings = []
     if shot and decision in ("web", "link"):
         warnings.append(IMAGES_UNUSED)
     if decision is None:
@@ -446,6 +449,7 @@ async def route(state: AgentState, config: RunnableConfig) -> dict:
 
 
 IMAGES_UNUSED = {"type": "images_unused", "message": "Attached images aren't used for web searches or links."}
+IMAGES_OFF = {"type": "images_unused", "message": "Images are off in Settings, so the attached images weren't used."}
 
 
 def _same_page(a: str, b: str) -> bool:

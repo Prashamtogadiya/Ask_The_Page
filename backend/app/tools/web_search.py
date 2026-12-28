@@ -50,8 +50,7 @@ def web_unavailable_reason() -> str | None:
     user can add one). None: it can run."""
     if web_search_available():
         return None
-    creds = current()
-    return "off" if "web" in creds.models and creds.models["web"] is None else "no_key"
+    return "off" if current().turned_off("web") else "no_key"
 
 
 def web_unavailable_warning(*, page_abstained: bool = False) -> dict | None:

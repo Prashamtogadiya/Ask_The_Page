@@ -178,6 +178,10 @@ class Credentials:
             return self.models[role]
         return installation_model(role)
 
+    def turned_off(self, role: str) -> bool:
+        """The user switched this optional job off in Settings (X-Model-<Role>: off)."""
+        return role in self.models and self.models[role] is None
+
     def usable(self, role: str) -> ModelChoice | None:
         """The role's model if its provider has a key; None otherwise (optional roles then switch off)."""
         choice = self.model(role)

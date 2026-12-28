@@ -61,6 +61,19 @@ def test_a_question_with_an_image_goes_to_the_vision_model_with_it(client, auth,
     assert "attached 1 image." in parts[0]["text"] and len(parts) == 2
 
 
+def test_images_turned_off_in_settings_answer_from_the_text_and_say_so(client, auth, fake_llm, monkeypatch):
+    """Not "Add your Groq key": the user switched Images off on purpose (and may well have a Groq key)."""
+    used = models_used(monkeypatch)
+    pid = ingest(client, auth)
+    body = {"page_id": pid, "question": "What does the chart show?", "images": [JPEG]}
+    events = parse_sse(client.post("/v1/chat", json=body, headers={**auth, "X-Model-Vision": "off"}).text)
+    done = dict(events)["done"]
+    assert "error" not in dict(events)
+    assert done["route"] == "page_qa" and used == [get_settings().answer_model]  # never the vision model
+    notes = [d["message"] for n, d in events if n == "warning" and d["type"] == "images_unused"]
+    assert notes == ["Images are off in Settings, so the attached images weren't used."]
+
+
 def test_without_images_nothing_changes(client, auth, fake_llm, monkeypatch):
     used = models_used(monkeypatch)
     pid = ingest(client, auth)
