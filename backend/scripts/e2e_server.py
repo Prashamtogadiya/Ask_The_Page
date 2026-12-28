@@ -18,6 +18,7 @@ import hashlib
 import math
 import re
 import sys
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
@@ -180,12 +181,28 @@ def configure_hosted() -> None:
     auth.google_verifier = fake_google
 
 
+@asynccontextmanager
+async def e2e_lifespan(_app):
+    """No database here, but background jobs (repository indexing) still run: in memory, one worker."""
+    from app.jobs import MemoryJobStore, Worker, set_store
+
+    store = MemoryJobStore()
+    set_store(store)
+    worker = Worker(store, concurrency=1, poll_s=0.2)
+    worker.start()
+    try:
+        yield
+    finally:
+        await worker.stop()
+
+
 def main() -> None:
     hosted = "--hosted" in sys.argv
     configure()
     if hosted:
         configure_hosted()
     app = create_app(with_db=False)
+    app.router.lifespan_context = e2e_lifespan
     add_test_routes(app)
     uvicorn.run(app, host=HOST, port=HOSTED_PORT if hosted else PORT, log_level="warning")
 

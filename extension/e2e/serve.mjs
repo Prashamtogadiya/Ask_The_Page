@@ -9,6 +9,14 @@ const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 
 
 createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://x');
+  // a GitLab-style repository for the code test (e2e/repo.spec.ts): its page and its archive
+  const forge = url.pathname.match(/^\/acme\/demo\/-\/(tree|archive)\/([\w.-]+)/);
+  if (forge) {
+    if (forge[2] !== 'main' && forge[2] !== 'HEAD') return void res.writeHead(404).end('not found');
+    const file = forge[1] === 'tree' ? 'acme/repo.html' : 'acme/demo-main.tar.gz';
+    const type = forge[1] === 'tree' ? types['.html'] : 'application/gzip';
+    return void res.writeHead(200, { 'content-type': type }).end(await readFile(join(root, file)));
+  }
   const path = normalize(decodeURIComponent(url.pathname)).replace(/^([\\/]\.\.)+/, '');
   try {
     let body = await readFile(join(root, path));
