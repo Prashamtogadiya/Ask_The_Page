@@ -1,9 +1,11 @@
 // The model picker in the chat box: which model answers this conversation (lib/models.ts has the logic).
 // Always shown; its list ends with "Add a provider" (a key in Settings) and a way to the model settings.
-import { Check, ChevronDown, Cpu, KeyRound, Plus, Settings2 } from 'lucide-react';
+import { Check, ChevronDown, Cpu, KeyRound, Plus, Settings2, Shuffle } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Button } from '@/components/ui/button';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from '@/components/ui/command';
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { type AnswerChoices, type AnswerOption, type ConversationModel, findOption, shortModel } from '@/lib/models';
 import type { ProviderId } from '@/lib/providers';
 import { cn, glass } from '@/lib/utils';
@@ -25,19 +27,95 @@ function Tag({ children, tone }: { children: React.ReactNode; tone?: 'brand' }) 
  *  right for every provider here). */
 export const addLabel = (name: string) => `Add ${/^[aeiou]/i.test(name) ? 'an' : 'a'} ${name} key`;
 
-function OptionRow({ o, selected }: { o: AnswerOption; selected: boolean }) {
+function OptionRow({ o, selected, answered }: { o: AnswerOption; selected: boolean; answered?: boolean }) {
   return (
     <>
       <Check className={cn('size-3.5', selected ? 'opacity-100' : 'opacity-0')} aria-hidden />
       <span className="min-w-0 flex-1 truncate" title={o.model}>
         {o.model}
       </span>
+      {answered && <Tag>this answer</Tag>}
       {o.isDefault && <Tag tone="brand">default</Tag>}
       {o.recommended && !o.isDefault && <Tag>recommended</Tag>}
       {o.free && <Tag>free</Tag>}
     </>
   );
 }
+
+/** The searchable list of models (shared by the picker and "Try with another model"). */
+function ModelList(props: {
+  choices: AnswerChoices;
+  selected: string | null; // the conversation's model (checked)
+  answeredWith?: string; // a model id: "this answer" (Try with another model)
+  note?: React.ReactNode; // above the list
+  footer: string;
+  onPick: (value: string) => void;
+  onSettings: (focus: ProviderId | null) => void;
+}) {
+  const { choices } = props;
+  const item = (o: AnswerOption, keywords: string[]) => (
+    <CommandItem key={o.value} value={o.value} keywords={keywords} onSelect={props.onPick}>
+      <OptionRow o={o} selected={props.selected === o.value} answered={!!props.answeredWith && o.model === props.answeredWith} />
+    </CommandItem>
+  );
+  return (
+    <Command
+      className="min-h-0"
+      // match on the model and its provider ("gemini flash", "groq")
+      filter={(value, search, keywords) => {
+        const hay = `${value} ${(keywords ?? []).join(' ')}`.toLowerCase();
+        return search
+          .toLowerCase()
+          .split(/\s+/)
+          .every((w) => hay.includes(w))
+          ? 1
+          : 0;
+      }}
+    >
+      <CommandInput placeholder="Search models…" aria-label="Search models" />
+      {props.note}
+      <CommandList className="max-h-[22rem] min-h-0 flex-1">
+        <CommandEmpty>No model matches.</CommandEmpty>
+        {choices.builtin && (
+          <CommandGroup heading={choices.builtin.providerName}>
+            {item(choices.builtin, [choices.builtin.model, choices.builtin.providerName, 'built in'])}
+          </CommandGroup>
+        )}
+        {choices.groups.map((g) => (
+          <CommandGroup key={g.provider.id} heading={g.provider.name}>
+            {g.options.map((o) => item(o, [o.model, g.provider.name, g.provider.id]))}
+          </CommandGroup>
+        ))}
+        {choices.addable.length > 0 && (
+          <>
+            <CommandSeparator />
+            <CommandGroup heading="Add a provider">
+              {choices.addable.map((p) => (
+                <CommandItem key={p.id} value={`add:${p.id}`} keywords={[p.name, 'add key']} onSelect={() => props.onSettings(p.id)} className="items-start">
+                  <Plus className="mt-0.5 size-3.5" />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate">{addLabel(p.name)}</span>
+                    {p.tagline && <span className="truncate text-xs text-muted-foreground">{p.tagline}</span>}
+                  </span>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          </>
+        )}
+        <CommandSeparator />
+        <CommandGroup>
+          <CommandItem value="settings" keywords={['settings', 'default', 'manage']} onSelect={() => props.onSettings(null)}>
+            <Settings2 className="size-3.5" />
+            <span className="flex-1">Default model and keys…</span>
+          </CommandItem>
+        </CommandGroup>
+      </CommandList>
+      <p className="border-t px-3 py-1.5 text-xs text-muted-foreground">{props.footer}</p>
+    </Command>
+  );
+}
+
+const POPOVER_CLASS = 'flex max-h-(--radix-popover-content-available-height) w-[min(20rem,calc(100vw-1rem))] flex-col overflow-hidden p-0';
 
 export function ModelPicker(props: {
   choices: AnswerChoices;
@@ -75,14 +153,6 @@ export function ModelPicker(props: {
   }, [props.disabled]);
 
   const label = option ? (option.provider ? shortModel(option.model) : option.model) : 'Add a model';
-  const pick = (value: string) => {
-    setOpen(false);
-    props.onPick(value);
-  };
-  const settings = (focus: ProviderId | null) => {
-    setOpen(false);
-    props.onSettings(focus);
-  };
 
   return (
     <Popover open={open} onOpenChange={(o) => !props.disabled && setOpen(o)}>
@@ -108,78 +178,69 @@ export function ModelPicker(props: {
         </button>
       </PopoverTrigger>
       {/* upward, always: the list never covers the question being typed; it shrinks to the room above and scrolls */}
-      <PopoverContent
-        side="top"
-        align="end"
-        sideOffset={6}
-        collisionPadding={8}
-        avoidCollisions={false}
-        className="flex max-h-(--radix-popover-content-available-height) w-[min(20rem,calc(100vw-1rem))] flex-col overflow-hidden p-0"
-      >
-        <Command
-          className="min-h-0"
-          // match on the model and its provider ("gemini flash", "groq")
-          filter={(value, search, keywords) => {
-            const hay = `${value} ${(keywords ?? []).join(' ')}`.toLowerCase();
-            return search
-              .toLowerCase()
-              .split(/\s+/)
-              .every((w) => hay.includes(w))
-              ? 1
-              : 0;
+      <PopoverContent side="top" align="end" sideOffset={6} collisionPadding={8} avoidCollisions={false} className={POPOVER_CLASS}>
+        <ModelList
+          choices={choices}
+          selected={option?.value ?? null}
+          note={
+            current.unavailable && (
+              <p className="border-b px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+                {replaced?.model ?? current.unavailable.split(':').slice(1).join(':')} can't be used now (its key was removed or is locked),
+                so this conversation uses {option ? option.model : 'no model'}.
+              </p>
+            )
+          }
+          footer="For this conversation only. New ones start with your default."
+          onPick={(v) => {
+            setOpen(false);
+            props.onPick(v);
           }}
-        >
-          <CommandInput placeholder="Search models…" aria-label="Search models" />
-          {current.unavailable && (
-            <p className="border-b px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
-              {replaced?.model ?? current.unavailable.split(':').slice(1).join(':')} can't be used now (its key was removed or is locked), so
-              this conversation uses {option ? option.model : 'no model'}.
-            </p>
-          )}
-          <CommandList className="max-h-[22rem] min-h-0 flex-1">
-            <CommandEmpty>No model matches.</CommandEmpty>
-            {choices.builtin && (
-              <CommandGroup heading={choices.builtin.providerName}>
-                <CommandItem value={choices.builtin.value} keywords={[choices.builtin.model, choices.builtin.providerName, 'built in']} onSelect={pick}>
-                  <OptionRow o={choices.builtin} selected={option?.value === choices.builtin.value} />
-                </CommandItem>
-              </CommandGroup>
-            )}
-            {choices.groups.map((g) => (
-              <CommandGroup key={g.provider.id} heading={g.provider.name}>
-                {g.options.map((o) => (
-                  <CommandItem key={o.value} value={o.value} keywords={[o.model, g.provider.name, g.provider.id]} onSelect={pick}>
-                    <OptionRow o={o} selected={option?.value === o.value} />
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            ))}
-            {choices.addable.length > 0 && (
-              <>
-                <CommandSeparator />
-                <CommandGroup heading="Add a provider">
-                  {choices.addable.map((p) => (
-                    <CommandItem key={p.id} value={`add:${p.id}`} keywords={[p.name, 'add key']} onSelect={() => settings(p.id)} className="items-start">
-                      <Plus className="mt-0.5 size-3.5" />
-                      <span className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate">{addLabel(p.name)}</span>
-                        {p.tagline && <span className="truncate text-xs text-muted-foreground">{p.tagline}</span>}
-                      </span>
-                    </CommandItem>
-                  ))}
-                </CommandGroup>
-              </>
-            )}
-            <CommandSeparator />
-            <CommandGroup>
-              <CommandItem value="settings" keywords={['settings', 'default', 'manage']} onSelect={() => settings(null)}>
-                <Settings2 className="size-3.5" />
-                <span className="flex-1">Default model and keys…</span>
-              </CommandItem>
-            </CommandGroup>
-          </CommandList>
-          <p className="border-t px-3 py-1.5 text-xs text-muted-foreground">For this conversation only. New ones start with your default.</p>
-        </Command>
+          onSettings={(f) => {
+            setOpen(false);
+            props.onSettings(f);
+          }}
+        />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** On an answer: re-ask the same question with another model (it then answers the rest of the conversation). */
+export function TryAnotherModel(props: {
+  choices: AnswerChoices;
+  current: string | null; // the conversation's model
+  answeredWith?: string; // the model id that wrote this answer
+  onPick: (value: string) => void;
+  onSettings: (focus: ProviderId | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <PopoverTrigger asChild>
+            <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="Try with another model">
+              <Shuffle />
+            </Button>
+          </PopoverTrigger>
+        </TooltipTrigger>
+        <TooltipContent>Try with another model</TooltipContent>
+      </Tooltip>
+      <PopoverContent side="top" align="end" sideOffset={6} collisionPadding={8} className={POPOVER_CLASS}>
+        <ModelList
+          choices={props.choices}
+          selected={props.current}
+          answeredWith={props.answeredWith}
+          footer="Asks this question again with the model you pick; it then answers the rest of this conversation."
+          onPick={(v) => {
+            setOpen(false);
+            props.onPick(v);
+          }}
+          onSettings={(f) => {
+            setOpen(false);
+            props.onSettings(f);
+          }}
+        />
       </PopoverContent>
     </Popover>
   );

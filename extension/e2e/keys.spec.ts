@@ -14,7 +14,10 @@ const GOOD = 'e2e-good-key-0123456789';
 
 declare const chrome: {
   tabs: { query(q: { url: string }): Promise<{ id?: number }[]> };
-  storage: { local: { get(k: null): Promise<Record<string, unknown>> }; session: { clear(): Promise<void> } };
+  storage: {
+    local: { get(k: null): Promise<Record<string, unknown>>; set(v: Record<string, unknown>): Promise<void> };
+    session: { clear(): Promise<void> };
+  };
 };
 
 let context: BrowserContext;
@@ -209,4 +212,35 @@ test('the model picker: add a provider from it, pick a model for this conversati
   await ask.fill('How much is Pro?');
   await ask.press('Enter');
   await expect(panel.getByText('Your Groq model says: The Pro plan costs $12 per month')).toBeVisible({ timeout: 20_000 });
+});
+
+test('try with another model: the same question again, and that model answers the rest of the conversation', async () => {
+  const panel = await openPanel();
+  // keys for Groq and Gemini, as saved by Settings (checked, with their model lists)
+  await worker.evaluate(async (good) => {
+    const check = { status: 'valid', message: 'Key works.', at: Date.now(), models: [{ id: 'e2e-model-a', free: true }, { id: 'e2e-model-b' }] };
+    await chrome.storage.local.set({
+      providerKeys: { mode: 'plain', keys: { groq: good, gemini: good } },
+      providerPrefs: { models: {}, off: [], checks: { groq: check, gemini: check } },
+    });
+  }, GOOD);
+  await panel.getByRole('button', { name: 'Use this page' }).click();
+  await expect(panel.getByText('Ready', { exact: true })).toBeVisible({ timeout: 15_000 });
+  const ask = panel.getByLabel('Ask a question');
+  await ask.fill('How much is Pro?');
+  await ask.press('Enter');
+  await expect(panel.getByText('Your Groq model says: The Pro plan costs $12 per month')).toBeVisible({ timeout: 20_000 });
+
+  await panel.getByRole('button', { name: 'Try with another model' }).click();
+  await expect(panel.getByRole('option', { name: /this answer/ })).toHaveCount(1); // marks the model that wrote it
+  await panel.getByPlaceholder('Search models…').fill('gemini model-a');
+  await panel.getByRole('option', { name: /e2e-model-a/ }).click();
+  await expect(panel.getByText('Your Gemini model says: The Pro plan costs $12 per month')).toBeVisible({ timeout: 20_000 });
+  await expect(panel.getByText('Your Groq model says: The Pro plan costs $12 per month')).toHaveCount(0); // replaced
+  await expect(panel.getByText('How much is Pro?')).toHaveCount(1); // the question isn't asked twice
+  await expect(panel.getByRole('button', { name: /^Model: e2e-model-a \(Google Gemini\)/ })).toBeVisible(); // for what follows
+
+  await ask.fill('And Basic?');
+  await ask.press('Enter');
+  await expect(panel.getByText('Your Gemini model says: The Pro plan costs $12 per month')).toHaveCount(2, { timeout: 20_000 });
 });

@@ -1013,6 +1013,7 @@ export function AssistantMessage(props: {
   onSettings?: () => void; // open AI providers & keys (for errors about the user's keys)
   onOpenSettings?: (focus: ProviderId | null) => void; // a note's "Add a … key": Settings, opened at that provider
   rerankTip?: { onAdd: () => void; onDismiss: () => void }; // once: a free Jina key ranks the excerpts better
+  tryAnother?: React.ReactNode; // "Try with another model" (model-picker.tsx), on the last answer
 }) {
   const { msg } = props;
   const allowedHosts = [linkHost(props.pageUrl), ...(msg.citations ?? []).map((c) => linkHost(c.url))];
@@ -1153,6 +1154,7 @@ export function AssistantMessage(props: {
               </CollapsibleTrigger>
             )}
             <span className="flex-1" />
+            {props.tryAnother}
             {props.onRegenerate && (
               <Tooltip>
                 <TooltipTrigger asChild>

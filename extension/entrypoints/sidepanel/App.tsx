@@ -80,7 +80,7 @@ import {
   type RepoRun,
 } from './components';
 import { type AttachedImage, Composer, type ComposerContext } from './composer';
-import { ModelPicker } from './model-picker';
+import { ModelPicker, TryAnotherModel } from './model-picker';
 import { answerChoices, answerHeader, conversationModel } from '@/lib/models';
 import { canAnswer, SettingsView, SetupCard, UnlockCard, useProviders } from './settings';
 import { ConnectScreen } from './connect';
@@ -555,9 +555,9 @@ export default function App() {
     : null;
   const convModel = choices ? conversationModel(choices, chatKey ? picks[chatKey] : undefined) : null;
   // the X-Model-Answer header for this conversation's questions (nothing when it's the default)
-  const answerFor = (key: string) => {
+  const answerFor = (key: string, pick?: string) => {
     if (!choices) return undefined;
-    const m = conversationModel(choices, picks[key]);
+    const m = conversationModel(choices, pick ?? picks[key]);
     return answerHeader(m.option, choices.defaultValue);
   };
   // A one-time tip: no reranker anywhere (no Jina key of the user's, none on this backend) and not turned off on purpose
@@ -573,7 +573,7 @@ export default function App() {
     void updatePrefs((p) => ({ ...p, dismissed: [...new Set([...(p.dismissed ?? []), 'rerank-tip'])] })); // the storage listener re-reads it
 
   /** Retry a failed answer, or regenerate the last one: drop the question/answer pair and ask again. */
-  const retry = (failed: Msg, regenerate = false) => {
+  const retry = (failed: Msg, regenerate = false, model?: string) => {
     if (!chatKey) return;
     const list = chats[chatKey] ?? [];
     const i = list.findIndex((m) => m.id === failed.id);
@@ -582,7 +582,8 @@ export default function App() {
     setChats((c) => ({ ...c, [chatKey]: (c[chatKey] ?? []).filter((m) => m.id !== failed.id && m.id !== prev.id) }));
     const question = prev.text;
     const withImages = prev.images?.length ? { images: prev.images } : {}; // the same images again
-    void ask(question, regenerate ? { fresh: true, regenerate: true, ...withImages } : withImages);
+    const withModel = model ? { model } : {};
+    void ask(question, regenerate ? { fresh: true, regenerate: true, ...withImages, ...withModel } : { ...withImages, ...withModel });
   };
   /** A stopped answer: its question back in the input (and the answer gone), to change and send again. */
   const editQuestion = (stopped: Msg) => {
@@ -665,9 +666,11 @@ export default function App() {
   // fresh: skip the answer cache. regenerate: replace the conversation's last turn (the backend branches from
   // the checkpoint before it, so memory never holds the question twice). images: prepared data URLs sent with this
   // question only (lib/images.ts).
-  const ask = async (question: string, opts: { fresh?: boolean; regenerate?: boolean; images?: string[] } = {}) => {
+  // model: answer with this one ("Try with another model"), which then answers the rest of the conversation
+  const ask = async (question: string, opts: { fresh?: boolean; regenerate?: boolean; images?: string[]; model?: string } = {}) => {
     if (!chatKey || !tab || busy) return;
     const key = chatKey;
+    if (opts.model) setPicks((s) => ({ ...s, [key]: opts.model! }));
     const forSelection = selectionId !== null;
     setChats((c) => ({
       ...c,
@@ -742,7 +745,7 @@ export default function App() {
           },
         },
         ac.signal,
-        answerFor(key),
+        answerFor(key, opts.model),
       );
       if (needsRetry) {
         // the stored page was deleted (e.g. "Re-index"): send it again, then retry once
@@ -1240,6 +1243,17 @@ export default function App() {
                 pageUrl={page.kind === 'ready' ? page.url : tab?.url}
                 onSettings={() => openSettings((m.errorProvider as ProviderId | undefined) ?? null)}
                 onOpenSettings={openSettings}
+                tryAnother={
+                  choices && !busy && m.done && !m.web && !m.error && m.id === lastAnswerId ? (
+                    <TryAnotherModel
+                      choices={choices}
+                      current={convModel?.option?.value ?? null}
+                      answeredWith={m.done.model}
+                      onPick={(value) => retry(m, true, value)}
+                      onSettings={openSettings}
+                    />
+                  ) : undefined
+                }
                 rerankTip={
                   rerankTipDue && m.id === lastAnswerId && !m.error && !m.web && searched(m.done?.context.strategy)
                     ? { onAdd: () => openSettings('jina'), onDismiss: dismissRerankTip }
