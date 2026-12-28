@@ -55,6 +55,7 @@ class Chunk:
     heading_path: str
     content: str
     token_count: int
+    meta: dict | None = None  # code chunks: path, lines, language, scope, defines
 
 
 @dataclass

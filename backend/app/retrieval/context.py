@@ -7,6 +7,7 @@
 """
 
 import asyncio
+import dataclasses
 import logging
 import re
 from dataclasses import dataclass
@@ -40,7 +41,20 @@ def _background(coro) -> None:
 
 
 TOP_K = 20
-_TOKEN = re.compile(r"[a-z0-9]+")
+_TOKEN = re.compile(r"[A-Za-z0-9]+")
+_CAMEL = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+")
+
+
+def search_tokens(text: str) -> list[str]:
+    """Words for keyword search, code-aware: `getUserById` also gives get, user, by, id (and `get_user_by_id`
+    splits at the underscores), so "get user by id" finds it. Prose is unchanged: a plain word is one token."""
+    out: list[str] = []
+    for w in _TOKEN.findall(text):
+        parts = _CAMEL.findall(w)
+        out.extend(p.lower() for p in parts)
+        if len(parts) > 1:
+            out.append(w.lower())  # the whole identifier too: an exact name scores highest
+    return out
 
 
 @dataclass
@@ -71,19 +85,14 @@ def bm25_rank(chunks: list[ChunkRecord], question: str, k: int = TOP_K) -> list[
     def tok(t: str) -> list[str]:
         # No stop-word removal: tried in week 3 and it LOWERED Hit@5 0.96 → 0.89 on the eval set
         # (it dropped words like "can"/"be" that matter in questions such as "Can it be replicated?").
-        return _TOKEN.findall(t.lower())
+        return search_tokens(t)
 
     if not chunks:
         return []
     bm25 = BM25Okapi([tok(f"{c.heading_path} {c.content}") for c in chunks])
     scores = bm25.get_scores(tok(question))
     order = sorted(range(len(chunks)), key=lambda i: scores[i], reverse=True)[:k]
-    return [
-        ChunkRecord(
-            chunks[i].chunk_no, chunks[i].heading_path, chunks[i].content, chunks[i].token_count, float(scores[i])
-        )
-        for i in order
-    ]
+    return [dataclasses.replace(chunks[i], score=float(scores[i])) for i in order]
 
 
 def rrf_merge(*rankings: list[ChunkRecord], k: int = 60) -> list[ChunkRecord]:

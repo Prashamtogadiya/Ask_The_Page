@@ -50,6 +50,7 @@ class ChunkRecord:
     content: str
     token_count: int
     score: float | None = None  # cosine similarity when it came from vector search
+    meta: dict | None = None  # code chunks: path, start_line, end_line, language, scope, defines
 
 
 class Repository(Protocol):
@@ -76,6 +77,17 @@ class Repository(Protocol):
     async def renew_lease(self, name: str, holder: str, ttl_s: float) -> bool: ...
     async def release_lease(self, name: str, holder: str) -> None: ...
     async def count_request(self, key: str, limit: int) -> tuple[bool, float]: ...
+    # repositories (§25.2): all scoped to the current owner
+    async def create_repo(self, host: str, path: str, ref: str, commit: str, files: list) -> str: ...
+    async def get_repo(self, repo_id: str) -> dict | None: ...
+    async def find_repo(self, host: str, path: str, commit: str) -> dict | None: ...
+    async def latest_ready_repo(self, host: str, path: str, exclude_id: str) -> dict | None: ...
+    async def repo_files(self, repo_id: str) -> list[dict]: ...
+    async def read_repo_file(self, repo_id: str, path: str) -> dict | None: ...
+    async def finish_repo(self, repo_id: str, status: str, page_id: str | None, stats: dict) -> None: ...
+    async def insert_symbols(self, repo_id: str, symbols: list) -> None: ...
+    async def find_symbols(self, repo_id: str, name: str, limit: int = 10) -> list[dict]: ...
+    async def chunk_vectors(self, page_id: str) -> dict[str, list[float]]: ...
 
 
 # Everything except `markdown` (up to ~1 MB): pages are read several times per question.
@@ -106,6 +118,12 @@ def _page(row: dict) -> PageRecord:
 _OWNED = "EXISTS (SELECT 1 FROM pages WHERE pages.id = chunks.page_id AND pages.owner_id = %s)"
 
 
+def _floats(v) -> list[float]:
+    if hasattr(v, "to_list"):
+        return [float(x) for x in v.to_list()]
+    return [float(x) for x in np.asarray(v).tolist()]
+
+
 def _vec(v: list[float]) -> np.ndarray:
     return np.asarray(v, dtype=np.float32)
 
@@ -116,6 +134,20 @@ def _valid_uuid(s: str) -> bool:
         return True
     except ValueError:
         return False
+
+
+def _repo_row(row: dict) -> dict:
+    return {
+        "id": str(row["id"]),
+        "owner_id": row["owner_id"],
+        "host": row["host"],
+        "path": row["path"],
+        "ref": row["ref"],
+        "commit_sha": row["commit_sha"],
+        "page_id": str(row["page_id"]) if row["page_id"] else None,
+        "status": row["status"],
+        "stats": row["stats"] or {},
+    }
 
 
 class PgRepository:
@@ -175,8 +207,8 @@ class PgRepository:
                 return _page(existing)
             async with conn.cursor() as cur:
                 await cur.executemany(
-                    """INSERT INTO chunks (page_id, chunk_no, heading_path, content, token_count, embedding)
-                       VALUES (%s,%s,%s,%s,%s,%s)""",
+                    """INSERT INTO chunks (page_id, chunk_no, heading_path, content, token_count, embedding, meta)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s)""",
                     [
                         (
                             row["id"],
@@ -185,6 +217,7 @@ class PgRepository:
                             c.content,
                             c.token_count,
                             _vec(vectors[i]) if vectors and vectors[i] is not None else None,
+                            Jsonb(c.meta) if c.meta else None,
                         )
                         for i, c in enumerate(chunks)
                     ],
@@ -195,7 +228,7 @@ class PgRepository:
         async with get_pool().connection() as conn:
             rows = await (
                 await conn.execute(
-                    "SELECT chunk_no, heading_path, content, token_count FROM chunks "
+                    "SELECT chunk_no, heading_path, content, token_count, meta FROM chunks "
                     f"WHERE page_id = %s AND {_OWNED} ORDER BY chunk_no",
                     (page_id, current_owner()),
                 )
@@ -206,7 +239,7 @@ class PgRepository:
         async with get_pool().connection() as conn:
             row = await (
                 await conn.execute(
-                    "SELECT chunk_no, heading_path, content, token_count FROM chunks "
+                    "SELECT chunk_no, heading_path, content, token_count, meta FROM chunks "
                     f"WHERE page_id = %s AND {_OWNED} ORDER BY chunk_no LIMIT 1",
                     (page_id, current_owner()),
                 )
@@ -217,7 +250,7 @@ class PgRepository:
         async with get_pool().connection() as conn:
             rows = await (
                 await conn.execute(
-                    """SELECT chunk_no, heading_path, content, token_count,
+                    """SELECT chunk_no, heading_path, content, token_count, meta,
                               1 - (embedding <=> %(q)s) AS score
                        FROM chunks
                        WHERE page_id = %(p)s AND embedding IS NOT NULL AND NOT flagged
@@ -387,8 +420,139 @@ class PgRepository:
                 if table == "checkpoints":
                     threads = cur.rowcount
             await conn.execute("DELETE FROM free_usage WHERE subject IN (%s, %s)", (f"q:{owner}", f"p:{owner}"))
+            await conn.execute("DELETE FROM repos WHERE owner_id = %s", (owner,))  # also ones that never got a page
             await conn.execute("DELETE FROM users WHERE id = %s", (owner,))
         return {"pages": len(pages), "checkpoints": threads}
+
+    # ---------------------------------------------------------------- repositories (§25.2)
+    async def create_repo(self, host, path, ref, commit, files):
+        import hashlib
+
+        async with get_pool().connection() as conn, conn.transaction():
+            row = await (
+                await conn.execute(
+                    "INSERT INTO repos (owner_id, host, path, ref, commit_sha) VALUES (%s,%s,%s,%s,%s) RETURNING id",
+                    (current_owner(), host, path, ref, commit),
+                )
+            ).fetchone()
+            async with conn.cursor() as cur:
+                await cur.executemany(
+                    "INSERT INTO repo_files (repo_id, path, kind, language, blob_hash, content, lines) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                    [
+                        (
+                            row["id"],
+                            f.path,
+                            f.kind,
+                            f.language,
+                            hashlib.sha256(f.text.encode()).hexdigest(),
+                            f.text,
+                            f.text.count("\n") + 1,
+                        )
+                        for f in files
+                    ],
+                )
+        return str(row["id"])
+
+    async def get_repo(self, repo_id):
+        if not _valid_uuid(repo_id):
+            return None
+        async with get_pool().connection() as conn:
+            row = await (
+                await conn.execute("SELECT * FROM repos WHERE id = %s AND owner_id = %s", (repo_id, current_owner()))
+            ).fetchone()
+        return _repo_row(row) if row else None
+
+    async def find_repo(self, host, path, commit):
+        async with get_pool().connection() as conn:
+            row = await (
+                await conn.execute(
+                    "SELECT * FROM repos WHERE owner_id = %s AND host = %s AND path = %s AND commit_sha = %s "
+                    "AND status IN ('indexing', 'ready') ORDER BY created_at DESC LIMIT 1",
+                    (current_owner(), host, path, commit),
+                )
+            ).fetchone()
+        return _repo_row(row) if row else None
+
+    async def latest_ready_repo(self, host, path, exclude_id):
+        async with get_pool().connection() as conn:
+            row = await (
+                await conn.execute(
+                    "SELECT * FROM repos WHERE owner_id = %s AND host = %s AND path = %s AND status = 'ready' "
+                    "AND id <> %s ORDER BY created_at DESC LIMIT 1",
+                    (current_owner(), host, path, exclude_id),
+                )
+            ).fetchone()
+        return _repo_row(row) if row else None
+
+    async def repo_files(self, repo_id):
+        async with get_pool().connection() as conn:
+            rows = await (
+                await conn.execute(
+                    "SELECT f.path, f.kind, f.language, f.blob_hash, f.content, f.lines FROM repo_files f "
+                    "JOIN repos r ON r.id = f.repo_id WHERE f.repo_id = %s AND r.owner_id = %s ORDER BY f.path",
+                    (repo_id, current_owner()),
+                )
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    async def read_repo_file(self, repo_id, path):
+        async with get_pool().connection() as conn:
+            row = await (
+                await conn.execute(
+                    "SELECT f.path, f.kind, f.language, f.content, f.lines FROM repo_files f "
+                    "JOIN repos r ON r.id = f.repo_id WHERE f.repo_id = %s AND r.owner_id = %s AND f.path = %s",
+                    (repo_id, current_owner(), path),
+                )
+            ).fetchone()
+        return dict(row) if row else None
+
+    async def finish_repo(self, repo_id, status, page_id, stats):
+        async with get_pool().connection() as conn:
+            await conn.execute(
+                "UPDATE repos SET status = %s, page_id = %s, stats = %s, updated_at = now() "
+                "WHERE id = %s AND owner_id = %s",
+                (status, page_id, Jsonb(stats), repo_id, current_owner()),
+            )
+
+    async def insert_symbols(self, repo_id, symbols):
+        async with get_pool().connection() as conn, conn.cursor() as cur:
+            await cur.executemany(
+                "INSERT INTO symbols (repo_id, name, qualified, kind, path, start_line, end_line, signature) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+                [
+                    (repo_id, s.name, s.qualified, s.kind, s.path, s.start_line, s.end_line, s.signature)
+                    for s in symbols
+                ],
+            )
+
+    async def find_symbols(self, repo_id, name, limit=10):
+        async with get_pool().connection() as conn:
+            rows = await (
+                await conn.execute(
+                    """SELECT s.name, s.qualified, s.kind, s.path, s.start_line, s.end_line, s.signature
+                       FROM symbols s JOIN repos r ON r.id = s.repo_id
+                       WHERE s.repo_id = %s AND r.owner_id = %s
+                         AND (lower(s.name) = lower(%s) OR lower(s.qualified) = lower(%s))
+                       ORDER BY length(s.qualified), s.path LIMIT %s""",
+                    (repo_id, current_owner(), name, name, limit),
+                )
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    async def chunk_vectors(self, page_id):
+        """Embeddings of a page's chunks by their vector key (code chunks: the embedded text without line
+        numbers), so a new commit reuses them for unchanged code."""
+        async with get_pool().connection() as conn:
+            rows = await (
+                await conn.execute(
+                    "SELECT meta->>'vkey' AS vkey, embedding FROM chunks WHERE page_id = %s AND embedding IS NOT NULL "
+                    f"AND meta ? 'vkey' AND {_OWNED}",
+                    (page_id, current_owner()),
+                )
+            ).fetchall()
+        # pgvector hands back its own Vector type (or a numpy array): plain floats either way
+        return {r["vkey"]: _floats(r["embedding"]) for r in rows}
 
 
 class InMemoryRepository:
@@ -423,7 +587,10 @@ class InMemoryRepository:
     async def all_chunks(self, page_id):
         if not self._mine(page_id):
             return []
-        return [ChunkRecord(c.chunk_no, c.heading_path, c.content, c.token_count) for c, _ in self.chunks[page_id]]
+        return [
+            ChunkRecord(c.chunk_no, c.heading_path, c.content, c.token_count, None, c.meta)
+            for c, _ in self.chunks[page_id]
+        ]
 
     async def first_chunk(self, page_id):
         chunks = await self.all_chunks(page_id)
@@ -438,7 +605,7 @@ class InMemoryRepository:
         if not self._mine(page_id):
             return []
         scored = [
-            ChunkRecord(c.chunk_no, c.heading_path, c.content, c.token_count, cos(query_vec, v))
+            ChunkRecord(c.chunk_no, c.heading_path, c.content, c.token_count, cos(query_vec, v), c.meta)
             for c, v in self.chunks[page_id]
             if v is not None
         ]
@@ -526,6 +693,93 @@ class InMemoryRepository:
         self.free = {k: v for k, v in self.free.items() if k[1] not in (f"q:{owner}", f"p:{owner}")}
         getattr(self, "users", {}).pop(owner, None)
         return {"pages": len(mine), "checkpoints": 0}
+
+    # ---------------------------------------------------------------- repositories
+    def _repos(self) -> dict:
+        self.repos = getattr(self, "repos", {})
+        return self.repos
+
+    async def create_repo(self, host, path, ref, commit, files):
+        import hashlib
+
+        rid = str(uuid.uuid4())
+        self._repos()[rid] = {
+            "id": rid, "owner_id": current_owner(), "host": host, "path": path, "ref": ref, "commit_sha": commit,
+            "page_id": None, "status": "indexing", "stats": {}, "created": time.monotonic(),
+            "files": {
+                f.path: {
+                    "path": f.path, "kind": f.kind, "language": f.language,
+                    "blob_hash": hashlib.sha256(f.text.encode()).hexdigest(), "content": f.text,
+                    "lines": f.text.count("\n") + 1,
+                }
+                for f in files
+            },
+            "symbols": [],
+        }  # fmt: skip
+        return rid
+
+    def _mine_repo(self, repo_id):
+        r = self._repos().get(repo_id)
+        if r is None or r["owner_id"] != current_owner():
+            return None
+        if r["page_id"] and r["page_id"] not in self.pages:  # its page was forgotten: the snapshot went with it
+            return None
+        return r
+
+    async def get_repo(self, repo_id):
+        r = self._mine_repo(repo_id)
+        return {k: v for k, v in r.items() if k not in ("files", "symbols", "created")} if r else None
+
+    async def find_repo(self, host, path, commit):
+        for r in sorted(self._repos().values(), key=lambda r: -r["created"]):
+            if (r["host"], r["path"], r["commit_sha"]) == (host, path, commit) and r["status"] in ("indexing", "ready"):
+                if self._mine_repo(r["id"]):
+                    return await self.get_repo(r["id"])
+        return None
+
+    async def latest_ready_repo(self, host, path, exclude_id):
+        for r in sorted(self._repos().values(), key=lambda r: -r["created"]):
+            if (r["host"], r["path"]) == (host, path) and r["status"] == "ready" and r["id"] != exclude_id:
+                if self._mine_repo(r["id"]):
+                    return await self.get_repo(r["id"])
+        return None
+
+    async def repo_files(self, repo_id):
+        r = self._mine_repo(repo_id)
+        return [dict(f) for _, f in sorted(r["files"].items())] if r else []
+
+    async def read_repo_file(self, repo_id, path):
+        r = self._mine_repo(repo_id)
+        f = r["files"].get(path) if r else None
+        return {k: f[k] for k in ("path", "kind", "language", "content", "lines")} if f else None
+
+    async def finish_repo(self, repo_id, status, page_id, stats):
+        r = self._mine_repo(repo_id)
+        if r:
+            r.update(status=status, page_id=page_id, stats=stats)
+
+    async def insert_symbols(self, repo_id, symbols):
+        r = self._mine_repo(repo_id)
+        if r:
+            r["symbols"].extend(symbols)
+
+    async def find_symbols(self, repo_id, name, limit=10):
+        r = self._mine_repo(repo_id)
+        if not r:
+            return []
+        n = name.lower()
+        hits = [s for s in r["symbols"] if s.name.lower() == n or s.qualified.lower() == n]
+        hits.sort(key=lambda s: (len(s.qualified), s.path))
+        return [
+            {"name": s.name, "qualified": s.qualified, "kind": s.kind, "path": s.path, "start_line": s.start_line,
+             "end_line": s.end_line, "signature": s.signature}
+            for s in hits[:limit]
+        ]  # fmt: skip
+
+    async def chunk_vectors(self, page_id):
+        if not self._mine(page_id):
+            return {}
+        return {c.meta["vkey"]: v for c, v in self.chunks[page_id] if v is not None and c.meta and "vkey" in c.meta}
 
 
 _repo: Repository | None = None

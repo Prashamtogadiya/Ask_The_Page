@@ -5,6 +5,7 @@ comparing two separately computed vectors — at the cost of one API call per qu
 Verified in week 0: POST https://api.jina.ai/v1/rerank → results[{index, relevance_score}].
 """
 
+import dataclasses
 import logging
 
 import httpx
@@ -60,13 +61,4 @@ async def rerank(
             raise
         log.warning("rerank failed (%s); keeping retrieval order", e)
         return chunks
-    return [
-        ChunkRecord(
-            chunks[x["index"]].chunk_no,
-            chunks[x["index"]].heading_path,
-            chunks[x["index"]].content,
-            chunks[x["index"]].token_count,
-            float(x["relevance_score"]),
-        )
-        for x in results
-    ]
+    return [dataclasses.replace(chunks[x["index"]], score=float(x["relevance_score"])) for x in results]
