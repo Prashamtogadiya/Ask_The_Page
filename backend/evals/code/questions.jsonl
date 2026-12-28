@@ -1,0 +1,20 @@
+{"id": "c01", "q": "How does the backend decide that a provider is down and stop sending it calls?", "path": "backend/app/resilience.py", "symbol": "CircuitBreaker.failure"}
+{"id": "c02", "q": "What wraps each provider call with the outage breaker and the concurrency limit?", "path": "backend/app/resilience.py", "symbol": "guarded"}
+{"id": "c03", "q": "How long does a retry wait, and why is the wait randomized?", "path": "backend/app/resilience.py", "symbol": "backoff"}
+{"id": "c04", "q": "How does a worker take the next queued job without two workers taking the same one?", "path": "backend/app/jobs.py", "symbol": "PgJobStore.claim"}
+{"id": "c05", "q": "What happens when a background job fails: is it retried or marked as failed?", "path": "backend/app/jobs.py", "symbol": "Worker.run_one"}
+{"id": "c06", "q": "After a restart, how does a job that needs the user's own keys get them back?", "path": "backend/app/jobs.py", "symbol": "reattach_keys"}
+{"id": "c07", "q": "How is a cancel request delivered to a job that is already running?", "path": "backend/app/jobs.py", "symbol": "Worker._heartbeat"}
+{"id": "c08", "q": "Which archive member paths are refused as unsafe, like absolute paths or parent folders?", "path": "backend/app/code/archive.py", "symbol": "_safe_path"}
+{"id": "c09", "q": "When is the top folder of a downloaded archive removed from file paths?", "path": "backend/app/code/archive.py", "symbol": "_strip_top_folder"}
+{"id": "c10", "q": "How are passwords, API keys and private keys hidden before code is indexed?", "path": "backend/app/code/secrets.py", "symbol": "redact"}
+{"id": "c11", "q": "How is a user's free daily question counted, and what if everyone's pool is used up?", "path": "backend/app/free.py", "symbol": "take_free_question"}
+{"id": "c12", "q": "How does sign-in check that a Google token was made for our own app and for this sign-in?", "path": "backend/app/auth.py", "symbol": "user_from_google"}
+{"id": "c13", "q": "How is a session token checked, and what happens when it has expired?", "path": "backend/app/auth.py", "symbol": "verify_session"}
+{"id": "c14", "q": "How are the provider key and model headers read from a request?", "path": "backend/app/credentials.py", "symbol": "parse_headers"}
+{"id": "c15", "q": "What makes the backend refuse to start with a broken configuration?", "path": "backend/app/hardening.py", "symbol": "check_settings"}
+{"id": "c16", "q": "How is a syntax node that is too big for one chunk split into smaller pieces?", "path": "backend/app/code/chunker.py", "symbol": "_split"}
+{"id": "c17", "q": "How does keyword search split camelCase and snake_case names into words?", "path": "backend/app/retrieval/context.py", "symbol": "search_tokens"}
+{"id": "c18", "q": "How are the keyword and vector rankings combined into one list?", "path": "backend/app/retrieval/context.py", "symbol": "rrf_merge"}
+{"id": "c19", "q": "How does a provider SDK error get turned into a rate limit, a bad key or an outage?", "path": "backend/app/agent/providers.py", "symbol": "classify"}
+{"id": "c20", "q": "How is one answer per conversation guaranteed across several backend instances?", "path": "backend/app/repository.py", "symbol": "PgRepository.acquire_lease"}
