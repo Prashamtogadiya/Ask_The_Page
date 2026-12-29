@@ -484,7 +484,7 @@ export default function App() {
       );
       progress('Uploading…');
       const up = await uploadRepo(target.host, target.path, ref || target.ref, bytes);
-      let result: Record<string, unknown> = { page_id: up.page_id };
+      let result: Record<string, unknown> = { page_id: up.page_id, files: up.files, embedded: up.embedded };
       if (!up.page_id && up.job_id) {
         repoAbort.current = { ac, jobId: up.job_id };
         for (;;) {

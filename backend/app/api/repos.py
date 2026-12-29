@@ -59,8 +59,9 @@ async def upload_repo(
     repo_store = get_repository()
     existing = await repo_store.find_repo(host, path, commit)
     if existing and existing["status"] == "ready" and existing.get("page_id"):
+        stats = existing.get("stats") or {}  # the panel shows how much code there is, also when it was indexed before
         return {"repo_id": existing["id"], "status": "ready", "page_id": existing["page_id"], "commit": commit,
-                "cached": True}  # fmt: skip
+                "files": stats.get("files"), "embedded": stats.get("embedded"), "cached": True}  # fmt: skip
     if existing:  # being indexed right now: the same job (idempotency key)
         job = await enqueue("repo.index", {"repo_id": existing["id"]}, idempotency_key=f"repo:{existing['id']}")
         return {"repo_id": existing["id"], "status": job.status, "job_id": job.id, "commit": commit, "cached": True}

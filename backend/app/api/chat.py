@@ -156,6 +156,7 @@ async def _run_graph(
     t0 = time.perf_counter()
     graph = get_graph()
     ttft: float | None = None
+    wrote: str | None = None  # the node whose words were sent last: another one starts a new paragraph
     this_run: dict = {}  # updates from THIS run only (citations/warnings of earlier runs aren't repeated)
     try:
         async for part in graph.astream(
@@ -168,6 +169,10 @@ async def _run_graph(
                 if text and STREAM_TAG in (meta.get("tags") or []):  # answers only, never helper models
                     if ttft is None:
                         ttft = time.perf_counter() - t0
+                    node = meta.get("langgraph_node")
+                    if wrote and node != wrote:  # "This page doesn't say." and then the answer from the web
+                        yield ServerSentEvent(event="token", data={"text": "\n\n"})
+                    wrote = node
                     yield ServerSentEvent(event="token", data={"text": text})
             elif kind == "custom":
                 if data.get("type") == "status":
@@ -181,8 +186,12 @@ async def _run_graph(
                         },
                     )
                 elif data.get("type") == "text":
+                    if wrote and wrote != "text":
+                        yield ServerSentEvent(event="token", data={"text": "\n\n"})
+                    wrote = "text"
                     yield ServerSentEvent(event="token", data={"text": data["text"]})
                 elif data.get("type") == "answer_reset":
+                    wrote = None
                     yield ServerSentEvent(event="answer_reset", data={"reason": "unsupported_first_answer"})
             elif kind == "updates":
                 for node, update in data.items():

@@ -108,7 +108,8 @@ def test_the_same_commit_twice_is_the_same_snapshot(client, auth, store):
     first, result = index(client, auth, store)
     again = upload(client, auth, tar_gz(REPO, SHA1)).json()
     assert again == {"repo_id": first["repo_id"], "status": "ready", "page_id": result["page_id"], "commit": SHA1,
-                     "cached": True}  # fmt: skip
+                     "files": result["files"], "embedded": result["embedded"], "cached": True}  # fmt: skip
+    assert again["files"] > 0  # the panel said "0 files" for a repository indexed before
     assert len(store.jobs) == 1
 
 

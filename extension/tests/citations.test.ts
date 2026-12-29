@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { linkCitations } from '@/entrypoints/sidepanel/components';
+import { linkCitations, tidyPartial } from '@/entrypoints/sidepanel/components';
 
 describe('linkCitations', () => {
   it('links page and web citations in every form the models emit', () => {
@@ -18,5 +18,27 @@ describe('linkCitations', () => {
 
   it('leaves ordinary brackets alone', () => {
     expect(linkCitations('Use [square brackets] and [x1] or [cw].')).toBe('Use [square brackets] and [x1] or [cw].');
+  });
+});
+
+describe('tidyPartial (an answer still being written)', () => {
+  it('holds a source marker back until it is whole', () => {
+    for (const end of ['[', ' [', ' [ c', ' [ c7', ' [c7, c', ' 【', ' 【c3†L1', ' \\[c3']) expect(tidyPartial(`It leaves at 22:40${end}`)).toBe('It leaves at 22:40');
+    expect(tidyPartial('It leaves at 22:40 [ c7 ].')).toBe('It leaves at 22:40 [ c7 ].');
+  });
+
+  it('closes bold and code that have only begun, and hides marks with nothing after them yet', () => {
+    expect(tidyPartial('The path floods on the **last str')).toBe('The path floods on the **last str**');
+    expect(tidyPartial('The path floods on the **')).toBe('The path floods on the');
+    expect(tidyPartial('The path floods on the *')).toBe('The path floods on the ');
+    expect(tidyPartial('The `rrf_me')).toBe('The `rrf_me`');
+    expect(tidyPartial('The **`rrf')).toBe('The **`rrf`**');
+    expect(tidyPartial('A **bold** word and `code`.')).toBe('A **bold** word and `code`.');
+  });
+
+  it('leaves code blocks, links and ordinary brackets alone', () => {
+    expect(tidyPartial('```py\nx = a ** 2')).toBe('```py\nx = a ** 2');
+    expect(tidyPartial('See [the docs](https://x.y)')).toBe('See [the docs](https://x.y)');
+    expect(tidyPartial('Use [square')).toBe('Use [square');
   });
 });

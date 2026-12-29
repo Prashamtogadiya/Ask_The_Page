@@ -127,6 +127,17 @@ def test_page_doesnt_say_then_approved_search(client, auth, fake_llm, web):
     assert [m.content for m in msgs][-1] == "Version 0.8.0 came out in 2025 ."
 
 
+def test_an_automatic_search_starts_its_own_paragraph(client, auth, fake_llm, web):
+    """It read "This page doesn't say.Version 0.8.0 came out …": two answers run together."""
+    fake_llm.answers = ["This page doesn't say.", "Version 0.8.0 came out in 2025 [w1]."]
+    pid = page(client, auth)
+    body = {"page_id": pid, "question": "When was pgvector 0.8 released?", "ask_before_web": False}
+    ev = parse_sse(client.post("/v1/chat", json=body, headers=auth).text)
+    assert web and "approval_required" not in names(ev)
+    text = "".join(d["text"] for n, d in ev if n == "token")
+    assert text == "This page doesn't say.\n\nVersion 0.8.0 came out in 2025 [w1]."
+
+
 def test_rejected_search_ends_quietly(client, auth, fake_llm, web):
     fake_llm.answer = "This page doesn't say."
     pid = page(client, auth)

@@ -655,6 +655,21 @@ export function linkCitations(text: string): string {
     );
 }
 
+/** An answer that is still being written ends anywhere: "… at 22:40 [ c7", "the **last str". What isn't finished yet
+ *  is held back (a source marker) or closed (bold, code), so no raw symbols flash up. Finished answers never come here. */
+export function tidyPartial(text: string): string {
+  let t = text.replace(INVISIBLE, '').replace(/\s*\\?[[\u3010\uff3b]\s*(?:[cw](?:\d[^\]\u3011\uff3d\n]{0,40})?)?$/i, '');
+  if ((t.match(/^\s*```/gm)?.length ?? 0) % 2) return t; // inside a code block: everything is literal
+  const start = t.lastIndexOf('\n\n') + 1; // bold and code never reach across paragraphs
+  for (const mark of ['`', '**']) {
+    const last = t.slice(start);
+    if ((last.split(mark).length - 1) % 2 === 0) continue;
+    const open = t.lastIndexOf(mark);
+    t = t.slice(open + mark.length).trim() ? t.trimEnd() + mark : t.slice(0, open).trimEnd();
+  }
+  return t.replace(/(^|[^*])\*$/, '$1'); // half of a "**"
+}
+
 function plainAnswer(text: string): string {
   return text.replace(INVISIBLE, '').replace(CITE, '').replace(/[ \t]+\n/g, '\n').trim();
 }
@@ -1116,7 +1131,7 @@ export function AssistantMessage(props: {
               ),
             }}
           >
-            {linkCitations(msg.text)}
+            {linkCitations(msg.streaming ? tidyPartial(msg.text) : msg.text)}
           </ReactMarkdown>
         </div>
       )}

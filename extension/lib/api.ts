@@ -342,6 +342,7 @@ export interface RepoUpload {
   status: string;
   commit: string;
   files?: number;
+  embedded?: number; // already indexed: how many of its pieces have embeddings
   skipped?: Record<string, number>;
   truncated?: boolean;
   secrets_redacted?: number;

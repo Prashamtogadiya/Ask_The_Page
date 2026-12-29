@@ -2,12 +2,13 @@
 the messages table and the graph, and their results join the excerpts with working citations."""
 
 import datetime as dt
+from types import SimpleNamespace
 
 import pytest
 
 import app.chat.lookup as lookup_module
 import app.graph.build as build_module
-from app.chat.lookup import Lookup, LookupPlan, parse_when
+from app.chat.lookup import DayMeant, Lookup, LookupPlan, days_meant, named_day, parse_when, plan_messages
 from app.graph.build import build_thread_graph
 from app.graph.memory_store import MemoryGraph
 from app.graph.store import set_graph_store
@@ -71,7 +72,7 @@ def test_one_persons_messages_on_a_day_bring_in_the_chunks_that_hold_them(client
     fake_llm.answer = "Amit said the budget draft is ready [c1]."
     done, events = _ask(client, auth, pid, "What did Amit say on Dec 21?")
     user = fake_llm[-1][-1].content
-    assert "Messages by Amit from 2026-12-21 to 2026-12-21: exactly 1 in the chat." in user
+    assert "Messages by Amit from 2026-12-21 (Monday) to 2026-12-21 (Monday): exactly 1 in the chat." in user
     assert "Amit: Budget draft is ready" in user  # the chunk holding it is in the excerpts
     assert dict(events)["citations"]  # cited like any excerpt
 
@@ -144,3 +145,61 @@ def test_counting_one_persons_messages_is_exact_even_past_the_excerpt_cap(client
     _ask(client, auth, pid, "How many messages did Amit send?")
     user = fake_llm[-1][-1].content
     assert "Messages by Amit: exactly 100 in the chat; the excerpts hold the first 40." in user
+
+
+@pytest.fixture
+def tuesday(monkeypatch):
+    """Today is Tuesday 2026-12-29."""
+
+    class Now(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 29, 10, 0, tzinfo=tz)
+
+    monkeypatch.setattr("app.chat.lookup.dt.datetime", Now)
+
+
+def _page(last="2026-12-27T19:41:00+00:00"):
+    return SimpleNamespace(metadata={"chat": {"participants": ["Meera"], "timezone": "UTC", "last": last}})
+
+
+@pytest.mark.parametrize(
+    ("question", "days"),
+    [
+        ("What did Meera say on Saturday?", [("Saturday", "2026-12-26", True)]),
+        ("what did we discuss last monday", [("Monday", "2026-12-28", True)]),
+        ("Anything on Tuesday?", [("Tuesday", "2026-12-29", True)]),  # today counts
+        ("What happened since Friday?", [("Friday", "2026-12-25", False)]),  # one end of a window
+        ("Did Friday or Saturday work?", [("Friday", "2026-12-25", True), ("Saturday", "2026-12-26", True)]),
+        ("Who is free next Saturday, and every Sunday?", []),  # not in the past
+        ("What about Mondays?", []),
+        ("What did Meera say on December 26?", []),
+    ],
+)
+def test_weekdays_become_dates_in_code_not_in_the_model(tuesday, question, days):
+    """The helper model took "Saturday" for Thursday 2026-12-24, and the answer was "nothing on a Saturday"."""
+    page = _page()
+    assert [(d.name, d.date.isoformat(), d.exact) for d in days_meant(question, page)] == days
+    system = plan_messages(question, page)[0].content
+    assert all(f"In this question {name} is {date}." in system for name, date, _ in days)
+
+
+def test_an_old_chat_counts_back_from_its_own_last_day(tuesday):
+    (day,) = days_meant("What did Meera say on Saturday?", _page(last="2024-05-16T10:00:00+00:00"))  # a Thursday
+    assert day.date == dt.date(2024, 5, 11)
+    assert days_meant("on Saturday", _page(last=None))[0].date == dt.date(2026, 12, 26)  # unknown: from today
+
+
+def test_a_day_asked_about_wins_over_the_models_date(client, auth, fake_llm, plan, monkeypatch):
+    pid = client.post("/v1/chats/ingest", json=CHAT, headers=auth).json()["page_id"]
+    monkeypatch.setattr(lookup_module, "days_meant", lambda q, p: [DayMeant("Monday", dt.date(2026, 12, 21), True)])
+    plan.lookups = [Lookup(tool="messages", sender="amit", since="2026-12-19", until="2026-12-19")]  # wrong day
+    _ask(client, auth, pid, "What did Amit say on Monday?")
+    user = fake_llm[-1][-1].content
+    assert "Monday in the question is 2026-12-21." in user
+    assert "Messages by Amit from 2026-12-21 (Monday) to 2026-12-21 (Monday): exactly 1 in the chat." in user
+
+
+def test_dates_are_named(tuesday):
+    assert named_day("2026-12-26") == "2026-12-26 (Saturday)" and named_day(dt.date(2026, 12, 29)).endswith("(Tuesday)")
+    assert named_day("2026-12-26T14:00") == "2026-12-26T14:00"  # a time stays as it is

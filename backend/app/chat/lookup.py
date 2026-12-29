@@ -18,6 +18,8 @@ counts and graph results become one "conversation records" excerpt. Everything s
 
 import datetime as dt
 import logging
+import re
+from dataclasses import dataclass
 from typing import Literal
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -64,7 +66,8 @@ Lookups (at most 3; none if the question is about the content and plain search w
 - topics / discussions: the subjects / main discussions. Use for "what were the main topics", "what do we talk about".
 - reply_pairs: who replies to whom. person_topics: what one person talks about.
 Dates: today is {today} ({weekday}) in the user's time zone; the chat runs from {first} to {last}. Turn "yesterday",
-"on Monday", "last week" into since/until dates. People in the chat: {people}."""
+"on Monday", "last week" into since/until dates.
+People in the chat: {people}.{days}"""
 
 
 def plan_messages(question: str, page: PageRecord) -> list:
@@ -77,8 +80,55 @@ def plan_messages(question: str, page: PageRecord) -> list:
         first=chat.get("first") or "unknown",
         last=chat.get("last") or "unknown",
         people=", ".join(chat.get("participants", [])[:40]),
+        days="".join(f"\nIn this question {d.name} is {d.date.isoformat()}." for d in days_meant(question, page)),
     )
     return [SystemMessage(system), HumanMessage(f"Question: {question}")]
+
+
+_DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+_DAY = re.compile(
+    r"\b(?:(since|after|before|until|till|from|by|next|every|each|coming)\s+)?(" + "|".join(_DAYS) + r")\b", re.I
+)
+
+
+@dataclass(frozen=True)
+class DayMeant:
+    name: str  # as in the question: "Saturday"
+    date: dt.date
+    exact: bool  # "on Saturday"; False: one end of a window ("since Saturday")
+
+
+def days_meant(question: str, page: PageRecord) -> list[DayMeant]:
+    """The dates of the weekdays a question names, worked out here: the helper model took "Saturday" for a Thursday.
+    The most recent one, counting back from today, or from the chat's last message when the chat ended over a week
+    ago. "Every Saturday" and "next Saturday" are no date in the past."""
+    chat = page.metadata.get("chat", {})
+    tz = zone(chat.get("timezone"))
+    anchor = dt.datetime.now(tz).date()
+    try:
+        last = dt.datetime.fromisoformat(chat.get("last") or "").astimezone(tz).date()
+        if (anchor - last).days > 7:
+            anchor = last
+    except ValueError:
+        pass
+    out: dict[str, DayMeant] = {}
+    for before, name in _DAY.findall(question):
+        before, name = before.lower(), name.capitalize()
+        if before in ("next", "every", "each", "coming") or name in out:
+            continue
+        back = (anchor.weekday() - _DAYS.index(name.lower())) % 7
+        out[name] = DayMeant(name, anchor - dt.timedelta(days=back), exact=not before)
+    return list(out.values())
+
+
+def named_day(day: dt.date | str) -> str:
+    """'2026-12-26 (Saturday)': models are unsure which weekday a date is, so it's spelled out. Anything that isn't
+    a plain date stays as it is."""
+    try:
+        d = day if isinstance(day, dt.date) else dt.date.fromisoformat(day.strip())
+    except ValueError:
+        return str(day)
+    return f"{d.isoformat()} ({d.strftime('%A')})"
 
 
 def parse_when(value: str | None, tz: dt.tzinfo, *, end: bool) -> dt.datetime | None:
@@ -140,8 +190,8 @@ class ChatRecords:
             total, rows = len(rows), rows[:MAX_MESSAGES]
             parts = [
                 f"by {who}" if who else "",
-                f"from {lk.since}" if lk.since else "",
-                f"to {lk.until}" if lk.until else "",
+                f"from {named_day(lk.since)}" if lk.since else "",
+                f"to {named_day(lk.until)}" if lk.until else "",
                 f"containing {lk.contains!r}" if lk.contains else "",
             ]
             what = " ".join(x for x in parts if x) or "(all)"
@@ -249,10 +299,15 @@ async def plan_lookups(question: str, page: PageRecord) -> LookupPlan:
 async def look_up(question: str, page: PageRecord, known: list[ChunkRecord]) -> tuple[list[ChunkRecord], list[str]]:
     """→ (extra excerpts: the chunks holding the messages found, then the records; what was looked up)."""
     plan = await plan_lookups(question, page)
-    if not plan.lookups:
+    days = days_meant(question, page)
+    if not plan.lookups and not days:
         return [], []
     records = ChatRecords(page)
+    for d in days:  # the excerpts carry dates, not weekdays: say which date the question is about
+        records.lines.append(f"{d.name} in the question is {d.date.isoformat()}.")
     for lk in plan.lookups[:MAX_LOOKUPS]:
+        if lk.tool == "messages" and len(days) == 1 and days[0].exact:  # one day was asked about: that day, whole
+            lk = lk.model_copy(update={"since": days[0].date.isoformat(), "until": days[0].date.isoformat()})
         try:
             await records.run(lk)
         except Exception as e:  # one lookup failing never blocks the answer
