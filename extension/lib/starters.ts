@@ -19,11 +19,12 @@ export function headingsOf(markdown: string): string[] {
   return out;
 }
 
-export type StarterKind = 'page' | 'pdf' | 'video' | 'selection';
+export type StarterKind = 'page' | 'pdf' | 'video' | 'selection' | 'chat';
 
 export function starters(kind: StarterKind, headings: string[] = []): string[] {
   if (kind === 'selection') return ['Explain this simply', 'Summarize this', 'What are the key points?'];
   if (kind === 'video') return ['Summarize the video', 'What are the key moments?', 'Explain it simply'];
+  if (kind === 'chat') return ['What was decided?', 'Who sent the most messages?', 'Summarize the last day', 'What is still open?'];
   const base = kind === 'pdf' ? ['What is this document about?', 'Summarize the main findings'] : ['Summarize this page'];
   const fromHeadings = headings
     .filter((h) => h.length <= 28) // the question has to fit one line of the input

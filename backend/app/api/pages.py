@@ -87,7 +87,8 @@ def _out(p: PageRecord, cached: bool, embed_ms: int | None = None) -> IngestResp
         embed_model=p.embed_model,
         embedded_chunks=p.metadata.get("embedded_chunks"),
         keyword_only=bool(p.metadata.get("keyword_only")),
-        stale=p.metadata.get("chunker", 1) < CHUNKER_VERSION,
+        stale=p.source_type in ("html", "pdf", "youtube", "selection")
+        and p.metadata.get("chunker", 1) < CHUNKER_VERSION,
         embed_ms=embed_ms,
     )
 

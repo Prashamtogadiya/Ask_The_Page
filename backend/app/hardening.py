@@ -15,6 +15,7 @@ MB = 1024 * 1024
 BODY_LIMITS: list[tuple[str, int]] = [
     ("/v1/pdf/", 32 * MB),  # PDFs up to 30 MB (ingestion/pdf.py)
     ("/v1/repos/", 64 * MB),  # repository archives (Phase D)
+    ("/v1/chats/", 8 * MB),  # a conversation: up to 5,000 messages (before "/v1/chat", which it also starts with)
     ("/v1/chat", 16 * MB),  # up to 3 images of 3 MB, as base64
     ("/v1/pages/", 4 * MB),  # 400,000 characters of page text, UTF-8, with metadata
 ]

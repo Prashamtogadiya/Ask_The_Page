@@ -4,6 +4,8 @@
 import Defuddle from 'defuddle/full'; // "full" bundle: the core bundle has no Markdown conversion
 import { Readability } from '@mozilla/readability';
 import TurndownService from 'turndown';
+import { chatHint } from '@/lib/chat/readers';
+import type { ChatHint } from '@/lib/chat/types';
 
 export interface ExtractResult {
   url: string;
@@ -13,6 +15,7 @@ export interface ExtractResult {
   truncated: boolean;
   selection: string;
   metadata: { author?: string; published?: string; site?: string; language?: string; description?: string };
+  chat?: ChatHint | null; // the page looks like a conversation (lib/chat/readers.ts): the panel offers to read it as one
 }
 
 const MAX_CHARS = 300_000;
@@ -43,7 +46,17 @@ async function extractWhenStable(): Promise<ExtractResult> {
   return extractPage();
 }
 
+function chatHintHere(): ChatHint | null {
+  try {
+    return chatHint(document, location.href);
+  } catch (e) {
+    console.warn('[AskThePage] chat detection failed', e);
+    return null;
+  }
+}
+
 function extractPage(): ExtractResult {
+  const chat = chatHintHere();
   const selection = (window.getSelection()?.toString() ?? '').trim().slice(0, 20_000);
   let markdown = '';
   let method: ExtractResult['method'] = 'defuddle';
@@ -93,6 +106,7 @@ function extractPage(): ExtractResult {
     truncated,
     selection,
     metadata,
+    chat,
   };
 }
 

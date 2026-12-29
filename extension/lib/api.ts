@@ -1,6 +1,7 @@
 // Backend client. All backend calls happen from the side panel page (never from content
 // scripts, which run with the web page's origin and are blocked by CORS).
 
+import type { ChatCapture } from '@/lib/chat/types';
 import {
   type Catalog,
   type KeyCheck,
@@ -281,6 +282,20 @@ export const checkPage = (body: PageBody, reindex = false) =>
 /** embed=false → keyword-only indexing: free and instant, no embedding quota. */
 export const ingestPage = (body: PageBody, embed = true, reindex = false) =>
   postJson<IngestResult>('/v1/pages/ingest', { ...body, embed, reindex });
+
+/** A conversation the panel read (lib/chat): stored as a page of whole-message chunks, plus each message. Times
+ *  are shown in the user's time zone. */
+export const ingestChat = (c: ChatCapture, embed = true) =>
+  postJson<IngestResult>('/v1/chats/ingest', {
+    url: c.url,
+    title: c.title,
+    site: c.site,
+    messages: c.messages,
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    oldest_reached: c.oldest_reached,
+    truncated: c.truncated,
+    embed,
+  });
 
 /** Forget a page on the server: its text, chunks and vectors, and (with threadId) that conversation. */
 export async function deletePage(pageId: string, threadId?: string): Promise<void> {

@@ -1,0 +1,58 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>WhatsApp</title>
+    <style>
+      body { margin: 0; font-family: sans-serif; }
+      #main { display: flex; flex-direction: column; height: 100vh; }
+      #main header { padding: 8px; border-bottom: 1px solid #ccc; }
+      .pane { flex: 1; overflow-y: auto; }
+      [role="row"] { padding: 6px 10px; min-height: 40px; }
+    </style>
+  </head>
+  <body>
+    <!-- Shaped like WhatsApp Web's chat (data-id rows, data-pre-plain-text stamps). Like the real app, only the newest
+         messages are in the page; scrolling to the top loads 30 older ones, until the start of the chat. -->
+    <div id="main">
+      <header><span dir="auto" title="Family">Family</span></header>
+      <div class="pane"><div role="application" id="list"></div></div>
+    </div>
+    <script>
+      const PEOPLE = ['Riya Sharma', 'Amit', 'You'];
+      const TOTAL = 120;
+      const msg = (i) => {
+        const who = PEOPLE[i % 3];
+        const day = 1 + Math.floor(i / 10); // ten messages a day from 1 Dec
+        const time = `${9 + (i % 10)}:0${i % 6}`;
+        const row = document.createElement('div');
+        row.setAttribute('role', 'row');
+        row.innerHTML = `<div data-id="${who === 'You' ? 'true' : 'false'}_123@g.us_MSG${i}">
+          <div class="copyable-text" data-pre-plain-text="[${time}, ${String(day).padStart(2, '0')}/12/2026] ${who}: ">
+            <span class="selectable-text copyable-text"><span>Message number ${i} from ${who}</span></span>
+          </div></div>`;
+        return row;
+      };
+      const list = document.getElementById('list');
+      const pane = document.querySelector('.pane');
+      let first = TOTAL - 30; // the newest 30 are in the page
+      for (let i = first; i < TOTAL; i++) list.append(msg(i));
+      pane.scrollTop = pane.scrollHeight;
+      let loading = false;
+      pane.addEventListener('scroll', () => {
+        if (pane.scrollTop > 5 || loading || first === 0) return;
+        loading = true;
+        setTimeout(() => {
+          const from = Math.max(0, first - 30);
+          const before = pane.scrollHeight;
+          const frag = document.createDocumentFragment();
+          for (let i = from; i < first; i++) frag.append(msg(i));
+          list.prepend(frag);
+          first = from;
+          pane.scrollTop = pane.scrollHeight - before; // keep what's on screen in place, as chat apps do
+          loading = false;
+        }, 150);
+      });
+    </script>
+  </body>
+</html>

@@ -542,6 +542,7 @@ async def answer(state: AgentState, config: RunnableConfig) -> dict:
         question=state["question"],
         history=_memory(state),
         code=page.metadata if page.source_type == "repo" else None,
+        chat=page.metadata.get("chat") if page.source_type == "chat" else None,
     )
     choice, auto = _auto_choice(state, state.get("route") or "page_qa", state.get("ctx_tokens", 0))
     text, usage, model = await _stream_llm("answer", msgs, config, "answer", choice)

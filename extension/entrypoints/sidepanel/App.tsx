@@ -14,6 +14,7 @@ import {
   KEY_ERRORS,
   getToken,
   getUsage,
+  ingestChat,
   ingestPage,
   type IngestResult,
   resumeChat,
@@ -81,6 +82,9 @@ import {
 } from './components';
 import { type AttachedImage, Composer, type ComposerContext } from './composer';
 import { ModelPicker, TryAnotherModel } from './model-picker';
+import { ChatCard, type ChatRun, SITE_NAMES } from './chat-card';
+import { captureChatInTab, stopChatCapture } from '@/lib/chat/capture';
+import type { ChatHint, ChatSite } from '@/lib/chat/types';
 import { alternativeTo, answerChoices, answerHeader, conversationModel, shortModel } from '@/lib/models';
 import { canAnswer, SettingsView, SetupCard, UnlockCard, useProviders } from './settings';
 import { ConnectScreen } from './connect';
@@ -123,7 +127,11 @@ type PageState =
       video?: VideoInfo;
       headings: string[]; // the page's section headings, for contextual starter questions
       repo?: { host: string; path: string; commit: string; files: number; embedded: number }; // a repository's code
-    };
+      chat?: ChatHint; // a page that also reads as a conversation (a forum thread): offered as one
+      conversation?: { site: ChatSite; messages: number; people: number; oldestReached: boolean }; // a chat, read
+    }
+  // a chat app's conversation (Phase C): private, so nothing is read until the user asks (ChatCard)
+  | { kind: 'chat'; hint: ChatHint; url: string };
 
 
 let nextId = 1;
@@ -133,6 +141,7 @@ export default function App() {
   const [health, setHealth] = useState<Health | null>(null);
   // a repository's code (§25.2): the indexing run, and the code chat kept while browsing the same repository
   const [repoRun, setRepoRun] = useState<RepoRun | null>(null);
+  const [chatRun, setChatRun] = useState<ChatRun | null>(null);
   const repoAbort = useRef<{ ac: AbortController; jobId?: string } | null>(null);
   const stickyRepo = useRef<{ host: string; path: string; state: PageState & { kind: 'ready' } } | null>(null);
   const [mode, setMode] = useState<Mode | null>(null); // the backend: your own, or AskThePage Cloud
@@ -242,6 +251,7 @@ export default function App() {
     pdf: extra?.pdf,
     video: extra?.video,
     headings: extra?.headings ?? [],
+    chat: extra?.chat,
   });
 
   const handleError = (e: unknown, set: (s: PageState) => void) => {
@@ -305,6 +315,11 @@ export default function App() {
         set({ kind: 'loading', step: 'Reading the page…' });
         try {
           const ex = await extractFromTab(t.id);
+          // a chat app's conversation: private, so stop here and let the user decide (nothing was sent)
+          if (ex.chat && ex.chat.site !== 'generic') {
+            setChatRun(null);
+            return set({ kind: 'chat', hint: ex.chat, url: ex.url }), null;
+          }
           if (ex.markdown.trim()) {
             const body: PageBody = {
               url: ex.url,
@@ -314,7 +329,11 @@ export default function App() {
               source_type: 'html',
               metadata: { ...ex.metadata, method: ex.method, truncated: ex.truncated },
             };
-            read = { body, method: ex.method, extra: videoFallback ? { video: { fallback: videoFallback } } : undefined };
+            read = {
+              body,
+              method: ex.method,
+              extra: { ...(videoFallback ? { video: { fallback: videoFallback } } : {}), ...(ex.chat ? { chat: ex.chat } : {}) },
+            };
           }
         } catch (e) {
           // Chrome's PDF viewer can't be scripted and URLs needn't end in .pdf: ask the server what it is
@@ -364,6 +383,51 @@ export default function App() {
     } catch (e) {
       handleError(e, set);
     }
+  };
+
+  // ---------- a conversation (Phase C): read it, scrolling up for older messages
+  const readChat = async () => {
+    if (!tab) return;
+    const tabId = tab.id;
+    setChatRun({ busy: true, count: 0 });
+    try {
+      const res = await captureChatInTab(tabId, (count) => setChatRun((r) => (r?.busy ? { ...r, count } : r)));
+      if ('error' in res) return setChatRun(res.error === 'cancelled' ? null : { busy: false, count: 0, error: res.message });
+      if (!res.messages.length) return setChatRun({ busy: false, count: 0, error: 'No messages could be read here.' });
+      setChatRun({ busy: true, count: res.messages.length, capture: res, step: 'Sending it to your backend…' });
+      let out: IngestResult;
+      let keywordNote = false;
+      try {
+        out = await ingestChat(res);
+      } catch (e) {
+        // no embedding key, or today's quota used up: keyword search still answers (and says so)
+        if (!(e instanceof ApiError && (e.code === 'missing_key' || e.status === 429))) throw e;
+        out = await ingestChat(res, false);
+        keywordNote = true;
+      }
+      setChatRun({ busy: false, count: res.messages.length, capture: res });
+      const ready = readyState(out, res.url, res.title, 'chat');
+      if (ready.kind === 'ready') {
+        ready.keywordOnly ||= keywordNote;
+        ready.conversation = {
+          site: res.site,
+          messages: res.messages.length,
+          people: res.participants.length,
+          oldestReached: res.oldest_reached,
+        };
+      }
+      setPage(ready);
+    } catch (e) {
+      if (e instanceof NeedsPermissionError) setPage({ kind: 'needs_permission' });
+      setChatRun({ busy: false, count: 0, error: e instanceof Error ? e.message : String(e) });
+    }
+  };
+  const cancelChat = () => tab && void stopChatCapture(tab.id);
+  /** A page that also reads as a conversation (a forum thread): switch to reading it as one. */
+  const readAsChat = (hint: ChatHint) => {
+    if (page.kind !== 'ready') return;
+    setChatRun(null);
+    setPage({ kind: 'chat', hint, url: page.url });
   };
 
   // ---------- a repository's code (§25.2)
@@ -1059,7 +1123,7 @@ export default function App() {
   const suggestions = selectionId
     ? starters('selection')
     : page.kind === 'ready'
-      ? starters(page.pdf ? 'pdf' : page.video && !page.video.fallback ? 'video' : 'page', page.headings)
+      ? starters(page.conversation ? 'chat' : page.pdf ? 'pdf' : page.video && !page.video.fallback ? 'video' : 'page', page.headings)
       : starters('page');
 
   return (
@@ -1230,6 +1294,19 @@ export default function App() {
             onIndex={() => void askAboutCode()}
             onCancel={repoRun?.busy ? cancelRepo : undefined}
           />
+        )}
+        {!selection && page.kind === 'chat' && (
+          <ChatCard hint={page.hint} run={chatRun} onRead={() => void readChat()} onCancel={chatRun?.busy ? cancelChat : undefined} />
+        )}
+        {!selection && page.kind === 'ready' && page.chat && !page.repo && (
+          <Banner>
+            <span className="flex-1">
+              This page looks like a conversation ({page.chat.visible} messages). Read it as one to ask who said what.
+            </span>
+            <Button variant="outline" size="xs" onClick={() => page.chat && readAsChat(page.chat)}>
+              Read as a conversation
+            </Button>
+          </Banner>
         )}
         {!needsKeys && !selection && page.kind === 'needs_index' && (
           <IndexCard
@@ -1427,12 +1504,16 @@ function pageStatusText(page: PageState): string {
       return 'Local file: one setting needed';
     case 'needs_index':
       return 'Not sent yet: choose below';
+    case 'chat':
+      return 'A private conversation: not read yet';
     case 'error':
       return "Couldn't read this page";
     case 'ready':
       return page.repo
         ? `Code ready, ${page.repo.files.toLocaleString()} files`
-        : `Ready, ${page.nTokens.toLocaleString()} tokens`;
+        : page.conversation
+          ? `Chat ready, ${page.conversation.messages.toLocaleString()} messages`
+          : `Ready, ${page.nTokens.toLocaleString()} tokens`;
   }
 }
 
@@ -1450,9 +1531,21 @@ function PageStatus({ page }: { page: PageState }) {
       return <span>Local file: one setting needed</span>;
     case 'needs_index':
       return <span>Not sent yet: choose below</span>;
+    case 'chat':
+      return <span>{SITE_NAMES[page.hint.site]} · not read until you ask</span>;
     case 'error':
       return <span className="text-destructive">Couldn't read this page</span>;
     case 'ready': {
+      if (page.conversation) {
+        const c = page.conversation;
+        return (
+          <span>
+            <span className="font-medium text-success">{SITE_NAMES[c.site]}</span> · {c.messages.toLocaleString()} messages ·{' '}
+            {c.people} {c.people === 1 ? 'person' : 'people'}
+            {c.oldestReached ? '' : ' · newest only'} · {page.keywordOnly ? 'keyword search' : page.strategy === 'stuff' ? 'whole chat' : 'semantic search'}
+          </span>
+        );
+      }
       if (page.repo)
         return (
           <span>
@@ -1487,7 +1580,7 @@ function PageStatus({ page }: { page: PageState }) {
 type PdfInfo = { pages: number; pagesRead: number; pagesWithText: number; truncated: boolean };
 /** fallback: no transcript was available, so the page's own text (title, description) is used. */
 type VideoInfo = { durationS?: number; language?: string; generated?: boolean; fallback?: 'no_transcript' | 'blocked' };
-type PageExtra = { pdf?: PdfInfo; video?: VideoInfo; headings?: string[] };
+type PageExtra = { pdf?: PdfInfo; video?: VideoInfo; headings?: string[]; chat?: ChatHint };
 type PageRead = { body: PageBody; method: string; extra?: PageExtra };
 
 /** Transcript via the backend; the title comes from YouTube (oEmbed), the tab title can lag behind. */

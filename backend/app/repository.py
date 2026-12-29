@@ -66,6 +66,20 @@ class Repository(Protocol):
     async def add_usage(self, day: dt.date, model: str, texts: int, tokens: int) -> None: ...
     async def mark_exhausted(self, day: dt.date, model: str) -> None: ...
     async def delete_page(self, page_id: str) -> bool: ...
+    # chat threads (Phase C): each message of a conversation page, for exact questions
+    async def insert_chat_messages(self, page_id: str, messages: list) -> None: ...
+    async def chat_messages(
+        self,
+        page_id: str,
+        *,
+        senders: list[str] | None = None,
+        since: dt.datetime | None = None,
+        until: dt.datetime | None = None,
+        contains: str | None = None,
+        limit: int = 200,
+        newest: bool = False,
+    ) -> list[dict]: ...
+    async def chat_stats(self, page_id: str) -> list[dict]: ...
     async def get_cached_answer(self, key: str, max_age_days: int) -> dict | None: ...
     async def put_cached_answer(self, key: str, page_id: str, answer: dict) -> None: ...
     async def count_free_question(self, day: dt.date, subject: str, limit: int) -> bool: ...
@@ -274,6 +288,73 @@ class PgRepository:
                 )
             ).fetchone()
         return row is not None  # chunks and cached answers go with it (ON DELETE CASCADE)
+
+    # ---------------------------------------------------------------- chat threads (Phase C)
+    async def insert_chat_messages(self, page_id, messages):
+        rows = [
+            (
+                page_id, m.no, m.id, m.sender, m.sender.casefold(), m.from_me, m.time, m.time_text, m.text,
+                m.reply_sender, m.reply_text, m.mentions, m.attachments, m.chunk_no,
+            )
+            for m in messages
+        ]  # fmt: skip
+        async with get_pool().connection() as conn, conn.transaction():
+            if not await (
+                await conn.execute("SELECT 1 FROM pages WHERE id = %s AND owner_id = %s", (page_id, current_owner()))
+            ).fetchone():
+                raise PermissionError("not this user's page")
+            async with conn.cursor() as cur:
+                await cur.executemany(
+                    """INSERT INTO chat_messages (page_id, msg_no, msg_id, sender, sender_key, from_me, sent_at,
+                           time_text, body, reply_to_sender, reply_to_text, mentions, attachments, chunk_no)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    rows,
+                )
+
+    async def chat_messages(
+        self, page_id, *, senders=None, since=None, until=None, contains=None, limit=200, newest=False
+    ):
+        where = ["m.page_id = %(p)s", "pg.owner_id = %(o)s"]
+        args: dict = {"p": page_id, "o": current_owner(), "lim": max(1, min(limit, 2000))}
+        if senders:
+            where.append("m.sender_key = ANY(%(s)s)")
+            args["s"] = [x.casefold() for x in senders]
+        if since:
+            where.append("m.sent_at >= %(since)s")
+            args["since"] = since
+        if until:
+            where.append("m.sent_at < %(until)s")
+            args["until"] = until
+        if contains:
+            where.append("m.body ILIKE %(q)s")
+            args["q"] = "%" + contains.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        order = "DESC" if newest else "ASC"
+        async with get_pool().connection() as conn:
+            rows = await (
+                await conn.execute(
+                    f"""SELECT m.msg_no, m.msg_id, m.sender, m.from_me, m.sent_at, m.time_text, m.body,
+                               m.reply_to_sender, m.reply_to_text, m.mentions, m.attachments, m.chunk_no
+                          FROM chat_messages m JOIN pages pg ON pg.id = m.page_id
+                         WHERE {" AND ".join(where)}
+                         ORDER BY m.msg_no {order} LIMIT %(lim)s""",  # noqa: S608 (fixed fragments only)
+                    args,
+                )
+            ).fetchall()
+        return [_chat_row(r) for r in rows]
+
+    async def chat_stats(self, page_id):
+        async with get_pool().connection() as conn:
+            rows = await (
+                await conn.execute(
+                    """SELECT m.sender, count(*) AS messages, min(m.sent_at) AS first, max(m.sent_at) AS last,
+                              bool_or(m.from_me) AS from_me
+                         FROM chat_messages m JOIN pages pg ON pg.id = m.page_id
+                        WHERE m.page_id = %s AND pg.owner_id = %s
+                        GROUP BY m.sender ORDER BY messages DESC, min(m.msg_no)""",
+                    (page_id, current_owner()),
+                )
+            ).fetchall()
+        return [{**r, "first": _iso(r["first"]), "last": _iso(r["last"])} for r in rows]
 
     async def get_cached_answer(self, key: str, max_age_days: int) -> dict | None:
         async with get_pool().connection() as conn:
@@ -646,8 +727,61 @@ class InMemoryRepository:
         if not self._mine(page_id):
             return False
         self.chunks.pop(page_id, None)
+        self._chats().pop(page_id, None)
         self.cache = {k: v for k, v in getattr(self, "cache", {}).items() if v[0] != page_id}
         return self.pages.pop(page_id, None) is not None
+
+    # ---------------------------------------------------------------- chat threads (Phase C)
+    def _chats(self) -> dict[str, list]:
+        if not hasattr(self, "chat_rows"):
+            self.chat_rows: dict[str, list] = {}
+        return self.chat_rows
+
+    async def insert_chat_messages(self, page_id, messages):
+        if not self._mine(page_id):
+            raise PermissionError("not this user's page")
+        self._chats()[page_id] = [
+            {
+                "msg_no": m.no, "msg_id": m.id, "sender": m.sender, "from_me": m.from_me, "sent_at": m.time,
+                "time_text": m.time_text, "body": m.text, "reply_to_sender": m.reply_sender,
+                "reply_to_text": m.reply_text, "mentions": list(m.mentions), "attachments": list(m.attachments),
+                "chunk_no": m.chunk_no,
+            }
+            for m in messages
+        ]  # fmt: skip
+
+    async def chat_messages(
+        self, page_id, *, senders=None, since=None, until=None, contains=None, limit=200, newest=False
+    ):
+        if not self._mine(page_id):
+            return []
+        keys = {x.casefold() for x in senders} if senders else None
+        rows = [
+            r
+            for r in self._chats().get(page_id, [])
+            if (keys is None or r["sender"].casefold() in keys)
+            and (since is None or (r["sent_at"] is not None and r["sent_at"] >= since))
+            and (until is None or (r["sent_at"] is not None and r["sent_at"] < until))
+            and (not contains or contains.casefold() in r["body"].casefold())
+        ]
+        rows.sort(key=lambda r: r["msg_no"], reverse=newest)
+        return [_chat_row(r) for r in rows[: max(1, min(limit, 2000))]]
+
+    async def chat_stats(self, page_id):
+        if not self._mine(page_id):
+            return []
+        by: dict[str, dict] = {}
+        for r in self._chats().get(page_id, []):
+            s = by.setdefault(
+                r["sender"], {"sender": r["sender"], "messages": 0, "first": None, "last": None, "from_me": False}
+            )  # insertion order = who spoke first (the tie-break, as in SQL)
+            s["messages"] += 1
+            s["from_me"] = s["from_me"] or r["from_me"]
+            if r["sent_at"]:
+                s["first"] = min(x for x in (s["first"], r["sent_at"]) if x)
+                s["last"] = max(x for x in (s["last"], r["sent_at"]) if x)
+        out = sorted(by.values(), key=lambda s: -s["messages"])  # stable: ties keep who spoke first
+        return [{**s, "first": _iso(s["first"]), "last": _iso(s["last"])} for s in out]
 
     async def get_cached_answer(self, key, max_age_days):
         hit = getattr(self, "cache", {}).get(key)
@@ -841,3 +975,17 @@ def get_repository() -> Repository:
 def set_repository(r: Repository | None) -> None:
     global _repo
     _repo = r
+
+
+def _iso(t: dt.datetime | None) -> str | None:
+    return t.isoformat() if t else None
+
+
+def _chat_row(r: dict) -> dict:
+    """A chat message as the agent's tools see it (times as ISO text)."""
+    return {
+        **r,
+        "sent_at": _iso(r["sent_at"]),
+        "mentions": list(r["mentions"] or []),
+        "attachments": list(r["attachments"] or []),
+    }
