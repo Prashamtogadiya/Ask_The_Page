@@ -1,4 +1,9 @@
-# AskThePage
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg" />
+    <img src="docs/logo.svg" alt="AskThePage" width="380" />
+  </picture>
+</h1>
 
 **Ask questions about the web page you're reading, and get answers that cite the page.** A Chrome side
 panel backed by a Python agent (FastAPI + LangGraph). It reads articles, PDFs, YouTube transcripts and

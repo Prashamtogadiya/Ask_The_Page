@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
+import { Logo } from '@/components/logo';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -68,8 +69,8 @@ export function Header(props: {
   const label = backendOk ? 'Backend connected' : backendOk === false ? 'Backend offline' : 'Checking backend…';
   return (
     <header className="glass-bar flex h-12 shrink-0 items-center gap-2 pr-3 pl-3">
-      <span className="grid size-6 shrink-0 place-items-center rounded-md bg-foreground text-background" title="AskThePage">
-        <Sparkles className="size-3.5" />
+      <span className="-ml-0.5 shrink-0" title="AskThePage">
+        <Logo className="size-[27px]" />
       </span>
       {props.page ?? <span className="flex-1 text-[15px] font-semibold tracking-tight">AskThePage</span>}
       <div className="flex shrink-0 items-center gap-1">
