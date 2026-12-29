@@ -642,6 +642,7 @@ async def finalize(state: AgentState) -> dict:
             warnings.append({"type": "invalid_citations", "message": f"Ignored unknown citations: {invalid}"})
         if (
             state["route"] == "page_qa"
+            and not _private(state)
             and _ABSTAIN.search(text)
             and not any(w["type"] == "web_unavailable" for w in warnings)  # one note is enough
             and (tip := web_unavailable_warning(page_abstained=True, page_only=bool(state.get("page_only"))))
@@ -888,11 +889,19 @@ def _after_plan(state: AgentState) -> str:
     return "offer_search"
 
 
+def _private(state: AgentState) -> bool:
+    """A conversation between people (Teams, WhatsApp, an email thread…). A question about it holds private words
+    (who, what, when), so it goes to a web search only when the question itself asks for one."""
+    return _page(state).source_type == "chat"
+
+
 def _after_finalize(state: AgentState) -> str:
-    """The page didn't answer → offer a web search (only for questions about facts, when set up)."""
+    """The page didn't answer → offer a web search (only for questions about facts, when set up; never by itself for
+    a private conversation)."""
     if (
         state["route"] == "page_qa"
         and not state.get("page_only")
+        and not _private(state)
         and web_search_available()
         and _ABSTAIN.search(state.get("answer", ""))
     ):

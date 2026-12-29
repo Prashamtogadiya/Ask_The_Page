@@ -1438,6 +1438,7 @@ export default function App() {
             ? {
                 mode: pageOnly[chatKey] ? 'page' : 'auto',
                 available: webAvailable,
+                ifAsked: page.kind === 'ready' && !!page.conversation,
                 onToggle: () => setPageOnly((s) => ({ ...s, [chatKey]: !s[chatKey] })),
                 onSetup: () => openSettings('tavily'),
               }

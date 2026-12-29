@@ -127,6 +127,30 @@ def test_page_doesnt_say_then_approved_search(client, auth, fake_llm, web):
     assert [m.content for m in msgs][-1] == "Version 0.8.0 came out in 2025 ."
 
 
+@pytest.mark.parametrize("ask_before", [True, False])
+def test_a_private_chat_goes_to_the_web_only_when_the_question_asks(client, auth, fake_llm, web, ask_before):
+    """ "when he last sent any creds?" about a Teams chat went to a web search by itself (2026-12-29)."""
+    chat = {
+        "url": "https://teams.example/",
+        "title": "Project",
+        "site": "generic",
+        "messages": [
+            {"id": f"m{i}", "sender": who, "text": f"Update {i} on the move", "time": f"2026-12-28T10:0{i}:00Z"}
+            for i, who in enumerate(["Riya", "Amit", "Riya", "Amit"])
+        ],
+    }
+    pid = client.post("/v1/chats/ingest", json=chat, headers=auth).json()["page_id"]
+    fake_llm.answer = "This page doesn't say."
+    body = {"page_id": pid, "question": "When did Riya last send any passwords?", "ask_before_web": ask_before}
+    ev = parse_sse(client.post("/v1/chat", json=body, headers=auth).text)
+    assert "approval_required" not in names(ev) and not web  # not offered, not searched
+    assert "This page doesn't say." in "".join(d["text"] for n, d in ev if n == "token")
+    fake_llm.answer = "Version 0.8.0 came out in 2025 [w1]."
+    body = {"page_id": pid, "question": "search the web for pgvector 0.8 release date", "ask_before_web": ask_before}
+    ev = parse_sse(client.post("/v1/chat", json=body, headers=auth).text)
+    assert ("approval_required" in names(ev)) if ask_before else (list(web) == ["pgvector 0.8 release date"])
+
+
 def test_an_automatic_search_starts_its_own_paragraph(client, auth, fake_llm, web):
     """It read "This page doesn't say.Version 0.8.0 came out …": two answers run together."""
     fake_llm.answers = ["This page doesn't say.", "Version 0.8.0 came out in 2025 [w1]."]
@@ -276,6 +300,15 @@ def test_without_a_tavily_key_the_note_names_the_key_to_add(client, auth, fake_l
     body = {"page_id": pid, "question": "Who founded Acme?"}
     tip = _warnings(parse_sse(client.post("/v1/chat", json=body, headers=auth).text))
     assert [w["reason"] for w in tip] == ["no_key"] and "Tavily key" in tip[0]["message"]  # page didn't say: a tip
+    chat = {
+        "url": "https://teams.example/",
+        "title": "Project",
+        "site": "generic",
+        "messages": [{"id": "a", "sender": "Riya", "text": "Hello there", "time": "2026-12-28T10:00:00Z"}],
+    }
+    private = client.post("/v1/chats/ingest", json=chat, headers=auth).json()["page_id"]
+    on_chat = {"page_id": private, "question": "Who founded Acme?"}  # a private chat never searches by itself: no tip
+    assert _warnings(parse_sse(client.post("/v1/chat", json=on_chat, headers=auth).text)) == []
     body["question"] = "search the web for acme founders"
     note = _warnings(parse_sse(client.post("/v1/chat", json=body, headers=auth).text))
     assert len(note) == 1 and note[0]["reason"] == "no_key"  # one note, not the note and the tip

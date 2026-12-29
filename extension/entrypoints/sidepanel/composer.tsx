@@ -455,18 +455,21 @@ const TOOL =
 export interface WebMode {
   mode: 'auto' | 'page'; // this conversation: search when needed, or the page only
   available: boolean; // web search is set up (a Tavily key, not off in Settings)
+  ifAsked?: boolean; // a private conversation: the web only when the question asks for it
   onToggle: () => void;
   onSetup: () => void; // not set up: Settings, at Tavily
 }
 
-/** "Web: auto" ⇄ "Page only" for this conversation; "Web: off" (to Settings) when web search isn't set up. */
+/** "Web: auto" ("Web: if asked" on a private chat) ⇄ "Page only" for this conversation; "Web: off" (to Settings) when web search isn't set up. */
 function WebChip({ web, disabled }: { web: WebMode; disabled?: boolean }) {
   const on = web.available && web.mode === 'auto';
-  const label = !web.available ? 'Web: off' : on ? 'Web: auto' : 'Page only';
+  const label = !web.available ? 'Web: off' : on ? (web.ifAsked ? 'Web: if asked' : 'Web: auto') : 'Page only';
   const tip = !web.available
     ? 'Web search needs a Tavily key (or is off in Settings): set it up'
     : on
-      ? 'Searches the web when the page doesn’t have the answer. Click for page only'
+      ? web.ifAsked
+        ? 'A private chat: it searches the web only when your question asks for it. Click for page only'
+        : 'Searches the web when the page doesn’t have the answer. Click for page only'
       : 'Answers from the page only, never the web. Click to allow web search';
   return (
     <Tooltip>

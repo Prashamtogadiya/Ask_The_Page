@@ -1,12 +1,12 @@
 import { act, createElement, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Composer } from '@/entrypoints/sidepanel/composer';
+import { Composer, type WebMode } from '@/entrypoints/sidepanel/composer';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-function Harness(props: { hints?: string[]; initial?: string; onValue: (v: string) => void }) {
+function Harness(props: { hints?: string[]; initial?: string; web?: WebMode; onValue: (v: string) => void }) {
   const [value, setValue] = useState(props.initial ?? '');
   const ref = useRef<HTMLTextAreaElement>(null);
   return createElement(
@@ -26,6 +26,7 @@ function Harness(props: { hints?: string[]; initial?: string; onValue: (v: strin
       context: null,
       inputRef: ref,
       hints: props.hints,
+      web: props.web,
     }),
   );
 }
@@ -40,7 +41,7 @@ describe('suggestions in the input', () => {
     act(() => void input().dispatchEvent(e));
     return e;
   };
-  const mount = (props: { hints?: string[]; initial?: string }) =>
+  const mount = (props: { hints?: string[]; initial?: string; web?: WebMode }) =>
     act(() => root.render(createElement(Harness, { key: props.initial ?? '', ...props, onValue: (v: string) => (value = v) })));
 
   beforeEach(() => {
@@ -86,5 +87,19 @@ describe('suggestions in the input', () => {
     mount({ hints: ['Summarize this page'], initial: 'my question' });
     act(() => void vi.advanceTimersByTime(10_000));
     expect(host.querySelector('kbd')).toBeNull();
+  });
+
+  it('the web chip says what it does: on a private chat it searches only when asked', () => {
+    const web = (o: Partial<WebMode>): WebMode => ({ mode: 'auto', available: true, onToggle: () => {}, onSetup: () => {}, ...o });
+    const chip = () => [...host.querySelectorAll('button')].map((b) => b.textContent).filter((t) => /^(Web|Page)/.test(t ?? ''));
+    for (const [o, label] of [
+      [{}, 'Web: auto'],
+      [{ ifAsked: true }, 'Web: if asked'],
+      [{ ifAsked: true, mode: 'page' }, 'Page only'],
+      [{ ifAsked: true, available: false }, 'Web: off'],
+    ] as [Partial<WebMode>, string][]) {
+      mount({ web: web(o) });
+      expect(chip()).toEqual([label]);
+    }
   });
 });
