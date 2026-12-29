@@ -39,13 +39,21 @@ class IncomingMessage:
 
 
 def to_messages(incoming: list[IncomingMessage]) -> list[ChatMsg]:
-    """Masked, de-duplicated by id (a capture can see one message twice), in the order received (oldest first)."""
+    """Masked, each message once, in the order received (oldest first). Twice the same id is one message (a capture can
+    see it twice); so are the same words from the same person at the same instant, whatever the ids: a chat app redraws
+    its messages while the panel scrolls, and one Teams chat of 44 messages came in as 206."""
     seen: set[str] = set()
+    said: set[tuple] = set()
     out: list[ChatMsg] = []
     for m in incoming:
         if not m.id or m.id in seen:
             continue
         seen.add(m.id)
+        at = parse_time(m.time)
+        if at and (at.second or at.microsecond):  # a time to the minute is no proof: "ok", "ok" can both be real
+            if (key := (m.sender, at, m.text)) in said:
+                continue
+            said.add(key)
         text = mask_text(m.text[:MAX_MESSAGE_CHARS]).strip()
         attachments = [mask_text(a)[:200] for a in m.attachments[:10]]
         if not text and not attachments:
@@ -57,7 +65,7 @@ def to_messages(incoming: list[IncomingMessage]) -> list[ChatMsg]:
                 id=m.id[:300],
                 sender=mask_sender(m.sender[:200]),
                 text=text,
-                time=parse_time(m.time),
+                time=at,
                 time_text=m.time_text[:100],
                 from_me=m.from_me,
                 reply_sender=mask_sender(str(reply["sender"])[:200]) if reply.get("sender") else None,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { linkCitations, tidyPartial } from '@/entrypoints/sidepanel/components';
+import { linkCitations, sourcesOf, tidyPartial } from '@/entrypoints/sidepanel/components';
 
 describe('linkCitations', () => {
   it('links page and web citations in every form the models emit', () => {
@@ -18,6 +18,28 @@ describe('linkCitations', () => {
 
   it('leaves ordinary brackets alone', () => {
     expect(linkCitations('Use [square brackets] and [x1] or [cw].')).toBe('Use [square brackets] and [x1] or [cw].');
+  });
+});
+
+describe('one passage, one source', () => {
+  const cite = (n: number, quote: string, extra = {}) => ({ id: `c${n}`, chunk_no: n, heading_path: 'Chat', quote, ...extra });
+
+  it('excerpts that quote the same passage count once, and their markers become one (9 chips for one message, once)', () => {
+    const cites = [cite(8, 'All 4 VMs are  stopped.'), cite(15, 'All 4 VMs are stopped.'), cite(23, 'all 4 VMs are stopped.'), cite(30, 'Reactivated the subscription')];
+    const { sources, sourceOf } = sourcesOf(cites);
+    expect(sources.map((c) => c.id)).toEqual(['c8', 'c30']);
+    expect(linkCitations('Down since 12:26 [c8][c15] [c23]. Then on again [c30][c15].', sourceOf)).toBe(
+      'Down since 12:26 [c8](#cite-8). Then on again [c30](#cite-30)[c8](#cite-8).',
+    );
+    expect(linkCitations('A [c15]. B [c8].', sourceOf)).toBe('A [c8](#cite-8). B [c8](#cite-8).'); // each sentence keeps its own
+  });
+
+  it('different places stay different: two web pages, two files, or no quote at all', () => {
+    const web = [1, 2].map((n) => ({ ...cite(n, 'Same words'), id: `w${n}`, kind: 'web' as const, url: `https://x.y/${n}` }));
+    expect(sourcesOf(web).sources).toHaveLength(2);
+    expect(sourcesOf([cite(1, ''), cite(2, '')]).sources).toHaveLength(2);
+    expect(sourcesOf([cite(1, 'Same words'), web[0]!]).sources).toHaveLength(2);
+    expect(linkCitations('A [c1][w1].', sourcesOf([cite(1, 'Same words'), web[0]!]).sourceOf)).toBe('A [c1](#cite-1)[w1](#web-1).');
   });
 });
 

@@ -1,0 +1,50 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Chat | Project | Microsoft Teams</title>
+    <style>
+      body { margin: 0; font-family: sans-serif; }
+      .pane { height: 100vh; overflow-y: auto; }
+      .item { padding: 6px 10px; min-height: 44px; }
+    </style>
+  </head>
+  <body>
+    <!-- Shaped like Teams: rows without any id of their own, exact times, and only part of the chat in the page.
+         Scrolling to the top draws 25 older rows, and takes the newest out once there are more than 60. -->
+    <div class="pane"><div id="list"></div></div>
+    <script>
+      const PEOPLE = ['Riya Sharma', 'Amit Rao', 'Meera Iyer'];
+      const TOTAL = 140;
+      const row = (i) => {
+        const el = document.createElement('div');
+        el.className = 'item';
+        const at = new Date(Date.UTC(2026, 11, 1, 9, 0, 0, 137) + i * 47 * 60_000 + i * 1234).toISOString();
+        // every seventh message says the same: two of them must stay two
+        const text = i % 7 === 0 ? 'ok' : `Update number ${i} on the server move`;
+        el.innerHTML = `<span class="author-name">${PEOPLE[i % 3]}</span> <time datetime="${at}">${at.slice(11, 16)}</time><div class="body">${text}</div>`;
+        return el;
+      };
+      const list = document.getElementById('list');
+      const pane = document.querySelector('.pane');
+      let first = TOTAL - 40;
+      let last = TOTAL; // the rows in the page: first..last-1
+      const draw = () => list.replaceChildren(...Array.from({ length: last - first }, (_, k) => row(first + k)));
+      draw();
+      pane.scrollTop = pane.scrollHeight;
+      let loading = false;
+      pane.addEventListener('scroll', () => {
+        if (pane.scrollTop > 5 || loading || first === 0) return;
+        loading = true;
+        setTimeout(() => {
+          const added = Math.min(25, first);
+          first -= added;
+          last = Math.min(last, first + 60);
+          draw(); // every row is a new element, as after a redraw in the real app
+          pane.scrollTop = added * 44;
+          loading = false;
+        }, 150);
+      });
+    </script>
+  </body>
+</html>

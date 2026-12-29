@@ -66,3 +66,19 @@ test('a WhatsApp chat: nothing is sent until asked; then all 120 messages are re
   await ask.press('Enter');
   await expect(panel.getByText('The Pro plan costs $12 per month').first()).toBeVisible({ timeout: 20_000 }); // the fake model's answer
 });
+
+test('a chat that redraws its rows as you scroll, like Teams: every message once, none lost, in order', async () => {
+  test.setTimeout(120_000);
+  const { panel } = await openPanel('http://127.0.0.1:8788/teams.html');
+  // not a site with a reader of its own: it opens as a page, which offers to be read as a conversation
+  await panel.getByRole('button', { name: 'Use this page' }).click();
+  await panel.getByRole('button', { name: 'Read as a conversation' }).click();
+  await expect(panel.getByText(/40 messages showing/)).toBeVisible({ timeout: 15_000 });
+  const ingest = panel.waitForRequest((r) => r.url().endsWith('/v1/chats/ingest'), { timeout: 60_000 });
+  await panel.getByRole('button', { name: 'Read this chat' }).click();
+  const { messages } = (await ingest).postDataJSON() as { messages: { id: string; time: string }[] };
+  expect(messages).toHaveLength(140);
+  expect(new Set(messages.map((m) => m.id)).size).toBe(140);
+  expect(messages.map((m) => m.time)).toEqual(messages.map((m) => m.time).sort());
+  await expect(panel.getByText(/140 messages · 3 people/)).toBeVisible({ timeout: 60_000 });
+});

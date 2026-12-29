@@ -335,15 +335,49 @@ function genericContainer(doc: Document, budgetMs = 60): Element | null {
   return best;
 }
 
+/** A short fingerprint of some text (cyrb53). */
+function hash(s: string): string {
+  let a = 0xdeadbeef;
+  let b = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    a = Math.imul(a ^ c, 2654435761);
+    b = Math.imul(b ^ c, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+}
+
+const MADE_UP_ID = /^(?::|«|_r_|ember\d|radix-|headlessui-|mui-|yui_|ext-|\d{1,3}$)/i; // numbered as the page draws: another one next time
+
+/** What makes this message itself, whatever its place in the page: chat apps take messages out of the page and put
+ *  them back as you scroll, so its position (which this once was: 44 messages of a Teams chat were read as 206,
+ *  2026-12-29) says nothing. In order: a time to the millisecond with its sender; the page's own id; what it says. */
+function idOf(el: Element, p: { sender: string; time: string | null; timeText: string; text: string }): string {
+  if (p.time && !p.time.endsWith('.000Z')) return `g${hash(`${p.sender}\n${p.time}`)}`;
+  const own = attr(el, 'id') || attr(el, 'data-id');
+  if (own && !MADE_UP_ID.test(own)) return own;
+  return `g${hash(`${p.sender}\n${p.time ?? p.timeText}\n${p.text}`)}`;
+}
+
 function readGeneric(doc: Document): ChatMessage[] {
   const box = genericContainer(doc);
   if (!box) return [];
   const out: ChatMessage[] = [];
-  [...box.children].forEach((k, i) => {
+  [...box.children].forEach((k) => {
     const p = genericParts(k);
     if (!p) return;
-    out.push({ id: attr(k, 'id') || attr(k, 'data-id') || `m${i}`, sender: p.sender, time: p.time, time_text: p.timeText, text: p.text, ...mentionsIn(p.text) });
+    out.push({ id: idOf(k, p), sender: p.sender, time: p.time, time_text: p.timeText, text: p.text, ...mentionsIn(p.text) });
   });
+  // the same words from the same person in the same minute ("ok", "ok"): told apart by counting from the newest, the
+  // end that stays put while older messages load above
+  const times = new Map<string, number>();
+  for (const m of [...out].reverse()) {
+    const n = (times.get(m.id) ?? 0) + 1;
+    times.set(m.id, n);
+    if (n > 1) m.id = `${m.id}~${n}`;
+  }
   return looksLikeConversation(out) ? out : [];
 }
 

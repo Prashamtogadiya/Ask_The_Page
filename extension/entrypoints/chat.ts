@@ -3,6 +3,7 @@
 // chat apps keep only the messages near the screen in the page, so it scrolls up step by step and collects as it
 // goes (de-duplicated by message id), until the start of the chat, a message cap, a time limit, or "Cancel".
 // Then it scrolls back to where the user was. Nothing leaves the page here: the panel gets the result.
+import { mergeMessages } from '@/lib/chat/merge';
 import { participantsOf, readerFor } from '@/lib/chat/readers';
 import type { ChatCapture, ChatMessage } from '@/lib/chat/types';
 
@@ -46,13 +47,10 @@ async function capture(opts: CaptureOptions): Promise<CaptureResult> {
   if (!reader) return { error: 'no_chat', message: 'No conversation found on this page.' };
   await reader.prepare?.(document);
 
-  // first seen in which round, at which position: messages found in a later round are older (we scroll up)
-  const seen = new Map<string, { m: ChatMessage; round: number; pos: number }>();
-  let round = 0;
-  const collect = () =>
-    reader.read(document).forEach((m, pos) => {
-      if (!seen.has(m.id)) seen.set(m.id, { m, round, pos });
-    });
+  let messages: ChatMessage[] = []; // oldest first, each once
+  const collect = () => {
+    messages = mergeMessages(messages, reader.read(document));
+  };
 
   const box = reader.scroller?.(document) ?? null;
   let oldestReached = !box; // nothing scrolls: everything is in the page already
@@ -66,20 +64,19 @@ async function capture(opts: CaptureOptions): Promise<CaptureResult> {
     let unchanged = 0;
     for (;;) {
       if (w.__askthepageChatStop) return { error: 'cancelled', message: 'Stopped.' };
-      if (seen.size >= opts.maxMessages || performance.now() - start > opts.maxMs) {
+      if (messages.length >= opts.maxMessages || performance.now() - start > opts.maxMs) {
         stoppedEarly = true;
         break;
       }
-      round += 1;
-      const count = seen.size;
+      const count = messages.length;
       const height = box.scrollHeight;
       box.scrollTop = 0;
       box.dispatchEvent(new Event('scroll'));
       await settle(700, 4000);
       collect();
-      progress(seen.size);
+      progress(messages.length);
       // three rounds without a new message or a taller list: the start of the chat
-      unchanged = seen.size === count && box.scrollHeight === height ? unchanged + 1 : 0;
+      unchanged = messages.length === count && box.scrollHeight === height ? unchanged + 1 : 0;
       if (unchanged >= 3) {
         oldestReached = true;
         break;
@@ -90,7 +87,6 @@ async function capture(opts: CaptureOptions): Promise<CaptureResult> {
     collect();
   }
 
-  let messages = [...seen.values()].sort((a, b) => b.round - a.round || a.pos - b.pos).map((x) => x.m);
   const truncated = stoppedEarly || messages.length > opts.maxMessages;
   if (messages.length > opts.maxMessages) messages = messages.slice(-opts.maxMessages); // the newest ones
   return {

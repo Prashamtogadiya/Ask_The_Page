@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mergeMessages } from '@/lib/chat/merge';
 import { chatHint, gmail, participantsOf, readerFor, slack, telegram, visibleText, whatsapp } from '@/lib/chat/readers';
 
 const page = (html: string) => new DOMParser().parseFromString(`<!doctype html><html><head><title>T</title></head><body>${html}</body></html>`, 'text/html');
@@ -200,6 +201,62 @@ describe('any conversation-like page', () => {
   it('a list by one person is not a conversation either', () => {
     const solo = page(`<ul>${'<li><b>alice</b> wrote a note about things</li>'.repeat(8)}</ul>`);
     expect(chatHint(solo, 'https://x.example/')).toBeNull();
+  });
+});
+
+describe('a chat that redraws its messages as you scroll (Teams)', () => {
+  // 44 messages were read as 206, and one answer had 9 sources that were all the same message (2026-12-29)
+  type Row = { who: string; at: string; text: string; id?: string };
+  const rows: Row[] = Array.from({ length: 60 }, (_, i) => ({
+    who: ['Riya', 'Amit', 'Meera'][i % 3]!,
+    at: new Date(Date.UTC(2026, 11, 1, 9, 0, 0, 137) + i * 3_600_000).toISOString(),
+    text: i % 6 === 0 ? 'ok' : `Update number ${i}`,
+  }));
+  const view = (list: Row[]) =>
+    page(list.map((r) => `<div${r.id ? ` id="${r.id}"` : ''}><span class="author">${r.who}</span><time datetime="${r.at}">x</time><p>${r.text}</p></div>`).join(''));
+  const readUp = (all: Row[], windows: [number, number][]) =>
+    windows.reduce<ReturnType<typeof whatsapp.read>>((got, [a, b]) => {
+      const doc = view(all.slice(a, b));
+      return mergeMessages(got, readerFor(doc, 'https://teams.example/')!.read(doc));
+    }, []);
+
+  it('each message once, none lost, in order, whatever part of the chat is in the page', () => {
+    const got = readUp(rows, [[40, 60], [25, 55], [10, 40], [0, 25], [0, 25]]);
+    expect(got.map((m) => m.time)).toEqual(rows.map((r) => r.at));
+    expect(new Set(got.map((m) => m.id)).size).toBe(60);
+  });
+
+  it('ids made up by the page for each drawing are not trusted; its own ids are', () => {
+    let n = 0;
+    const minutes = rows.map((r) => ({ ...r, at: r.at.replace('.137Z', '.000Z') }));
+    const redrawn = () => minutes.map((r) => ({ ...r, id: `:r${(n++).toString(32)}:` }));
+    const doc = (a: number, b: number) => view(redrawn().slice(a, b));
+    const read = (d: Document) => readerFor(d, 'https://chat.example/')!.read(d);
+    expect(mergeMessages(read(doc(30, 60)), read(doc(0, 45)))).toHaveLength(60);
+    expect(read(view(minutes.map((r, i) => ({ ...r, id: `msg-${i}` }))))[3]!.id).toBe('msg-3');
+  });
+
+  it('the same words twice in one minute are two messages, and stay two', () => {
+    const minute = rows.slice(0, 12).map((r, i) => ({ ...r, at: '2026-12-01T09:00:00Z', text: i > 8 ? 'ok' : r.text, who: i > 8 ? 'Amit' : r.who }));
+    const got = readUp(minute, [[4, 12], [0, 12], [0, 12]]);
+    expect(got).toHaveLength(12);
+    expect(got.filter((m) => m.text === 'ok' && m.sender === 'Amit')).toHaveLength(3);
+  });
+});
+
+describe('joining what the page shows to what was read', () => {
+  const m = (id: string) => ({ id, sender: 's', time: null, time_text: '', text: id });
+  const join = (all: string, now: string) => mergeMessages([...all].map(m), [...now].map(m)).map((x) => x.id).join('');
+
+  it('older ones in front, late ones in their place, newer ones at the end, each once', () => {
+    expect(join('', 'abc')).toBe('abc');
+    expect(join('def', 'abcde')).toBe('abcdef'); // scrolled up, with an overlap
+    expect(join('def', 'abc')).toBe('abcdef'); // no overlap: older
+    expect(join('acd', 'abcd')).toBe('abcd'); // drawn late
+    expect(join('abc', 'bcde')).toBe('abcde'); // sent while reading
+    expect(join('ace', 'zabcdef')).toBe('zabcdef');
+    expect(join('abc', 'abc')).toBe('abc');
+    expect(join('', 'aab')).toBe('ab');
   });
 });
 

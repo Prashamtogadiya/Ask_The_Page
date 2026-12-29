@@ -14,6 +14,7 @@ from app.chat.chunker import (
     message_line,
     sessions,
 )
+from app.chat.ingest import IncomingMessage, to_messages
 from app.principal import use_owner
 from app.repository import get_repository
 
@@ -131,6 +132,24 @@ def test_a_chat_is_stored_as_a_page_and_as_messages(client, auth):
     assert res["cached"] is False and res["n_chunks"] >= 1 and res["strategy"] == "stuff"
     again = client.post("/v1/chats/ingest", json=chat_body(), headers=auth).json()
     assert again["cached"] is True and again["page_id"] == res["page_id"]  # the same messages read again
+
+
+def test_the_same_message_under_new_ids_is_stored_once():
+    """A Teams chat was redrawn while the panel scrolled: 44 messages came in as 206 (2026-12-29)."""
+    said = {"sender": "Riya", "text": "All 4 VMs are stopped", "time": "2026-12-28T06:56:21.823Z"}
+    ok = {"sender": "Amit", "text": "ok", "time": "2026-12-28T07:00:00Z"}  # to the minute: both can be real
+    got = to_messages(
+        [
+            IncomingMessage(id="m1", **said),
+            IncomingMessage(id="m9", **said),
+            IncomingMessage(id="m2", **ok),
+            IncomingMessage(id="m3", **ok),
+            IncomingMessage(id="m4", **{**said, "sender": "Amit"}),
+            IncomingMessage(id="m5", **{**said, "time": None}),
+        ]
+    )
+    assert [m.id for m in got] == ["m1", "m2", "m3", "m4", "m5"]
+    assert [m.no for m in got] == [0, 1, 2, 3, 4]
 
 
 async def _stored(page_id: str):

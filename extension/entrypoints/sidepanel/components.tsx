@@ -1,7 +1,7 @@
 // Presentational components for the side panel, built on shadcn/ui (Tailwind + Radix).
 // State and data flow live in App.tsx.
 import { AlertCircle, AlertTriangle, ArrowUp, Check, Code2, ImageIcon, KeyRound, Palette, Shield, ShieldAlert, Trash2, ChevronDown, ChevronRight, Clock, Copy, ExternalLink, Globe, LocateFixed, Search, Shuffle, TextSelect, X, RotateCw, Sparkles, Square, SquarePen, ThumbsDown, ThumbsUp } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
@@ -645,14 +645,32 @@ export interface Msg {
 const INVISIBLE = /[\u200b-\u200f\u2060\ufeff\u00ad]/g;
 const CITE = /\\?[[\u3010\uff3b]\s*([cw]\d+(?:\u2020[^\]\u3011\uff3d]*)?(?:\s*[,;]\s*[cw]\d+(?:\u2020[^\]\u3011\uff3d]*)?)*)\s*\\?[\]\u3011\uff3d]/gi; // models also write [C5]
 
-export function linkCitations(text: string): string {
+export function linkCitations(text: string, sourceOf: (id: string) => string = (id) => id): string {
   return text
     .replace(INVISIBLE, '')
     .replace(CITE, (_m, inner: string) =>
       [...inner.matchAll(/([cw])(\d+)/gi)]
-        .map((x) => (x[1]?.toLowerCase() === 'w' ? `[w${x[2]}](#web-${x[2]})` : `[c${x[2]}](#cite-${x[2]})`))
+        .map((x) => sourceOf(`${x[1]!.toLowerCase()}${x[2]}`))
+        .map((id) => `[${id}](#${id[0] === 'w' ? 'web' : 'cite'}-${id.slice(1)})`)
         .join(''),
-    );
+    )
+    .replace(CHIPS, (run) => [...new Set(run.match(CHIP))].join('')); // the same source twice in a row: once
+}
+const CHIP = /\[[cw]\d+\]\(#(?:cite|web)-\d+\)/g;
+const CHIPS = new RegExp(`(?:${CHIP.source}[ \\t]*){2,}(?<![ \\t])`, 'g');
+
+/** The sources as the reader counts them: excerpts that quote the same passage are one (parts of a page can overlap,
+ *  and a model then cites them all). → the sources, and for any cited excerpt's id the one that stands for it. */
+export function sourcesOf(cites: Citation[]): { sources: Citation[]; sourceOf: (id: string) => string } {
+  const first = new Map<string, Citation>();
+  const stands = new Map<string, string>();
+  for (const c of cites) {
+    const quote = c.quote.replace(/\s+/g, ' ').trim().toLowerCase();
+    const key = quote ? `${c.kind ?? ''}\n${c.url ?? ''}\n${quote}` : c.id;
+    if (!first.has(key)) first.set(key, c);
+    stands.set(c.id.toLowerCase(), first.get(key)!.id.toLowerCase());
+  }
+  return { sources: [...first.values()], sourceOf: (id) => stands.get(id) ?? id };
 }
 
 /** An answer that is still being written ends anywhere: "… at 22:40 [ c7", "the **last str". What isn't finished yet
@@ -1071,8 +1089,7 @@ export function AssistantMessage(props: {
   const { msg } = props;
   const allowedHosts = [linkHost(props.pageUrl), ...(msg.citations ?? []).map((c) => linkHost(c.url))];
   const [copied, setCopied] = useState(false);
-  const cites = msg.citations ?? [];
-  const numberOf = (chunkNo: number) => cites.findIndex((c) => c.chunk_no === chunkNo) + 1;
+  const { sources: cites, sourceOf } = useMemo(() => sourcesOf(msg.citations ?? []), [msg.citations]);
 
   return (
     <Message align="start">
@@ -1131,7 +1148,7 @@ export function AssistantMessage(props: {
               ),
             }}
           >
-            {linkCitations(msg.streaming ? tidyPartial(msg.text) : msg.text)}
+            {linkCitations(msg.streaming ? tidyPartial(msg.text) : msg.text, sourceOf)}
           </ReactMarkdown>
         </div>
       )}
