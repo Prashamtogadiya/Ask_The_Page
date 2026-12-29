@@ -11,7 +11,10 @@ from app.agent.providers import ProviderError
 from app.api.deps import provider_http_error, verify_token
 from app.api.pages import IngestResponse, _out
 from app.chat.ingest import MAX_MESSAGES, IncomingMessage, ingest_chat
+from app.graph import build  # noqa: F401  (registers the "chat.graph" jobs)
+from app.graph.store import get_graph_store
 from app.ingestion.embed import QuotaExhaustedError
+from app.jobs import enqueue
 
 router = APIRouter(prefix="/v1", tags=["chats"], dependencies=[Depends(verify_token)])
 
@@ -73,4 +76,10 @@ async def ingest(req: ChatIn) -> IngestResponse:
         raise HTTPException(429, str(e)) from None
     except ProviderError as e:
         raise provider_http_error(e) from None
-    return _out(res.page, res.cached, res.embed_ms)
+    out = _out(res.page, res.cached, res.embed_ms)
+    if get_graph_store() is not None:  # the graph is built in the background; questions work meanwhile
+        job = await enqueue(
+            "chat.graph", {"page_id": res.page.id}, idempotency_key=f"graph:{res.page.id}", max_attempts=3
+        )
+        out.graph_job = job.id
+    return out

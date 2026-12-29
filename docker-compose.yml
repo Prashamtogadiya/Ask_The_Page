@@ -6,7 +6,8 @@
 #
 # Your AI provider keys go in the extension (recommended). backend/.env is optional: keys there are this
 # installation's own defaults. The backend is reachable from this computer only (127.0.0.1); the database isn't
-# published at all.
+# published at all. Neo4j (the graph of chat threads, Phase C) is on this computer only too: its browser at
+# http://127.0.0.1:7474 (user neo4j, password NEO4J_PASSWORD) shows the graph.
 name: askthepage
 
 services:
@@ -26,6 +27,28 @@ services:
       timeout: 5s
       retries: 20
 
+  # the knowledge graph of conversations (PROJECT_PLAN.md §24.7, C4): people, messages, topics, decisions
+  neo4j:
+    image: neo4j:2026.11.0-community
+    restart: unless-stopped
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:-askthepage-graph}
+      NEO4J_PLUGINS: '["graph-data-science"]' # community detection (Leiden) for "what were the main discussions?"
+      # a small, fixed budget: this runs next to a browser on a laptop
+      NEO4J_server_memory_heap_initial__size: 256m
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 256m
+    volumes:
+      - neo4jdata:/data
+    ports:
+      - "127.0.0.1:7474:7474" # Neo4j Browser
+      - "127.0.0.1:7687:7687" # Bolt (a backend run outside Docker can use it too)
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:7474 || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
   backend:
     build: ./backend
     image: askthepage-backend:local
@@ -33,12 +56,17 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      neo4j:
+        condition: service_healthy
     env_file:
       - path: ./backend/.env
         required: false
     environment:
       # these win over backend/.env: the database is the one above
       DATABASE_URL: postgresql://askthepage:${POSTGRES_PASSWORD:-askthepage-local}@db:5432/askthepage
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:-askthepage-graph}
       # the extension's pinned ID (extension/wxt.config.ts); empty = accept any chrome-extension:// origin
       EXTENSION_ORIGIN: ${EXTENSION_ORIGIN:-chrome-extension://nnkgigimiomkacioionclchigpjmhoki}
       TRACING_ENABLED: ${TRACING_ENABLED:-true}
@@ -50,4 +78,5 @@ services:
 
 volumes:
   pgdata:
+  neo4jdata:
   backend-data:

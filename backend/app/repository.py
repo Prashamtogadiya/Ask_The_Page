@@ -315,7 +315,7 @@ class PgRepository:
         self, page_id, *, senders=None, since=None, until=None, contains=None, limit=200, newest=False
     ):
         where = ["m.page_id = %(p)s", "pg.owner_id = %(o)s"]
-        args: dict = {"p": page_id, "o": current_owner(), "lim": max(1, min(limit, 2000))}
+        args: dict = {"p": page_id, "o": current_owner(), "lim": max(1, min(limit, 5000))}
         if senders:
             where.append("m.sender_key = ANY(%(s)s)")
             args["s"] = [x.casefold() for x in senders]
@@ -765,7 +765,7 @@ class InMemoryRepository:
             and (not contains or contains.casefold() in r["body"].casefold())
         ]
         rows.sort(key=lambda r: r["msg_no"], reverse=newest)
-        return [_chat_row(r) for r in rows[: max(1, min(limit, 2000))]]
+        return [_chat_row(r) for r in rows[: max(1, min(limit, 5000))]]
 
     async def chat_stats(self, page_id):
         if not self._mine(page_id):

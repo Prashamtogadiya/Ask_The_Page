@@ -49,6 +49,7 @@ class IngestResponse(BaseModel):
     embedded_chunks: int | None = None
     keyword_only: bool = False
     stale: bool = False  # indexed with an older cleaning/chunking version → offer re-index
+    graph_job: str | None = None  # a chat: the job building its graph (GET /v1/jobs/{id}); none without a graph DB
     embed_ms: int | None = None
 
 
@@ -226,7 +227,12 @@ async def youtube_transcript(body: YouTubeIn) -> YouTubeOut:
 @router.delete("/pages/{page_id}")
 async def delete_page(page_id: str, thread_id: str | None = Query(default=None, max_length=128)) -> dict:
     """Forget a page: its text, chunks and vectors, and (with thread_id) that conversation's memory."""
+    page = await get_repository().get_page(page_id)
     deleted = await get_repository().delete_page(page_id)
+    if deleted and page is not None and page.source_type == "chat":
+        from app.graph import forget_in_graph
+
+        await forget_in_graph(thread=page_id)
     forgot_thread = False
     if thread_id:
         from app.agent.graph import get_graph

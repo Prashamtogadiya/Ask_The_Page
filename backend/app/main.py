@@ -15,6 +15,7 @@ from app.api import account, chat, chats, jobs, keys, pages, repos
 from app.config import get_settings
 from app.credentials import HEADER_NAMES, ROLES, Credentials, CredentialsMiddleware, as_free_tier, installation_model
 from app.db import close_pool, get_pool, open_checkpointer, open_pool, pool_open
+from app.graph.store import get_graph_store, set_graph_store
 from app.hardening import HardeningMiddleware, validate_settings
 from app.jobs import Worker, get_store
 from app.maintenance import schedule_loop
@@ -31,6 +32,14 @@ async def lifespan(_app: FastAPI):
     validate_settings(settings)  # refuse to start with a broken configuration (§25.1)
     await open_pool()
     init_graph(await open_checkpointer())  # conversation memory in Postgres
+    graph_db = None
+    if settings.neo4j_uri:  # the knowledge graph of chat threads (Phase C); chats work without it
+        from app.graph.neo4j_store import Neo4jStore
+
+        password = settings.neo4j_password.get_secret_value() if settings.neo4j_password else ""
+        graph_db = Neo4jStore(settings.neo4j_uri, settings.neo4j_user, password)
+        set_graph_store(graph_db)
+        log.info("graph database %s", "ready" if await graph_db.ping() else "unreachable for now (retried per job)")
     worker = Worker(get_store(), concurrency=settings.job_workers)  # background jobs (§25.1)
     worker.start()
     scheduler = asyncio.create_task(schedule_loop())
@@ -42,6 +51,9 @@ async def lifespan(_app: FastAPI):
         scheduler.cancel()
         await worker.stop()
         observability.shutdown()
+        if graph_db is not None:
+            set_graph_store(None)
+            await graph_db.close()
         await close_pool()
 
 
@@ -141,6 +153,7 @@ def create_app(*, with_db: bool = True) -> FastAPI:
             # its own answer model, as "provider:model": the panel's model picker offers it as "built in" (only when
             # the user has no key for that provider: their own key always comes first)
             "installation_answer": str(installation_model("answer")),
+            "graph": get_graph_store().name if get_graph_store() else "off",  # chat threads' knowledge graph
             "models": {
                 "answer": settings.answer_model,
                 "small": settings.small_model,

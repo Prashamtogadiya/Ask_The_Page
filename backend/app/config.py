@@ -30,6 +30,11 @@ class Settings(BaseSettings):
     # Database
     database_url: SecretStr | None = None
 
+    # Graph database for chat threads (Phase C, Neo4j over Bolt): off when neo4j_uri is empty
+    neo4j_uri: str | None = None
+    neo4j_user: str = "neo4j"
+    neo4j_password: SecretStr | None = None
+
     # Extension <-> backend
     api_token: SecretStr | None = None
     extension_origin: str | None = None

@@ -78,6 +78,9 @@ async def delete_me() -> dict:
     _hosted_only()
     owner = current_owner()
     deleted = await get_repository().delete_owner_data(owner)
+    from app.graph import forget_in_graph
+
+    await forget_in_graph(owner_everything=True)
     # in-memory conversation memory (tests, single-process setups): threads are "<owner>/…"
     saver = get_graph().checkpointer
     storage = getattr(saver, "storage", None)
