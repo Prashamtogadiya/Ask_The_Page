@@ -1450,6 +1450,7 @@ export default function App() {
               choices={choices}
               current={convModel}
               disabled={busy || !chatKey}
+              side={centered ? 'bottom' : 'top'}
               onPick={(value) => chatKey && setPicks((s) => ({ ...s, [chatKey]: value }))}
               onSettings={openSettings}
             />

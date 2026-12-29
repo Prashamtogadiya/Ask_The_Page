@@ -188,7 +188,8 @@ test('the model picker: add a provider from it, pick a model for this conversati
 
   // "Add a provider" from the list opens Settings at that provider
   await picker.click();
-  await panel.getByRole('option', { name: /Add a Google Gemini key/ }).click();
+  await panel.getByRole('option', { name: 'Add a provider' }).click(); // one way in: Settings, every provider listed
+  await panel.getByRole('button', { name: /^Google Gemini/ }).click();
   await panel.getByLabel('Google Gemini API key').fill(GOOD);
   await panel.getByRole('button', { name: 'Check & save' }).click();
   await expect(panel.getByText('Works', { exact: true })).toBeVisible({ timeout: 15_000 });
@@ -201,7 +202,7 @@ test('the model picker: add a provider from it, pick a model for this conversati
   // the default is Groq (first in the preference order); pick a Gemini model for this conversation
   await expect(picker).toHaveAttribute('aria-label', /\(Groq\)/);
   await panel.keyboard.press('Control+/'); // the shortcut opens the list
-  await expect(panel.getByRole('option', { name: /Add a Groq key/ })).toHaveCount(0); // you have that key now
+  await expect(panel.getByRole('option', { name: /e2e-model-a/ }).first()).toBeVisible(); // its models, now that it has a key
   await panel.getByPlaceholder('Search models…').fill('gemini model-b');
   await panel.getByRole('option', { name: /e2e-model-b/ }).click();
   await expect(picker).toHaveAttribute('aria-label', /e2e-model-b \(Google Gemini\)/);
@@ -237,7 +238,7 @@ test('try with another model: the same question again, and that model answers th
 
   await panel.getByRole('button', { name: 'Try with another model' }).click();
   await expect(panel.getByRole('option', { name: /this answer/ })).toHaveCount(1); // marks the model that wrote it
-  await panel.getByPlaceholder('Search models…').fill('gemini model-a');
+  await panel.getByPlaceholder('Answer again with…').fill('gemini model-a');
   await panel.getByRole('option', { name: /e2e-model-a/ }).click();
   await expect(panel.getByText('Your Gemini model says: The Pro plan costs $12 per month')).toBeVisible({ timeout: 20_000 });
   await expect(panel.getByText('Your Groq model says: The Pro plan costs $12 per month')).toHaveCount(0); // replaced
