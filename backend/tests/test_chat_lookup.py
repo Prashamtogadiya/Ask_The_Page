@@ -1,0 +1,120 @@
+"""Answers about a chat that need its records (Phase C, C5): the planner (faked here) picks lookups, they run against
+the messages table and the graph, and their results join the excerpts with working citations."""
+
+import datetime as dt
+
+import pytest
+
+import app.chat.lookup as lookup_module
+import app.graph.build as build_module
+from app.chat.lookup import Lookup, LookupPlan, parse_when
+from app.graph.build import build_thread_graph
+from app.graph.memory_store import MemoryGraph
+from app.graph.store import set_graph_store
+from tests.test_api import parse_sse
+from tests.test_knowledge_graph import CHAT, fake_extract
+
+UTC = dt.UTC
+
+
+def test_dates_become_a_window_in_the_users_time_zone():
+    ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+    assert parse_when("2026-12-21", ist, end=False) == dt.datetime(2026, 12, 21, tzinfo=ist)
+    assert parse_when("2026-12-21", ist, end=True) == dt.datetime(2026, 12, 22, tzinfo=ist)  # the whole day
+    assert parse_when("2026-12-21T14:30", UTC, end=False) == dt.datetime(2026, 12, 21, 14, 30, tzinfo=UTC)
+    assert parse_when("next tuesday", UTC, end=False) is None and parse_when(None, UTC, end=False) is None
+
+
+@pytest.fixture
+def plan(monkeypatch):
+    """Set plan.lookups to what the planner should return; records each question it was asked."""
+
+    class Planner:
+        lookups: list[Lookup] = []
+        asked: list[str] = []
+
+        async def __call__(self, question, page):
+            self.asked.append(question)
+            return LookupPlan(lookups=self.lookups)
+
+    p = Planner()
+    monkeypatch.setattr(lookup_module, "plan_lookups", p)
+    return p
+
+
+def portal_build(pid: str) -> None:
+    """Build the graph from a sync test (the test client owns no event loop we could await on)."""
+    from anyio.from_thread import start_blocking_portal
+
+    with start_blocking_portal() as portal:
+        portal.call(build_thread_graph, pid)
+
+
+def _ask(client, auth, pid, q):
+    events = parse_sse(client.post("/v1/chat", json={"page_id": pid, "question": q, "fresh": True}, headers=auth).text)
+    return dict(events), events
+
+
+def test_who_sent_the_most_uses_the_counts(client, auth, fake_llm, plan):
+    pid = client.post("/v1/chats/ingest", json=CHAT, headers=auth).json()["page_id"]
+    plan.lookups = [Lookup(tool="people")]
+    fake_llm.answer = "Riya Sharma and Amit sent the most, 4 each [c3]."
+    done, _ = _ask(client, auth, pid, "Who sent the most messages?")
+    assert done["done"]["context"]["strategy"].endswith("+records")
+    user = fake_llm[-1][-1].content
+    assert "Messages per person (11 in all):" in user and "- Riya Sharma: 4 messages, first 2026-12-20 19:00" in user
+
+
+def test_one_persons_messages_on_a_day_bring_in_the_chunks_that_hold_them(client, auth, fake_llm, plan):
+    pid = client.post("/v1/chats/ingest", json=CHAT, headers=auth).json()["page_id"]
+    plan.lookups = [Lookup(tool="messages", sender="amit", since="2026-12-21", until="2026-12-21")]
+    fake_llm.answer = "Amit said the budget draft is ready [c1]."
+    done, events = _ask(client, auth, pid, "What did Amit say on Dec 21?")
+    user = fake_llm[-1][-1].content
+    assert "Messages by Amit from 2026-12-21 to 2026-12-21: 1 found." in user
+    assert "Amit: Budget draft is ready" in user  # the chunk holding it is in the excerpts
+    assert dict(events)["citations"]  # cited like any excerpt
+
+
+def test_decisions_come_from_the_graph(client, auth, fake_llm, plan, monkeypatch):
+    set_graph_store(MemoryGraph())
+    monkeypatch.setattr(build_module, "extract_session", fake_extract)
+    try:
+        pid = client.post("/v1/chats/ingest", json=CHAT, headers=auth).json()["page_id"]
+        portal_build(pid)  # in the app a background job builds it; here, directly
+        plan.lookups = [Lookup(tool="decisions", topic="budget")]
+        fake_llm.answer = "You approved the budget [c2]."
+        _ask(client, auth, pid, "What did we decide about the budget?")
+    finally:
+        set_graph_store(None)
+    user = fake_llm[-1][-1].content
+    assert "Decisions:" in user and "Looks good, decided: we approve the budget (by Riya Sharma)" in user
+
+
+def test_someone_not_in_the_chat_is_said_to_be_missing(client, auth, fake_llm, plan):
+    pid = client.post("/v1/chats/ingest", json=CHAT, headers=auth).json()["page_id"]
+    plan.lookups = [Lookup(tool="messages", sender="Zoe")]
+    _ask(client, auth, pid, "What did Zoe say?")
+    assert "No one called 'Zoe' is in this chat." in fake_llm[-1][-1].content
+
+
+def test_without_the_graph_it_says_so_and_still_answers(client, auth, fake_llm, plan):
+    pid = client.post("/v1/chats/ingest", json=CHAT, headers=auth).json()["page_id"]
+    plan.lookups = [Lookup(tool="topics")]
+    done, _ = _ask(client, auth, pid, "What were the main topics?")
+    assert "graph isn't available here" in fake_llm[-1][-1].content and done["done"]["route"]
+
+
+def test_nothing_to_look_up_changes_nothing(client, auth, fake_llm, plan):
+    pid = client.post("/v1/chats/ingest", json=CHAT, headers=auth).json()["page_id"]
+    plan.lookups = []
+    done, _ = _ask(client, auth, pid, "Where are we having dinner?")
+    assert "+records" not in done["done"]["context"]["strategy"] and plan.asked == ["Where are we having dinner?"]
+
+
+def test_lookups_only_for_chats(client, auth, fake_llm, plan):
+    from tests.test_api import SMALL
+
+    pid = client.post("/v1/pages/ingest", json=SMALL, headers=auth).json()["page_id"]
+    _ask(client, auth, pid, "How much is Pro?")
+    assert plan.asked == []

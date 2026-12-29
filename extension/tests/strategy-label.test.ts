@@ -11,6 +11,7 @@ describe('the answer footer says how the excerpts were found', () => {
     ['hybrid+symbols+rerank', '7 excerpts · hybrid search + symbol match + rerank'],
     ['keyword+symbols+explore', '7 excerpts · keyword search + symbol match + looked up code'],
     ['hybrid', '7 excerpts · hybrid search'],
+    ['hybrid+rerank+records', '7 excerpts · hybrid search + rerank + conversation records'],
   ])('%s', (strategy, want) => {
     expect(label(done(strategy))).toBe(want);
   });

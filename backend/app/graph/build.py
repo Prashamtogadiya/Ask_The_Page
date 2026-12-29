@@ -8,6 +8,7 @@ read is left without topics rather than failing the whole graph.
 Topics and entities are merged across sessions by name; names in decisions and entities are matched to the
 chat's people. Then communities of topics (GDS Leiden) group them into the main discussions."""
 
+import asyncio
 import logging
 from collections.abc import Iterable
 
@@ -22,6 +23,20 @@ from app.repository import get_repository
 log = logging.getLogger("askthepage.graph")
 
 MAX_SESSIONS = 60  # the newest sessions get topics and decisions (each is one helper call)
+RATE_LIMIT_TRIES = 4  # a free helper model allows ~10 calls a minute: a long chat waits for it, it isn't skipped
+MAX_WAIT_S = 65.0
+
+
+async def _extract_waiting(title: str, lines: list[str], known: list[str]) -> SessionFacts:
+    """One session's extraction; a rate limit is waited out (a background job has time), anything else raised."""
+    for attempt in range(RATE_LIMIT_TRIES):
+        try:
+            return await extract_session(title, lines, known)
+        except ProviderError as e:
+            if e.kind != "rate_limit" or attempt == RATE_LIMIT_TRIES - 1:
+                raise
+            await asyncio.sleep(min(MAX_WAIT_S, (e.retry_after or 10.0) + 1.0))
+    raise RuntimeError("unreachable")
 
 
 def resolver(people: list[dict]):
@@ -145,7 +160,7 @@ async def build_thread_graph(page_id: str, progress=None) -> dict:
         """One session (window), after the ones before it: it sees the topic names they used."""
         nonlocal done, failed
         try:
-            facts = await extract_session(page.title, [_line(r) for r in window], names)
+            facts = await _extract_waiting(page.title, [_line(r) for r in window], names)
         except ProviderError as e:
             if e.kind in ("auth", "missing_key", "billing"):  # every session would fail the same way
                 raise

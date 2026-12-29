@@ -244,3 +244,29 @@ async def test_each_session_is_told_the_topic_names_of_the_ones_before(client, a
     finally:
         set_graph_store(None)
     assert seen == [[], ["Dinner plans", "Q4 budget"], ["Dinner plans", "Q4 budget"]]
+
+
+async def test_a_rate_limited_session_is_waited_for_not_skipped(client, auth, monkeypatch):
+    """Free helper models allow ~10 calls a minute; a long chat's sessions must wait, not lose their topics."""
+    from app.agent.providers import ProviderError
+
+    set_graph_store(MemoryGraph())
+    calls = {"n": 0}
+
+    async def limited_once(title, lines, known_topics=None):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise ProviderError("groq", "rate_limit", 429, 0.01)
+        return await fake_extract(title, lines)
+
+    async def no_wait(_s):
+        return None
+
+    monkeypatch.setattr(build_module, "extract_session", limited_once)
+    monkeypatch.setattr(build_module.asyncio, "sleep", no_wait)
+    try:
+        pid = client.post("/v1/chats/ingest", json=CHAT, headers=auth).json()["page_id"]
+        summary = await build_thread_graph(pid)
+    finally:
+        set_graph_store(None)
+    assert summary["sessions_unread"] == 0 and summary["topics"] == 3 and calls["n"] == 4  # 3 sessions + 1 retry

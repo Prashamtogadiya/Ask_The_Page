@@ -912,6 +912,8 @@ async def explore(state: AgentState, config: RunnableConfig) -> dict:
     excerpts, cited and linked like the others. Skipped for summaries and when the symbol index already found the
     names the question asks about; any failure just leaves the excerpts as they were."""
     page = _page(state)
+    if page.source_type == "chat":
+        return await _chat_lookup(state, page)
     if (
         page.source_type != "repo"
         or not get_settings().code_tools_enabled
@@ -966,6 +968,34 @@ async def explore(state: AgentState, config: RunnableConfig) -> dict:
         extra.append(c)
         used += c.token_count
     return {"chunks": [asdict(c) for c in chunks + extra], "strategy": (state.get("strategy") or "") + "+explore"}
+
+
+async def _chat_lookup(state: AgentState, page) -> dict:
+    """A conversation (Phase C): counts, one person's messages on a day, decisions, topics: the helper model picks
+    up to three lookups (app/chat/lookup.py) whose results join the excerpts. Any failure: answer from the search."""
+    if state.get("route") not in ("page_qa", "summarize"):
+        return {}
+    from app.chat.lookup import look_up
+
+    chunks = [ChunkRecord(**c) for c in state.get("chunks", [])]
+    try:
+        _status("Checking the conversation's records…", "explore")
+        extra, done = await look_up(state["question"], page, chunks)
+    except Exception as e:  # no helper, a limit, an unparsable plan
+        log.info("chat lookup skipped (%s)", type(e).__name__)
+        return {}
+    if not extra:
+        return {}
+    log.info("chat lookup: %s", "; ".join(done))
+    budget = get_settings().context_budget_tokens
+    used = sum(c.token_count for c in chunks)
+    added = []
+    for c in extra:  # within the budget: the least relevant searched excerpts make room
+        while chunks and used + c.token_count > budget * 1.3:
+            used -= chunks.pop().token_count
+        added.append(c)
+        used += c.token_count
+    return {"chunks": [asdict(c) for c in chunks + added], "strategy": (state.get("strategy") or "") + "+records"}
 
 
 def build_graph(checkpointer: Any):

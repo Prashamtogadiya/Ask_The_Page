@@ -667,7 +667,7 @@ function strategyLabel(d: DoneInfo): string {
   if (d.context.strategy === 'none') return 'no page lookup';
   // e.g. "hybrid+symbols+rerank+explore": the search, then what was added to it, in order
   const [base, ...extras] = d.context.strategy.split('+');
-  const extraLabel: Record<string, string> = { symbols: 'symbol match', rerank: 'rerank', explore: 'looked up code' };
+  const extraLabel: Record<string, string> = { symbols: 'symbol match', rerank: 'rerank', explore: 'looked up code', records: 'conversation records' };
   const added = extras.map((x) => extraLabel[x] ?? x).map((x) => ` + ${x}`).join('');
   return `${n} excerpt${n === 1 ? '' : 's'} · ${kind[base ?? ''] ?? base}${added}`;
 }

@@ -107,6 +107,11 @@ async def ingest_chat(
             "oldest_reached": oldest_reached,
             "truncated": truncated,
             "timezone": timezone or "UTC",
+            # the span in the user's own time (the lookup planner turns "on Monday" into dates within it)
+            "first": min(times).astimezone(tz).strftime("%Y-%m-%d %H:%M")
+            if (times := [m.time for m in msgs if m.time])
+            else None,
+            "last": max(times).astimezone(tz).strftime("%Y-%m-%d %H:%M") if times else None,
             "chunker": CHAT_CHUNKER_VERSION,  # under "chat": pages' own "chunker" is the page chunker's version
         },
     }
