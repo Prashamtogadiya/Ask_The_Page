@@ -135,8 +135,9 @@ class ChatRecords:
                 until=parse_when(lk.until, self.tz, end=True),
                 contains=(lk.contains or "").strip() or None,
                 newest=lk.newest,
-                limit=MAX_MESSAGES,
+                limit=5000,  # all that match: the count is exact; only the first few become excerpts
             )
+            total, rows = len(rows), rows[:MAX_MESSAGES]
             parts = [
                 f"by {who}" if who else "",
                 f"from {lk.since}" if lk.since else "",
@@ -144,10 +145,13 @@ class ChatRecords:
                 f"containing {lk.contains!r}" if lk.contains else "",
             ]
             what = " ".join(x for x in parts if x) or "(all)"
-            capped = len(rows) == MAX_MESSAGES
-            self.done.append(f"messages {what}: {len(rows)}{'+' if capped else ''}")
-            shown = f" (showing the first {MAX_MESSAGES})" if capped else ""
-            self.lines.append(f"Messages {what}: {len(rows)} found{shown}.")
+            self.done.append(f"messages {what}: {total}")
+            shown = (
+                f"; the excerpts hold the {'newest' if lk.newest else 'first'} {MAX_MESSAGES}"
+                if total > MAX_MESSAGES
+                else ""
+            )
+            self.lines.append(f"Messages {what}: exactly {total} in the chat{shown}.")
             for r in rows:
                 if r["chunk_no"] not in self.chunk_nos:
                     self.chunk_nos.append(r["chunk_no"])

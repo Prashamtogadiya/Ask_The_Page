@@ -8,7 +8,7 @@ import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/compon
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { type AnswerChoices, type AnswerOption, type ConversationModel, findOption, shortModel } from '@/lib/models';
 import type { ProviderId } from '@/lib/providers';
-import { cn, glass } from '@/lib/utils';
+import { cn } from '@/lib/utils';
 
 function Tag({ children, tone }: { children: React.ReactNode; tone?: 'brand' }) {
   return (
@@ -179,8 +179,7 @@ export function ModelPicker(props: {
           aria-label={option ? `Model: ${option.model} (${option.providerName}). Change the model for this conversation` : 'No model can answer yet: add a key'}
           title={option ? `${option.model} · ${option.providerName}  (Ctrl+/)` : 'Add a key to choose a model'}
           className={cn(
-            glass,
-            'flex h-7 max-w-[11rem] min-w-0 shrink items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors',
+            'flex h-8 max-w-[11rem] min-w-0 shrink items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors hover:bg-accent',
             'hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
             option ? 'text-muted-foreground' : 'text-brand',
             current.unavailable && 'border-amber-400/60',

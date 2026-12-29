@@ -390,3 +390,32 @@ def test_when_planning_fails_the_question_itself_is_searched(client, auth, fake_
     pid = page(client, auth)
     auto_ask(client, auth, pid, "search the web for pgvector 0.8 release date")
     assert list(web) == ["pgvector 0.8 release date"]
+
+
+def test_page_only_never_searches_and_says_why_without_nagging(client, auth, fake_llm, monkeypatch):
+    """The composer's 'Page only' for one conversation: an explicit web request answers from the page, with its own
+    note (not 'off in Settings', not 'add a Tavily key'); a question the page can't answer gets no tip either."""
+    from pydantic import SecretStr
+
+    monkeypatch.setattr(get_settings(), "web_search_enabled", True)  # web search really available (no fixture
+    monkeypatch.setattr(get_settings(), "tavily_api_key", SecretStr("tvly-test-key-0123456789"))  # bypass)
+    searched: list[str] = []
+
+    async def fake(query, max_results):
+        searched.append(query)
+        return list(RESULTS)
+
+    monkeypatch.setattr(web_module, "search_impl", fake)
+    pid = page(client, auth)
+    body = {"page_id": pid, "question": "search the web for acme founders", "page_only": True}
+    events = parse_sse(client.post("/v1/chat", json=body, headers=auth).text)
+    notes = _warnings(events)
+    assert [w["reason"] for w in notes] == ["page_only"] and "set to Page only" in notes[0]["message"]
+    assert "approval_required" not in names(events) and searched == []
+    fake_llm.answer = "This page doesn't say."
+    body["question"] = "Who founded Acme?"
+    assert _warnings(parse_sse(client.post("/v1/chat", json=body, headers=auth).text)) == []
+    body["page_only"] = False  # the same question without it searches (not the page-only answer from the cache)
+    body["question"] = "search the web for acme founders"
+    ev = parse_sse(client.post("/v1/chat", json=body, headers=auth).text)
+    assert dict(ev)["done"]["route"] == "web"

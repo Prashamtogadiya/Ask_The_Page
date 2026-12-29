@@ -56,6 +56,8 @@ test('a WhatsApp chat: nothing is sent until asked; then all 120 messages are re
   // 30 in the page + 90 loaded by scrolling up; then stored on the backend, ready for questions
   await expect(panel.getByText(/120 messages · 3 people/)).toBeVisible({ timeout: 60_000 });
   expect(sent).toEqual(['/v1/chats/ingest']); // once, and only after the click
+  // its knowledge graph is built in the background, and the status line says when it's ready
+  await expect(panel.getByText(/graph: 1 topic, 0 decisions/)).toBeVisible({ timeout: 30_000 });
   // suggestions for a conversation rotate in the empty input
   await expect(panel.getByLabel('Ask a question')).toHaveAttribute('placeholder', /Try: (What was decided|Who sent the most messages|Summarize the last day|What is still open)\?/);
 

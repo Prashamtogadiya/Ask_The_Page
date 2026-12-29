@@ -71,7 +71,7 @@ def test_one_persons_messages_on_a_day_bring_in_the_chunks_that_hold_them(client
     fake_llm.answer = "Amit said the budget draft is ready [c1]."
     done, events = _ask(client, auth, pid, "What did Amit say on Dec 21?")
     user = fake_llm[-1][-1].content
-    assert "Messages by Amit from 2026-12-21 to 2026-12-21: 1 found." in user
+    assert "Messages by Amit from 2026-12-21 to 2026-12-21: exactly 1 in the chat." in user
     assert "Amit: Budget draft is ready" in user  # the chunk holding it is in the excerpts
     assert dict(events)["citations"]  # cited like any excerpt
 
@@ -118,3 +118,29 @@ def test_lookups_only_for_chats(client, auth, fake_llm, plan):
     pid = client.post("/v1/pages/ingest", json=SMALL, headers=auth).json()["page_id"]
     _ask(client, auth, pid, "How much is Pro?")
     assert plan.asked == []
+
+
+def test_on_a_chat_this_chat_means_the_conversation_not_small_talk(client, auth, fake_llm, plan, monkeypatch):
+    """The eval found it: the router called "Who sent the most messages in this chat?" small talk."""
+    import app.agent.llm as llm_module
+
+    async def small_talk(question, history):
+        return "chitchat"
+
+    monkeypatch.setattr(llm_module, "classify_route", small_talk)
+    pid = client.post("/v1/chats/ingest", json=CHAT, headers=auth).json()["page_id"]
+    plan.lookups = [Lookup(tool="people")]
+    done, _ = _ask(client, auth, pid, "Who sent the most messages in this chat?")
+    assert done["done"]["route"] == "page_qa" and "Messages per person" in fake_llm[-1][-1].content
+    done, _ = _ask(client, auth, pid, "thanks!")  # a real pleasantry is still one (the rules see it first)
+    assert done["done"]["route"] == "chitchat"
+
+
+def test_counting_one_persons_messages_is_exact_even_past_the_excerpt_cap(client, auth, fake_llm, plan):
+    from tests.test_chats import chat_body
+
+    pid = client.post("/v1/chats/ingest", json=chat_body(300), headers=auth).json()["page_id"]
+    plan.lookups = [Lookup(tool="messages", sender="Amit")]
+    _ask(client, auth, pid, "How many messages did Amit send?")
+    user = fake_llm[-1][-1].content
+    assert "Messages by Amit: exactly 100 in the chat; the excerpts hold the first 40." in user

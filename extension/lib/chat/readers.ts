@@ -275,8 +275,10 @@ export const gmail: ChatReader = {
 };
 
 // ---------------------------------------------------------------- any other conversation-like page
-const NAME_SEL = '[class*="author" i], [class*="sender" i], [class*="username" i], [class*="user-name" i], [class*="name" i], strong, b, h3, h4';
-const CLOCK = /\b\d{1,2}[:.]\d{2}(?:\s*[ap]\.?m\.?)?\b/i;
+// Not headings: an article's subheadings ("Tokenization", "Cost") are not people (Wikipedia read as a chat, 2026-12-29)
+const NAME_SEL = '[class*="author" i], [class*="sender" i], [class*="username" i], [class*="user-name" i], [class*="name" i], strong, b';
+// 14:03, 2:03 PM, 2.03 pm: not 1.58 (a decimal) on its own
+const CLOCK = /\b(?:\d{1,2}:\d{2}(?:\s*[ap]\.?m\.?)?|\d{1,2}\.\d{2}\s*[ap]\.?m\.?)(?![\d.])/i;
 
 /** Finds a list of at least 5 sibling blocks that each have a short name and some text (and usually a time):
  *  forums, comment threads, support chats, exported transcripts. */
@@ -342,8 +344,18 @@ function readGeneric(doc: Document): ChatMessage[] {
     if (!p) return;
     out.push({ id: attr(k, 'id') || attr(k, 'data-id') || `m${i}`, sender: p.sender, time: p.time, time_text: p.timeText, text: p.text, ...mentionsIn(p.text) });
   });
-  // a conversation has at least two people
-  return new Set(out.map((m) => m.sender)).size >= 2 ? out : [];
+  return looksLikeConversation(out) ? out : [];
+}
+
+/** What sets a conversation apart from an article, a menu or a list of links (all made of repeated blocks too):
+ *  at least two people, who each speak more than once on average; most messages have a time; and messages are
+ *  short, not whole sections. */
+export function looksLikeConversation(msgs: ChatMessage[]): boolean {
+  const people = new Set(msgs.map((m) => m.sender)).size;
+  if (people < 2 || msgs.length < people * 1.5) return false;
+  if (msgs.filter((m) => m.time || m.time_text).length < msgs.length * 0.6) return false;
+  const lengths = msgs.map((m) => m.text.length).sort((a, b) => a - b);
+  return (lengths[Math.floor(lengths.length / 2)] ?? 0) <= 600;
 }
 
 // ---------------------------------------------------------------- choosing a reader

@@ -1,5 +1,5 @@
-// The composer. Context chip + quick actions sit in a slim toolbar above a single-line pill input with a
-// border that flows with the theme's colours. Patterns (Shape of AI): scope visible at the input, context as a removable chip,
+// The composer: one card (what the answer reads, the question, a toolbar with "+" and the web chip on the left,
+// model and Send on the right), its border flowing with the theme's colours. Patterns (Shape of AI): scope visible at the input, context as a removable chip,
 // quick actions as scaffolding, stop always in the send button's place. Icons: Radix Icons (15px grid: crisp
 // at small sizes; shadcn's original "new-york" set).
 import {
@@ -10,6 +10,7 @@ import {
   GlobeIcon,
   ImageIcon,
   ListBulletIcon,
+  PlusIcon,
   MagicWandIcon,
   ReaderIcon,
   TableIcon,
@@ -18,6 +19,14 @@ import {
 } from '@radix-ui/react-icons';
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { RippleButton } from '@/components/ui/ripple-button';
@@ -29,12 +38,12 @@ import { cn, glass } from '@/lib/utils';
 export const MAX_QUESTION_CHARS = 2000; // the backend's limit
 const LONG_PASTE_CHARS = 1200; // longer pastes become a "Pasted text" chip (Claude's pattern)
 const COUNTER_FROM = 1600;
-const ONE_LINE_PX = 40;
 
 export interface ComposerContext {
   kind: 'page' | 'pdf' | 'video' | 'selection' | 'pasted';
   title: string;
   detail?: string;
+  about?: string; // how it's read ("semantic search"): a tooltip, not jargon in the chip
   text?: string; // selection / pasted text, previewed from the chip
   status?: 'loading' | 'ready' | 'error';
   error?: string;
@@ -90,7 +99,7 @@ function ContextChip({ ctx }: { ctx: ComposerContext }) {
           </PopoverContent>
         </Popover>
       ) : (
-        <div className={pill} title={ctx.title}>
+        <div className={pill} title={ctx.about ? `${ctx.title} · ${ctx.about}` : ctx.title}>
           {label}
         </div>
       )}
@@ -178,6 +187,8 @@ export function Composer(props: {
   hints?: string[];
   /** The model picker (model-picker.tsx), shown in the toolbar. */
   modelPicker?: ReactNode;
+  /** The web-search chip: Auto or Page only for this conversation. */
+  web?: WebMode;
   /** Images attached to the next question (pasted, dropped or uploaded): url is null while one is being prepared. */
   images?: {
     items: AttachedImage[];
@@ -189,7 +200,6 @@ export function Composer(props: {
   const ref = props.inputRef;
   const [menuIndex, setMenuIndex] = useState(0);
   const [menuDismissed, setMenuDismissed] = useState(false);
-  const [multiline, setMultiline] = useState(false);
   const scope = props.context?.kind === 'selection' || props.context?.kind === 'pasted' ? 'selection' : 'page';
   const menu = menuDismissed ? [] : matchCommands(props.value);
   const images = props.images?.items ?? [];
@@ -208,8 +218,7 @@ export function Composer(props: {
     const el = ref.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
-    setMultiline(el.scrollHeight > ONE_LINE_PX); // a long question grows the pill and softens its corners
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`; // grows to ~6 lines, then scrolls
   }, [props.value, ref]);
   useEffect(() => setMenuIndex(0), [menu.length]);
 
@@ -276,116 +285,89 @@ export function Composer(props: {
         </div>
       )}
 
-      {props.images && <Attachments items={images} note={props.images.note} onRemove={props.images.onRemove} />}
-
-      {/* toolbar: what the answer will read, and quick actions */}
-      <div data-composer-toolbar className="flex min-w-0 items-center gap-2">
-        <div className="min-w-0 flex-1">{props.context && <ContextChip ctx={props.context} />}</div>
-        {props.modelPicker}
-        {/* frosted, so the icons stay readable when the theme's art passes behind them */}
-        <div className={cn(glass, 'flex shrink-0 items-center rounded-full px-0.5')}>
-          {COMMANDS.map((c) => {
-            const Icon = COMMAND_ICON[c.id];
-            return (
-              <Tooltip key={c.id}>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    disabled={props.disabled || props.busy}
-                    onClick={() => runCommand(c)}
-                    aria-label={c.label}
-                    className="grid size-7 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
-                  >
-                    <Icon className="size-[15px]" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  {c.label} <span className="opacity-60">/{c.id}</span>
-                </TooltipContent>
-              </Tooltip>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* the input: a single-line pill; its border flows with the theme's colours (Plain: a still rim of light) */}
+      {/* One card (the pattern of Claude, ChatGPT and AI SDK's prompt input): what the answer reads and any
+          attachments, then the question, then a toolbar: tools on the left, model and Send on the right. */}
       <div
+        data-composer-toolbar
         className={cn(
           glass,
-          'shine-border flex items-end gap-1.5 py-1 pr-1 pl-4 transition-[border-radius,box-shadow,border-color]',
-          multiline ? 'rounded-[20px]' : 'rounded-full',
+          'shine-border flex flex-col gap-0.5 rounded-[22px] px-2 pt-2 pb-1.5 transition-[box-shadow,border-color]',
           'focus-within:border-brand/40 focus-within:ring-4 focus-within:ring-brand/10',
           props.disabled && 'opacity-60',
         )}
       >
-        <textarea
-          ref={ref}
-          rows={1}
-          value={props.value}
-          placeholder={hint ? `Try: ${hint}` : props.placeholder}
-          disabled={props.disabled}
-          aria-label="Ask a question"
-          onChange={(e) => props.onChange(e.target.value)}
-          onPaste={(e) => {
-            const text = e.clipboardData.getData('text/plain');
-            if (props.onPasteLong && text.length > LONG_PASTE_CHARS) {
-              e.preventDefault();
-              props.onPasteLong(text);
-            }
-          }}
-          onKeyDown={(e) => {
-            if (menu.length) {
-              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                e.preventDefault();
-                setMenuIndex((i) => (i + (e.key === 'ArrowDown' ? 1 : menu.length - 1)) % menu.length);
-                return;
-              }
-              if (e.key === 'Enter' || e.key === 'Tab') {
-                e.preventDefault();
-                const c = menu[menuIndex];
-                if (c) runCommand(c);
-                return;
-              }
-              if (e.key === 'Escape') {
-                e.preventDefault();
-                setMenuDismissed(true);
-                return;
-              }
-            }
-            if (e.key === 'Escape' && props.busy) {
-              e.preventDefault();
-              props.onStop();
-              return;
-            }
-            if (e.key === 'Tab' && !e.shiftKey && hint && !props.value) {
-              e.preventDefault(); // take the suggestion; the next Tab moves focus on as usual
-              props.onChange(hint);
-              return;
-            }
-            if (e.key === 'ArrowUp' && !props.value && props.lastQuestion) {
-              e.preventDefault(); // edit the last question, like a terminal
-              props.onChange(props.lastQuestion);
-              return;
-            }
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              if (canSend && resolved) submit(resolved, true);
-            }
-          }}
-          className="max-h-[132px] min-h-8 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-5 outline-none placeholder:truncate placeholder:text-muted-foreground disabled:cursor-not-allowed"
-        />
-        {hint && (
-          <kbd className="mb-2 self-end font-mono text-[10px] leading-4 tracking-tight text-muted-foreground" title="Press Tab to use this suggestion">
-            ⇥ tab
-          </kbd>
+        {(props.context || images.length > 0 || props.images?.note) && (
+          <div className="flex min-w-0 flex-col gap-1.5 px-1 pb-0.5">
+            {props.context && <ContextChip ctx={props.context} />}
+            {props.images && <Attachments items={images} note={props.images.note} onRemove={props.images.onRemove} />}
+          </div>
         )}
-        {props.value.length >= COUNTER_FROM && (
-          <span className={cn('self-center text-[11px] tabular-nums', tooLong ? 'text-destructive' : 'text-muted-foreground')}>
-            {props.value.length.toLocaleString()}/{MAX_QUESTION_CHARS.toLocaleString()}
-          </span>
-        )}
-        {props.images && (
-          <>
+        <div className="flex items-end gap-1">
+          <textarea
+            ref={ref}
+            rows={1}
+            value={props.value}
+            placeholder={hint ? `Try: ${hint}` : props.placeholder}
+            disabled={props.disabled}
+            aria-label="Ask a question"
+            onChange={(e) => props.onChange(e.target.value)}
+            onPaste={(e) => {
+              const text = e.clipboardData.getData('text/plain');
+              if (props.onPasteLong && text.length > LONG_PASTE_CHARS) {
+                e.preventDefault();
+                props.onPasteLong(text);
+              }
+            }}
+            onKeyDown={(e) => {
+              if (menu.length) {
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setMenuIndex((i) => (i + (e.key === 'ArrowDown' ? 1 : menu.length - 1)) % menu.length);
+                  return;
+                }
+                if (e.key === 'Enter' || e.key === 'Tab') {
+                  e.preventDefault();
+                  const c = menu[menuIndex];
+                  if (c) runCommand(c);
+                  return;
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setMenuDismissed(true);
+                  return;
+                }
+              }
+              if (e.key === 'Escape' && props.busy) {
+                e.preventDefault();
+                props.onStop();
+                return;
+              }
+              if (e.key === 'Tab' && !e.shiftKey && hint && !props.value) {
+                e.preventDefault(); // take the suggestion; the next Tab moves focus on as usual
+                props.onChange(hint);
+                return;
+              }
+              if (e.key === 'ArrowUp' && !props.value && props.lastQuestion) {
+                e.preventDefault(); // edit the last question, like a terminal
+                props.onChange(props.lastQuestion);
+                return;
+              }
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                if (canSend && resolved) submit(resolved, true);
+              }
+            }}
+            className="max-h-[160px] min-h-10 min-w-0 flex-1 resize-none bg-transparent px-2 py-2 text-[15px] leading-6 outline-none placeholder:truncate placeholder:text-muted-foreground disabled:cursor-not-allowed"
+          />
+          {hint && (
+            <kbd className="mr-1 mb-2.5 self-end font-mono text-[10px] leading-4 tracking-tight text-muted-foreground" title="Press Tab to use this suggestion">
+              ⇥ tab
+            </kbd>
+          )}
+        </div>
+
+        <div className="flex min-w-0 items-center gap-1">
+          {props.images && (
             <input
               ref={fileInput}
               type="file"
@@ -399,44 +381,113 @@ export function Composer(props: {
                 if (files.length) props.images?.onAdd(files);
               }}
             />
+          )}
+          <DropdownMenu>
             <Tooltip>
               <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  onClick={() => fileInput.current?.click()}
-                  disabled={props.disabled || images.length >= MAX_IMAGES}
-                  aria-label="Attach images"
-                  className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
-                >
-                  <ImageIcon className="size-4" />
-                </button>
+                <DropdownMenuTrigger asChild>
+                  <button type="button" disabled={props.disabled} aria-label="Add images and quick actions" className={TOOL}>
+                    <PlusIcon className="size-4" />
+                  </button>
+                </DropdownMenuTrigger>
               </TooltipTrigger>
-              <TooltipContent>
-                {images.length >= MAX_IMAGES ? `Up to ${MAX_IMAGES} images per question` : 'Attach images · or paste or drop them'}
-              </TooltipContent>
+              <TooltipContent>Images and quick actions · type / for them too</TooltipContent>
             </Tooltip>
-          </>
-        )}
-        <Tooltip>
-          <TooltipTrigger asChild>
-            {/* one button that is Send or Stop (one shader surface, not a new one each time it changes) */}
-            <RippleButton
-              type={props.busy ? 'button' : 'submit'}
-              onClick={props.busy ? props.onStop : undefined}
-              disabled={!props.busy && !canSend}
-              aria-label={props.busy ? 'Stop' : 'Send'}
-              className={SEND}
-            >
-              {props.busy ? <span className="size-2.5 rounded-[2px] bg-current" /> : <ArrowUpIcon className="size-4" />}
-            </RippleButton>
-          </TooltipTrigger>
-          <TooltipContent>{props.busy ? 'Stop (Esc)' : 'Send (Enter) · new line: Shift+Enter · commands: /'}</TooltipContent>
-        </Tooltip>
+            <DropdownMenuContent side="top" align="start" sideOffset={8} className="w-60">
+              {props.images && (
+                <>
+                  <DropdownMenuItem disabled={images.length >= MAX_IMAGES} onSelect={() => fileInput.current?.click()}>
+                    <ImageIcon className="size-4" />
+                    <span className="flex-1">{images.length >= MAX_IMAGES ? `Up to ${MAX_IMAGES} images` : 'Attach images'}</span>
+                    <span className="text-xs text-muted-foreground">or paste</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Quick actions</DropdownMenuLabel>
+              {COMMANDS.map((c) => {
+                const Icon = COMMAND_ICON[c.id];
+                return (
+                  <DropdownMenuItem key={c.id} disabled={props.busy} onSelect={() => runCommand(c)}>
+                    <Icon className="size-4" />
+                    <span className="flex-1">{c.label}</span>
+                    <span className="font-mono text-[11px] text-muted-foreground">/{c.id}</span>
+                  </DropdownMenuItem>
+                );
+              })}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {props.web && <WebChip web={props.web} disabled={props.disabled} />}
+          <span className="flex-1" />
+          {props.value.length >= COUNTER_FROM && (
+            <span className={cn('px-1 text-[11px] tabular-nums', tooLong ? 'text-destructive' : 'text-muted-foreground')}>
+              {props.value.length.toLocaleString()}/{MAX_QUESTION_CHARS.toLocaleString()}
+            </span>
+          )}
+          {props.modelPicker}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              {/* one button that is Send or Stop (one shader surface, not a new one each time it changes) */}
+              <RippleButton
+                type={props.busy ? 'button' : 'submit'}
+                onClick={props.busy ? props.onStop : undefined}
+                disabled={!props.busy && !canSend}
+                aria-label={props.busy ? 'Stop' : 'Send'}
+                className={SEND}
+              >
+                {props.busy ? <span className="size-2.5 rounded-[2px] bg-current" /> : <ArrowUpIcon className="size-4" />}
+              </RippleButton>
+            </TooltipTrigger>
+            <TooltipContent>{props.busy ? 'Stop (Esc)' : 'Send (Enter) · new line: Shift+Enter · commands: /'}</TooltipContent>
+          </Tooltip>
+        </div>
       </div>
     </form>
   );
 }
 
-// a crisp 32px circle: solid fill, hairline top highlight, small shadow; dims (not greys out) when idle
+// a crisp 32px circle in the theme's colour (Koi orange, Jellyfish amber…): solid when it can send, faint when not
 const SEND =
-  'grid size-8 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground shadow-[inset_0_1px_0_oklch(1_0_0/0.18),0_1px_2px_oklch(0_0_0/0.25)] transition-[filter,transform] motion-safe:hover:-translate-y-px hover:brightness-110 motion-safe:active:scale-95 disabled:pointer-events-none disabled:opacity-35';
+  'grid size-8 shrink-0 place-items-center rounded-full bg-brand text-brand-foreground shadow-[inset_0_1px_0_oklch(1_0_0/0.2),0_1px_2px_oklch(0_0_0/0.25)] transition-[filter,transform,opacity] motion-safe:hover:-translate-y-px hover:brightness-110 motion-safe:active:scale-95 disabled:pointer-events-none disabled:opacity-30 disabled:shadow-none';
+const TOOL =
+  'grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40';
+
+export interface WebMode {
+  mode: 'auto' | 'page'; // this conversation: search when needed, or the page only
+  available: boolean; // web search is set up (a Tavily key, not off in Settings)
+  onToggle: () => void;
+  onSetup: () => void; // not set up: Settings, at Tavily
+}
+
+/** "Web: auto" ⇄ "Page only" for this conversation; "Web: off" (to Settings) when web search isn't set up. */
+function WebChip({ web, disabled }: { web: WebMode; disabled?: boolean }) {
+  const on = web.available && web.mode === 'auto';
+  const label = !web.available ? 'Web: off' : on ? 'Web: auto' : 'Page only';
+  const tip = !web.available
+    ? 'Web search needs a Tavily key (or is off in Settings): set it up'
+    : on
+      ? 'Searches the web when the page doesn’t have the answer. Click for page only'
+      : 'Answers from the page only, never the web. Click to allow web search';
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={web.available ? web.onToggle : web.onSetup}
+          aria-label={`${label}. ${tip}`}
+          aria-pressed={web.available ? on : undefined}
+          className={cn(
+            'flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors',
+            'focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40',
+            on ? 'border-brand/30 bg-brand-soft text-brand' : 'border-border text-muted-foreground hover:text-foreground',
+          )}
+        >
+          {on || !web.available ? <GlobeIcon className="size-3.5" /> : <FileTextIcon className="size-3.5" />}
+          {label}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>{tip}</TooltipContent>
+    </Tooltip>
+  );
+}

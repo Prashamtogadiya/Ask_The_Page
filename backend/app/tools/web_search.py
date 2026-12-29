@@ -45,23 +45,27 @@ def web_search_available() -> bool:
     return current().usable("web") is not None
 
 
-def web_unavailable_reason() -> str | None:
-    """Why web search can't run: "off" (the user turned it off in Settings) or "no_key" (no Tavily key here: the
-    user can add one). None: it can run."""
+def web_unavailable_reason(page_only: bool = False) -> str | None:
+    """Why web search can't run: "page_only" (this conversation, from the composer), "off" (turned off in Settings)
+    or "no_key" (no Tavily key here: the user can add one). None: it can run."""
+    if page_only:  # the conversation is set to "Page only" in the composer (the graph state carries it)
+        return "page_only"
     if web_search_available():
         return None
     return "off" if current().turned_off("web") else "no_key"
 
 
-def web_unavailable_warning(*, page_abstained: bool = False) -> dict | None:
+def web_unavailable_warning(*, page_abstained: bool = False, page_only: bool = False) -> dict | None:
     """The note under an answer; the panel shows "Add a Tavily key" for reason no_key."""
-    reason = web_unavailable_reason()
+    reason = web_unavailable_reason(page_only)
     if reason is None:
         return None
     if page_abstained:  # the page didn't answer: say what would have helped (only when the user can fix it)
         if reason != "no_key":
             return None
         message = "With a free Tavily key, it can search the web when the page doesn't say."
+    elif reason == "page_only":
+        message = "This conversation is set to Page only, so the answer doesn't search the web."
     elif reason == "off":
         message = "Web search is off in Settings, so this answer uses the page only."
     else:

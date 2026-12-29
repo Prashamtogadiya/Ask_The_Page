@@ -128,7 +128,14 @@ type PageState =
       headings: string[]; // the page's section headings, for contextual starter questions
       repo?: { host: string; path: string; commit: string; files: number; embedded: number }; // a repository's code
       chat?: ChatHint; // a page that also reads as a conversation (a forum thread): offered as one
-      conversation?: { site: ChatSite; messages: number; people: number; oldestReached: boolean }; // a chat, read
+      conversation?: {
+        site: ChatSite;
+        messages: number;
+        people: number;
+        oldestReached: boolean;
+        // its knowledge graph (Phase C): built in the background; questions work meanwhile
+        graph?: { status: 'building' | 'ready' | 'failed'; step?: string; topics?: number; decisions?: number };
+      };
     }
   // a chat app's conversation (Phase C): private, so nothing is read until the user asks (ChatCard)
   | { kind: 'chat'; hint: ChatHint; url: string };
@@ -180,6 +187,8 @@ export default function App() {
   const [threads, setThreads] = useState<Record<string, string>>({});
   // the model each conversation answers with, from the picker in the chat box (none: the default from Settings)
   const [picks, setPicks] = useState<Record<string, string>>({});
+  // "Page only" conversations (the composer's web chip); the rest search the web when needed
+  const [pageOnly, setPageOnly] = useState<Record<string, boolean>>({});
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
@@ -414,15 +423,38 @@ export default function App() {
           messages: res.messages.length,
           people: res.participants.length,
           oldestReached: res.oldest_reached,
+          ...(out.graph_job ? { graph: { status: 'building' as const } } : {}),
         };
       }
       setPage(ready);
+      if (out.graph_job) void followGraph(out.graph_job, out.page_id);
     } catch (e) {
       if (e instanceof NeedsPermissionError) setPage({ kind: 'needs_permission' });
       setChatRun({ busy: false, count: 0, error: e instanceof Error ? e.message : String(e) });
     }
   };
   const cancelChat = () => tab && void stopChatCapture(tab.id);
+  /** The chat's graph job, followed until it's done (every 3 s, at most 15 minutes), shown in the status line. */
+  const followGraph = async (jobId: string, pageId: string) => {
+    const setGraph = (graph: NonNullable<NonNullable<Extract<PageState, { kind: 'ready' }>['conversation']>['graph']>) =>
+      setPage((p) => (p.kind === 'ready' && p.pageId === pageId && p.conversation ? { ...p, conversation: { ...p.conversation, graph } } : p));
+    const until = Date.now() + 15 * 60_000;
+    while (Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 3000));
+      try {
+        const j = await getJob(jobId);
+        if (j.status === 'succeeded') {
+          const r = j.result ?? {};
+          return setGraph({ status: 'ready', topics: Number(r.topics ?? 0), decisions: Number(r.decisions ?? 0) });
+        }
+        if (j.status === 'failed' || j.status === 'cancelled') return setGraph({ status: 'failed' });
+        const p = j.progress;
+        setGraph({ status: 'building', step: p.total ? `${p.done ?? 0}/${p.total}` : undefined });
+      } catch {
+        /* a blip: keep following */
+      }
+    }
+  };
   /** A page that also reads as a conversation (a forum thread): switch to reading it as one. */
   const readAsChat = (hint: ChatHint) => {
     if (page.kind !== 'ready') return;
@@ -618,6 +650,9 @@ export default function App() {
       })
     : null;
   const convModel = choices ? conversationModel(choices, chatKey ? picks[chatKey] : undefined) : null;
+  // web search set up: the user's Tavily key, or this backend's own, and not switched off in Settings
+  const webModel = providers.models.web;
+  const webAvailable = webModel !== 'off' && (!!webModel || health?.installation_roles?.web === true);
   // The model failed (rate limit, outage, retired model), or a rate limit is being waited out: offer another
   // model, to answer now. While waiting, the waiting request is stopped first (switchNow).
   const switchFor = (m: Msg) => {
@@ -802,6 +837,7 @@ export default function App() {
           ...(threads[key] ? { thread_id: threads[key] } : {}),
           ...(opts.fresh ? { fresh: true } : {}),
           ...(opts.regenerate ? { regenerate: true } : {}),
+          ...(pageOnly[key] ? { page_only: true } : {}),
         },
         {
           onStatus: (s, waitS, waitingFor) =>
@@ -1098,17 +1134,17 @@ export default function App() {
       ? {
           kind: page.pdf ? 'pdf' : page.video && !page.video.fallback ? 'video' : 'page',
           title: page.title || 'This page',
+          // facts people care about in the chip; how it's searched only in the tooltip
           detail: page.pdf
             ? `${page.pdf.pages} page${page.pdf.pages === 1 ? '' : 's'}`
             : page.video?.durationS
               ? fmtTime(page.video.durationS)
               : page.repo
                 ? `code · ${page.repo.files} files`
-                : page.strategy === 'stuff'
-                  ? 'whole page'
-                  : page.keywordOnly
-                    ? 'keyword search'
-                    : 'semantic search',
+                : page.conversation
+                  ? `${page.conversation.messages.toLocaleString()} messages`
+                  : undefined,
+          about: page.strategy === 'stuff' ? 'read whole' : page.keywordOnly ? 'keyword search' : 'semantic search',
         }
       : null;
 
@@ -1187,6 +1223,7 @@ export default function App() {
           setChats((c) => ({ ...c, [chatKey]: [] }));
           setThreads(({ [chatKey]: _old, ...rest }) => rest); // next question starts a fresh memory thread
           setPicks(({ [chatKey]: _old, ...rest }) => rest); // and with the default model
+          setPageOnly(({ [chatKey]: _old, ...rest }) => rest); // and web search when needed
         }}
       />
 
@@ -1396,6 +1433,16 @@ export default function App() {
       </MessageScrollerProvider>
 
       <Composer
+        web={
+          chatKey
+            ? {
+                mode: pageOnly[chatKey] ? 'page' : 'auto',
+                available: webAvailable,
+                onToggle: () => setPageOnly((s) => ({ ...s, [chatKey]: !s[chatKey] })),
+                onSetup: () => openSettings('tavily'),
+              }
+            : undefined
+        }
         modelPicker={
           choices &&
           convModel && (
@@ -1489,6 +1536,8 @@ function pageTone(page: PageState): PageTone {
   }
 }
 
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
 /** The page's status in words (for screen readers; the button shows PageStatus). */
 function pageStatusText(page: PageState): string {
   switch (page.kind) {
@@ -1543,6 +1592,9 @@ function PageStatus({ page }: { page: PageState }) {
             <span className="font-medium text-success">{SITE_NAMES[c.site]}</span> · {c.messages.toLocaleString()} messages ·{' '}
             {c.people} {c.people === 1 ? 'person' : 'people'}
             {c.oldestReached ? '' : ' · newest only'} · {page.keywordOnly ? 'keyword search' : page.strategy === 'stuff' ? 'whole chat' : 'semantic search'}
+            {c.graph?.status === 'building' && ` · building the graph${c.graph.step ? ` (${c.graph.step} sessions)` : ''}…`}
+            {c.graph?.status === 'ready' && ` · graph: ${plural(c.graph.topics ?? 0, 'topic')}, ${plural(c.graph.decisions ?? 0, 'decision')}`}
+            {c.graph?.status === 'failed' && ' · graph unavailable'}
           </span>
         );
       }

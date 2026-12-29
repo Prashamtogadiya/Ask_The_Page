@@ -6,6 +6,12 @@ import { type AttachedImage, Composer, imageQuestion } from '@/entrypoints/sidep
 import { TooltipProvider } from '@/components/ui/tooltip';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+// Radix menus measure themselves with ResizeObserver, which jsdom doesn't have
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
 
 const URL1 = 'data:image/jpeg;base64,/9j/AAAA';
 type Props = {
@@ -43,7 +49,15 @@ describe('attached images in the composer', () => {
   let root: ReturnType<typeof createRoot>;
   const q = <T extends Element>(sel: string) => host.querySelector<T>(sel);
   const send = () => q<HTMLButtonElement>('button[aria-label="Send"]')!;
-  const attach = () => q<HTMLButtonElement>('button[aria-label="Attach images"]')!;
+  const plus = () => q<HTMLButtonElement>('button[aria-label="Add images and quick actions"]')!;
+  /** "Attach images" lives in the "+" menu: open it (by keyboard, as Radix menus open) and find the item. */
+  const attachItem = () => {
+    act(() => {
+      plus().focus();
+      plus().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => /images/i.test(el.textContent ?? ''))!;
+  };
   const mount = (p: Props) => act(() => root.render(createElement(Harness, p)));
 
   beforeEach(() => {
@@ -86,7 +100,7 @@ describe('attached images in the composer', () => {
   it('the upload button passes on the chosen files, and stops at three images', () => {
     const onAdd = vi.fn();
     mount({ onAdd });
-    expect(attach().disabled).toBe(false);
+    expect(attachItem().getAttribute('aria-disabled')).not.toBe('true');
     const input = q<HTMLInputElement>('input[type="file"]')!;
     expect(input.multiple).toBe(true);
     expect(input.accept).toContain('image/png');
@@ -94,8 +108,11 @@ describe('attached images in the composer', () => {
     Object.defineProperty(input, 'files', { value: [png], configurable: true });
     act(() => void input.dispatchEvent(new Event('change', { bubbles: true })));
     expect(onAdd).toHaveBeenCalledWith([png]);
+    act(() => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     mount({ onAdd, items: [1, 2, 3].map((id) => ({ id, url: URL1 })) });
-    expect(attach().disabled).toBe(true);
+    const full = attachItem();
+    expect(full.getAttribute('aria-disabled')).toBe('true');
+    expect(full.textContent).toContain('Up to 3 images');
   });
 
   it('says why an image was not attached', () => {
@@ -105,6 +122,7 @@ describe('attached images in the composer', () => {
 
   it('images can be attached while an answer is coming, for the next question', () => {
     mount({ busy: true });
-    expect(attach().disabled).toBe(false);
+    expect(plus().disabled).toBe(false);
+    expect(attachItem().getAttribute('aria-disabled')).not.toBe('true');
   });
 });

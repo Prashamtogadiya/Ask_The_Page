@@ -1137,7 +1137,7 @@ export function AssistantMessage(props: {
             <div key={w.type + w.message} className={cn('mt-2 flex items-start gap-2 rounded-md border px-2.5 py-1.5 text-xs', style.className)}>
               <Icon className="mt-px size-3.5 shrink-0" />
               <span className="flex-1">{w.message}</span>
-              {w.type === 'web_unavailable' && props.onOpenSettings && (
+              {w.type === 'web_unavailable' && w.reason !== 'page_only' && props.onOpenSettings && (
                 <Button
                   size="xs"
                   variant="outline"

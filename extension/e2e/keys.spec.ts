@@ -292,3 +292,19 @@ test('Auto: a simple question goes to the fast model, and the footer says which 
   await expect(panel.getByText('The Pro plan costs $12 per month').first()).toBeVisible({ timeout: 20_000 });
   await expect(panel.getByText(/gpt-oss-20b \(Auto: a simple lookup\)/)).toBeVisible(); // the helper's faster model
 });
+
+test('the composer: quick actions from the + menu, and the web chip leads to setting up web search', async () => {
+  const panel = await openPanel();
+  await panel.getByRole('button', { name: 'Use this page' }).click();
+  await expect(panel.getByText('Ready', { exact: true })).toBeVisible({ timeout: 15_000 });
+  // no Tavily key on this backend: the chip says so, and opens Settings at Tavily
+  const chip = panel.getByRole('button', { name: /^Web: off/ });
+  await expect(chip).toBeVisible();
+  await chip.click();
+  await expect(panel.getByLabel('Tavily API key')).toBeVisible();
+  await panel.getByRole('button', { name: 'Back to the chat' }).click();
+  // a quick action, by keyboard: open "+", pick "Key points"
+  await panel.getByRole('button', { name: 'Add images and quick actions' }).click();
+  await panel.getByRole('menuitem', { name: /Key points/ }).click();
+  await expect(panel.getByText('The Pro plan costs $12 per month').first()).toBeVisible({ timeout: 20_000 });
+});

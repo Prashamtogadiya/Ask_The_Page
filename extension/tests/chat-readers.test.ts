@@ -180,6 +180,23 @@ describe('any conversation-like page', () => {
     expect(chatHint(article, 'https://news.example/a')).toBeNull();
   });
 
+  it('an article whose sections have subheadings is not a conversation (Wikipedia was, once)', () => {
+    const sections = ['Tokenization', 'Cost', 'Attention mechanism', 'Scaling laws', 'Perplexity', 'Hallucinations', 'Sycophancy'];
+    const wiki = page(
+      `<div class="mw-parser-output">${sections
+        .map((h, i) => `<section id="s${i}"><h3>${h}</h3><p>${'A long paragraph about the subject, with numbers like 1.58 and 0.34. '.repeat(12)}</p></section>`)
+        .join('')}</div>`,
+    );
+    expect(chatHint(wiki, 'https://en.wikipedia.org/wiki/Large_language_model')).toBeNull();
+  });
+
+  it('blocks with names but no times, or everyone speaking once, are not a conversation', () => {
+    const noTimes = page(`<ul>${['ann', 'bob', 'ann', 'bob', 'ann', 'bob'].map((p) => `<li><span class="author">${p}</span><p>a note</p></li>`).join('')}</ul>`);
+    expect(chatHint(noTimes, 'https://x.example/')).toBeNull();
+    const once = page(`<ul>${['ann', 'bob', 'cy', 'dee', 'eve', 'fay'].map((p, i) => `<li><span class="author">${p}</span><time datetime="2026-12-28T1${i}:00:00Z">x</time><p>a note</p></li>`).join('')}</ul>`);
+    expect(chatHint(once, 'https://x.example/')).toBeNull();
+  });
+
   it('a list by one person is not a conversation either', () => {
     const solo = page(`<ul>${'<li><b>alice</b> wrote a note about things</li>'.repeat(8)}</ul>`);
     expect(chatHint(solo, 'https://x.example/')).toBeNull();

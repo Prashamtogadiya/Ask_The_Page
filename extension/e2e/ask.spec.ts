@@ -121,7 +121,9 @@ test('attach images by upload, paste and drop, and ask about them', async () => 
   await give('paste');
   await expect(panel.getByText('Up to 3 images per question.')).toBeVisible();
   await expect(toSend).toHaveCount(3);
-  await expect(panel.getByRole('button', { name: 'Attach images' })).toBeDisabled();
+  await panel.getByRole('button', { name: 'Add images and quick actions' }).click(); // in the "+" menu
+  await expect(panel.getByRole('menuitem', { name: /Up to 3 images/ })).toHaveAttribute('aria-disabled', 'true');
+  await panel.keyboard.press('Escape');
 
   // remove one, then send with nothing typed: it asks what they show, and both images reach the vision model
   await panel.getByRole('button', { name: 'Remove image 3' }).click();

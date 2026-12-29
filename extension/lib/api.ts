@@ -41,6 +41,7 @@ export interface IngestResult {
   keyword_only: boolean;
   stale: boolean;
   embed_ms: number | null;
+  graph_job?: string | null; // a chat: the background job building its knowledge graph (none without a graph DB)
 }
 
 export interface Estimate {
@@ -414,6 +415,7 @@ export const streamChat = (
     fresh?: boolean;
     regenerate?: boolean;
     images?: string[]; // JPEG data URLs the user attached to this question (lib/images.ts), at most 3
+    page_only?: boolean; // the conversation is set to "Page only" in the composer: never search the web
   },
   handlers: ChatHandlers,
   signal: AbortSignal,

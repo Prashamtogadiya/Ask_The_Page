@@ -159,6 +159,7 @@ class AgentState(TypedDict, total=False):
     web_queries: list[str]  # the searches planned for this question (1–3), web_query is them joined for display
     web_uses_page: bool  # the question needs the page (or the conversation) as well as the web
     web_auto: bool  # search without asking first (the user's setting; default)
+    page_only: bool  # "Page only" in the composer for this conversation: never search the web
     link_url: str
     web_decision: str  # approved | rejected
     web_results: list[dict]  # {id: "w1", title, url, content}
@@ -438,7 +439,8 @@ async def route(state: AgentState, config: RunnableConfig) -> dict:
         warnings.append(IMAGES_OFF)
     if decision == "link" and _same_page(first_url(q) or "", _page(state).url):
         decision = "page_qa"  # a link to the page that's already open: answer from it
-    if decision == "web" and shot and not web_search_available():
+    page_only = bool(state.get("page_only"))
+    if decision == "web" and shot and (page_only or not web_search_available()):
         decision = "page_qa"  # no web search here: answer from the images instead
     if shot and decision not in ("chitchat", "web", "link"):
         # the user attached images: answer from them. A "thanks" needs no picture, and an explicit
@@ -452,9 +454,14 @@ async def route(state: AgentState, config: RunnableConfig) -> dict:
         except Exception as e:  # router must never block answering
             log.warning("router LLM failed (%s); defaulting to page_qa", type(e).__name__)
             decision, source = "page_qa", "fallback"
+        if decision == "chitchat" and _page(state).source_type == "chat":
+            # on a conversation, "this chat" is the conversation being asked about, not this one with the assistant
+            # ("who sent the most messages in this chat?" was answered as small talk); greetings and thanks are
+            # caught by the rules above, before the model
+            decision, source = "page_qa", "chat"
     if decision == "link" and _same_page(first_url(q) or "", _page(state).url):
         decision = "page_qa"
-    if decision == "web" and (unavailable := web_unavailable_warning()):
+    if decision == "web" and (unavailable := web_unavailable_warning(page_only=page_only)):
         warnings.append(unavailable)
         decision = "page_qa"
     return {"route": decision, "route_source": source, **({"warnings": warnings} if warnings else {})}
@@ -637,7 +644,7 @@ async def finalize(state: AgentState) -> dict:
             state["route"] == "page_qa"
             and _ABSTAIN.search(text)
             and not any(w["type"] == "web_unavailable" for w in warnings)  # one note is enough
-            and (tip := web_unavailable_warning(page_abstained=True))
+            and (tip := web_unavailable_warning(page_abstained=True, page_only=bool(state.get("page_only"))))
         ):
             warnings.append(tip)
     answer_update = {}
@@ -883,7 +890,12 @@ def _after_plan(state: AgentState) -> str:
 
 def _after_finalize(state: AgentState) -> str:
     """The page didn't answer → offer a web search (only for questions about facts, when set up)."""
-    if state["route"] == "page_qa" and web_search_available() and _ABSTAIN.search(state.get("answer", "")):
+    if (
+        state["route"] == "page_qa"
+        and not state.get("page_only")
+        and web_search_available()
+        and _ABSTAIN.search(state.get("answer", ""))
+    ):
         return "plan_search"
     return "remember"
 

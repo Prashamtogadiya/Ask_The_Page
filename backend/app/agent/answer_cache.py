@@ -50,6 +50,9 @@ def cacheable(state: dict) -> bool:
         and bool(answer.strip())
         and not _ABSTAIN.search(answer)
         and not state.get("web_results")
+        # asked to search the web but answered from the page (Page only, web off, no key): not the answer to keep,
+        # or the next asker who can search would get this one back
+        and not any(w.get("type") == "web_unavailable" for w in state.get("warnings") or [])
         and state.get("verdict") in ("supported", "skipped")
         # don't pin a fallback-model answer for a week (Auto's own pick of the helper's model is fine)
         and state.get("model") in _intended_model_ids(state)

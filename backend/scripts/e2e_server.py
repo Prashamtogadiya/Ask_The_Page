@@ -154,8 +154,23 @@ async def no_scanner(texts):
     return None
 
 
+async def fake_session_facts(title, lines, known_topics=None):
+    """The graph's per-session reading, without a model: a topic per message about dinner or the budget."""
+    from app.graph.extract import SessionFacts, TopicOut
+
+    nos = [int(line.split(" ", 1)[0][1:]) for line in lines if "dinner" in line.lower() or "message" in line.lower()]
+    return SessionFacts(summary="A chat.", topics=[TopicOut(name="Plans", messages=nos)] if nos else [])
+
+
 def configure() -> None:
     from langgraph.checkpoint.memory import InMemorySaver
+
+    import app.graph.build as graph_build
+    from app.graph.memory_store import MemoryGraph
+    from app.graph.store import set_graph_store
+
+    set_graph_store(MemoryGraph())  # chats get a graph (in memory), built by the e2e worker
+    graph_build.extract_session = fake_session_facts
 
     s = get_settings()
     s.api_token = SecretStr(TOKEN)
