@@ -174,6 +174,7 @@ const masks = new WeakMap<object, { key: number; made: NonNullable<ReturnType<ty
 
 type Made = NonNullable<ReturnType<typeof makeCanvas>>;
 const FROST_STEPS = [3, 6]; // the block is shrunk to 1/3, then 1/6, and scaled back up: a soft ~8 px blur, cheaply
+const FROST_SMOOTH = 1.5; // px of blur on the 1/6-size copy (~9 px on screen): no tile edges left in the frost
 const frosts = new WeakMap<object, Made[]>();
 function scratch(owner: object, i: number, w: number, h: number): Made | null {
   const list = frosts.get(owner) ?? [];
@@ -221,6 +222,17 @@ function frostBlock(layer: CanvasRenderingContext2D, block: Rect, world: World):
     sy = 0;
     sw = w;
     sh = h;
+  }
+  // Shrinking alone keeps each tile's hard edges: scaled back up they show as a mosaic of square smears (plain to see
+  // on Vivid, which shows the most of it). A real blur on the shrunk copy (1/6 of the size: cheap) makes it a glow.
+  const small = scratch(layer, FROST_STEPS.length + 2, sw, sh);
+  if (small && 'filter' in small.ctx) {
+    small.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    small.ctx.clearRect(0, 0, sw, sh);
+    small.ctx.filter = `blur(${FROST_SMOOTH}px)`;
+    small.ctx.drawImage(src, 0, 0);
+    small.ctx.filter = 'none';
+    src = small.canvas;
   }
   const out = scratch(layer, FROST_STEPS.length, rw, rh);
   if (!out) return null;
