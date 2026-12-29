@@ -116,11 +116,27 @@ export const pickFrom = <T,>(xs: readonly T[], r: number) => xs[Math.min(xs.leng
 export const lum = (c: RGB) => (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255;
 export const rgba = (c: RGB, a: number) => `rgba(${c[0]},${c[1]},${c[2]},${a.toFixed(2)})`;
 
+/** What a tile looks like now, kept from frame to frame: which shade of which ramp, and the colour it shows (r, g, b,
+ *  opacity), on its way to that shade. */
+interface Held {
+  tone: number;
+  shade: number;
+  now: [number, number, number, number];
+  dark?: boolean; // which characters it carries: the ones for dark tiles, or for light ones
+  ink: number; // 0..1: how far its character has come in since it last changed
+}
+const holds = new WeakMap<Map<number, number>, { t: number; tiles: Map<number, Held> }>();
+const FADE_S = 0.6; // seconds: while you read, a tile takes about this long to reach a new shade
+const COME_S = 0.2; // ... and a new tile, or a new character on one, this long to come in
+
 /** Draw the cells crisply in device pixels: quantised tile + contrasting character, or a bare character.
  *  memory: what each tile showed last frame (kept up to date here). With it, a tile steps down (solid → pale →
  *  bare character) only once its coverage is clearly below the line, not the moment it dips a sample under it, and
  *  a bare character appears only where the edge has touched the tile two frames running: an edge tile then changes
- *  once as an edge passes over it, rather than flickering while the edge sits on the line. */
+ *  once as an edge passes over it, rather than flickering while the edge sits on the line.
+ *  While you read (world.calm) the inside of an animal is steadied too: a tile keeps its shade until the shading under
+ *  it is clearly past the next one, and then fades there. Its body bends a little all the time, and tiles that sat
+ *  between two shades tipped back and forth: hundreds of small jumps a second, right beside the text. */
 export function drawCells(ctx: CanvasRenderingContext2D, w: World, grid: CellGrid, look: Look, memory?: Map<number, number>) {
   const dc = devCell(w);
   const gap = Math.max(1, Math.round(w.dpr)); // ≈1 CSS px of paper between tiles
@@ -132,6 +148,23 @@ export function drawCells(ctx: CanvasRenderingContext2D, w: World, grid: CellGri
   ctx.textBaseline = 'middle';
   const soft = look.softEdge ?? 0.22;
   const shown = memory ? new Map<number, number>() : null;
+  // the steadying, with the conversation's calm: 0 leaves every tile as it always was
+  const calm = memory && !w.still && !look.ghost ? Math.max(0, Math.min(1, w.calm)) : 0;
+  const past = memory && calm > 0 ? holds.get(memory) : undefined;
+  const held = calm > 0 ? new Map<number, Held>() : null;
+  const dt = past ? w.t - past.t : 0;
+  const going = past && dt >= 0 && dt < 0.5;
+  const go = going ? 1 - calm * Math.exp(-dt / FADE_S) : 1; // how far a colour moves this frame
+  const come = going ? 1 - calm * Math.exp(-dt / COME_S) : 1; // ... and what is new comes in
+  /** The colour to paint: on its way from what the tile showed last to `to`. */
+  const ease = (key: number, tone: number, shade: number, to: RGB, alpha: number): string => {
+    if (!held) return rgba(to, alpha);
+    const was = past?.tiles.get(key);
+    const from = was ? was.now : ([to[0], to[1], to[2], 0] as Held['now']); // a new tile fades in
+    const now: Held['now'] = [from[0] + (to[0] - from[0]) * go, from[1] + (to[1] - from[1]) * go, from[2] + (to[2] - from[2]) * go, from[3] + (alpha - from[3]) * come];
+    held.set(key, { tone, shade, now, ink: 1 });
+    return rgba([Math.round(now[0]), Math.round(now[1]), Math.round(now[2])], now[3]);
+  };
   // the very first frame has nothing to go by (and may be the only one: the still frame under reduced motion)
   const primed = !!memory && memory.size > 0;
   for (const [key, c] of grid.cells) {
@@ -139,7 +172,7 @@ export function drawCells(ctx: CanvasRenderingContext2D, w: World, grid: CellGri
     // 3 = a solid tile, 2 = a pale edge tile, 1 = a bare character (0.5: touched, not drawn yet)
     let level = density >= 0.5 ? 3 : density >= soft ? 2 : 1;
     const before = memory?.get(key) ?? 0;
-    if (before > level && before >= 2 && density >= (before === 3 ? 0.5 : soft) - HOLD) level = before;
+    if (before > level && before >= 2 && density >= (before === 3 ? 0.5 : soft) - HOLD * (1 + 0.6 * calm)) level = before;
     // a bare character only where the edge has touched the tile two frames running: not a one-frame speck
     if (primed && level === 1 && before === 0 && !look.ghost) level = 0.5;
     shown?.set(key, level);
@@ -158,24 +191,41 @@ export function drawCells(ctx: CanvasRenderingContext2D, w: World, grid: CellGri
     const r2 = hash2(Math.floor(c.noise * 1e6), 7); // which tiles get a tinted fill or a coloured character
     let tone = 0;
     for (let i = 1; i < c.tones.length; i++) if ((c.tones[i] ?? 0) > (c.tones[tone] ?? 0)) tone = i;
+    const was = past?.tiles.get(key);
+    // (a marking's edge crossing a tile: the other colour has to win clearly, by about two of its nine samples)
+    if (was && was.tone !== tone && (c.tones[was.tone] ?? 0) + 0.24 * calm * c.n >= (c.tones[tone] ?? 0)) tone = was.tone;
     if (level === 3) {
       // inside the body a tile is never paper-pale (that reads as a hole); pale tiles belong to the soft edge
       const level = Math.max(0.16, Math.min(0.999, c.shade / c.n + (c.noise - 0.5) * look.dither));
       const tinted = look.accents && r2 < (look.accentRate ?? 0.03);
       const ramp = tinted ? pickFrom(look.accents!, hash2(Math.floor(c.noise * 1e6), 11)) : (look.ramps[tone] ?? look.ramps[0]!);
-      const fill = ramp[Math.floor(level * ramp.length)]!;
-      ctx.fillStyle = rgba(fill, 0.95);
+      let step = Math.floor(level * ramp.length);
+      if (was && was.tone === tone && was.shade >= 0 && was.shade < ramp.length) {
+        const within = level * ramp.length - was.shade; // 0..1: still inside the shade it shows
+        if (within > -0.85 * calm && within < 1 + 0.85 * calm) step = was.shade;
+      }
+      const fill = ramp[step]!;
+      ctx.fillStyle = ease(key, tone, step, fill, 0.95);
       ctx.fillRect(x, y, dc - gap, dc - gap);
-      const dark = lum(fill) < 0.55;
+      let dark = lum(fill) < 0.55;
+      let ink = 1;
+      const mine = held?.get(key);
+      if (mine && was?.dark !== undefined) {
+        // the character goes with the colour that shows, not the one it's heading for, and a new one fades in
+        dark = lum([mine.now[0], mine.now[1], mine.now[2]]) < (was.dark ? 0.6 : 0.5);
+        ink = dark === was.dark ? was.ink + (1 - was.ink) * come : come;
+        mine.ink = ink;
+      }
+      if (mine) mine.dark = dark;
       const inkAccent = look.inkAccents && !tinted && r2 > 1 - (look.inkAccentRate ?? 0.08);
       ctx.fillStyle = inkAccent
-        ? rgba(pickFrom(look.inkAccents!, hash2(Math.floor(c.noise * 1e6), 13)), 0.95)
-        : rgba(dark ? look.ink.light : look.ink.dark, dark ? 0.92 : 0.8);
+        ? rgba(pickFrom(look.inkAccents!, hash2(Math.floor(c.noise * 1e6), 13)), 0.95 * ink)
+        : rgba(dark ? look.ink.light : look.ink.dark, (dark ? 0.92 : 0.8) * ink);
       ctx.fillText(pickFrom(dark ? DARK_GLYPHS : LIGHT_GLYPHS, r1), cx, cy);
     } else if (level === 2) {
       // the soft edge: a pale, see-through tile in the animal's own colour, with a faint character
       const ramp = look.ramps[tone] ?? look.ramps[0]!;
-      ctx.fillStyle = rgba(ramp[look.dark ? Math.floor(ramp.length / 2) : 0]!, look.dark ? 0.3 : 0.6);
+      ctx.fillStyle = ease(key, tone, was?.tone === tone ? was.shade : -1, ramp[look.dark ? Math.floor(ramp.length / 2) : 0]!, look.dark ? 0.3 : 0.6);
       ctx.fillRect(x, y, dc - gap, dc - gap);
       ctx.fillStyle = rgba(look.dark ? look.ink.light : look.ink.dark, look.dark ? 0.45 : 0.3);
       ctx.fillText(pickFrom(LIGHT_GLYPHS, r1), cx, cy);
@@ -200,6 +250,7 @@ export function drawCells(ctx: CanvasRenderingContext2D, w: World, grid: CellGri
         shown.set(key, 0.25);
       }
     }
+    if (held) holds.set(memory, { t: w.t, tiles: held });
     memory.clear();
     for (const [k, v] of shown) memory.set(k, v);
   }

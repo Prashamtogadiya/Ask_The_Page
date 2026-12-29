@@ -92,8 +92,12 @@
 /* ---- Themes (data-theme on <html>, set by lib/theme.ts). Plain = :root above. Ember and Night also get
    .dark, so they start from the dark tokens and override. The animated scenes are drawn on a canvas. ---- */
 [data-theme="sharks"] {
-  /* the wake's teal, the sharks' lavender steel and warm taupe */
-  --flow: linear-gradient(90deg, #4fa89a, #8a7fd0, #b39a74, #6f8fc0, #4fa89a);
+  /* the accent is the sea under the sharks: the deep of their shadows (Plain's bright blue has no place on sand) */
+  --brand: #2f5868;
+  --brand-soft: #2f586821;
+  --brand-foreground: #fbf9f5; /* text on the brand colour (the Send button) */
+  /* deep water, foam, sand, a shark's back */
+  --flow: linear-gradient(90deg, #46707e, #a9c3c6, #c2a97c, #5c6676, #46707e);
   --flow-size: 200% 100%;
   --flow-move: flow 7s linear infinite;
   --flow-glow: 0.35;

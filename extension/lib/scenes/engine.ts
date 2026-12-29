@@ -173,8 +173,10 @@ const LINE_FEATHER = 10; // px: ... then a soft edge this wide (the art comes ba
 const masks = new WeakMap<object, { key: number; made: NonNullable<ReturnType<typeof makeCanvas>> }>();
 
 type Made = NonNullable<ReturnType<typeof makeCanvas>>;
-const FROST_STEPS = [3, 6]; // the block is shrunk to 1/3, then 1/6, and scaled back up: a soft ~8 px blur, cheaply
-const FROST_SMOOTH = 1.5; // px of blur on the 1/6-size copy (~9 px on screen): no tile edges left in the frost
+const FROST_HALVINGS = 3; // the block is halved three times (1/8 of its size) and scaled back up: a soft blur, cheaply
+const FROST_CELL = 2 ** FROST_HALVINGS; // device px of the scene in one px of the small copy
+const FROST_SMOOTH = 1.15; // px of blur on the small copy (~9 px on screen): no tile edges left in the frost
+const FROST_SETTLE = 0.16; // seconds: the frost follows the scene this softly, so tiles changing under it don't flicker
 const frosts = new WeakMap<object, Made[]>();
 function scratch(owner: object, i: number, w: number, h: number): Made | null {
   const list = frosts.get(owner) ?? [];
@@ -188,6 +190,47 @@ function scratch(owner: object, i: number, w: number, h: number): Made | null {
   return m;
 }
 
+/** The frost as it settles: each frame is mixed into what was there (~0.2 s to follow), on the scene's own grid, so it
+ *  stays right when the messages scroll or grow. A tile that changes its character or shade then fades instead of
+ *  blinking. A still frame, or the first one, is shown as it is. */
+export function settled(owner: object, now: AnyCanvas, x: number, y: number, w: number, h: number, world: World): AnyCanvas {
+  if (world.still) {
+    memory.delete(owner); // time stands still: what was there may be another theme's
+    return now;
+  }
+  const before = memory.get(owner);
+  const dt = before ? world.t - before.t : 0;
+  const same = before && before.x === x && before.y === y && before.w === w && before.h === h;
+  if (same && dt === 0) return before.made.canvas; // redrawn without moving on (a resize)
+  // two canvases, by turns: this frame's, and the one it is mixed from
+  const spare = before?.spare;
+  const made = spare && spare.canvas.width === w && spare.canvas.height === h ? spare : makeCanvas(w, h);
+  if (!made) return now;
+  const keep = before && dt > 0 && dt < 0.5 ? Math.exp(-dt / FROST_SETTLE) : 0;
+  const c = made.ctx;
+  c.clearRect(0, 0, w, h);
+  if (keep && before) {
+    // only where there is a past: what scrolls into the block is new, and shows at once
+    const ox = before.x - x;
+    const oy = before.y - y;
+    c.drawImage(now, 0, 0);
+    c.clearRect(ox, oy, before.w, before.h);
+    c.save();
+    c.beginPath();
+    c.rect(ox, oy, before.w, before.h);
+    c.clip();
+    c.globalCompositeOperation = 'lighter'; // both are see-through: a true mix of the two, colour and opacity
+    c.globalAlpha = keep;
+    c.drawImage(before.made.canvas, ox, oy);
+    c.globalAlpha = 1 - keep;
+    c.drawImage(now, 0, 0);
+    c.restore();
+  } else c.drawImage(now, 0, 0);
+  memory.set(owner, { made, spare: before?.made, x, y, w, h, t: world.t });
+  return made.canvas;
+}
+const memory = new WeakMap<object, { made: Made; spare?: Made; x: number; y: number; w: number; h: number; t: number }>();
+
 /** Frosted glass for the messages' block: the layer's pixels in and around `block`, blurred (shrunk and scaled back up:
  *  a real blur filter on an animated canvas costs a full-size filter pass every frame) and masked to the block with a
  *  soft edge. Returns the frosted patch and where it goes (device px), or null without canvases (tests). */
@@ -195,37 +238,37 @@ function frostBlock(layer: CanvasRenderingContext2D, block: Rect, world: World):
   const d = world.dpr;
   const W = layer.canvas.width;
   const H = layer.canvas.height;
-  const x0 = Math.max(0, Math.floor((block.x - FEATHER) * d));
-  const y0 = Math.max(0, Math.floor((block.y - FEATHER) * d));
-  const x1 = Math.min(W, Math.ceil((block.x + block.w + FEATHER) * d));
-  const y1 = Math.min(H, Math.ceil((block.y + block.h + FEATHER) * d));
-  const rw = x1 - x0;
-  const rh = y1 - y0;
-  if (rw < 8 || rh < 8) return null;
+  // Whole cells of a grid that never moves. Halving exactly, on that grid, averages every pixel: shrinking to 1/3 at
+  // whatever offset skipped some, so the characters blinked in and out of the frost as an animal glided along.
+  const x0 = Math.max(0, Math.floor(((block.x - FEATHER) * d) / FROST_CELL)) * FROST_CELL;
+  const y0 = Math.max(0, Math.floor(((block.y - FEATHER) * d) / FROST_CELL)) * FROST_CELL;
+  const cols = Math.ceil((Math.min(W, Math.ceil((block.x + block.w + FEATHER) * d)) - x0) / FROST_CELL);
+  const rows = Math.ceil((Math.min(H, Math.ceil((block.y + block.h + FEATHER) * d)) - y0) / FROST_CELL);
+  if (cols < 1 || rows < 1) return null;
+  const rw = cols * FROST_CELL;
+  const rh = rows * FROST_CELL;
   let src: AnyCanvas = layer.canvas;
   let sx = x0;
   let sy = y0;
   let sw = rw;
   let sh = rh;
-  for (let i = 0; i < FROST_STEPS.length; i++) {
-    const w = Math.max(1, Math.round(rw / FROST_STEPS[i]!));
-    const h = Math.max(1, Math.round(rh / FROST_STEPS[i]!));
-    const m = scratch(layer, i, w, h);
+  for (let i = 0; i < FROST_HALVINGS; i++) {
+    const m = scratch(layer, i, sw / 2, sh / 2);
     if (!m) return null;
     m.ctx.setTransform(1, 0, 0, 1, 0, 0);
-    m.ctx.clearRect(0, 0, w, h);
+    m.ctx.clearRect(0, 0, sw / 2, sh / 2);
     m.ctx.imageSmoothingEnabled = true;
-    m.ctx.imageSmoothingQuality = 'low'; // two steps already average; 'high' cost ~4 ms a frame
-    m.ctx.drawImage(src, sx, sy, sw, sh, 0, 0, w, h);
+    m.ctx.imageSmoothingQuality = 'low'; // at exactly half the size this is the average of each 2 × 2
+    m.ctx.drawImage(src, sx, sy, sw, sh, 0, 0, sw / 2, sh / 2);
     src = m.canvas;
     sx = 0;
     sy = 0;
-    sw = w;
-    sh = h;
+    sw /= 2;
+    sh /= 2;
   }
   // Shrinking alone keeps each tile's hard edges: scaled back up they show as a mosaic of square smears (plain to see
-  // on Vivid, which shows the most of it). A real blur on the shrunk copy (1/6 of the size: cheap) makes it a glow.
-  const small = scratch(layer, FROST_STEPS.length + 2, sw, sh);
+  // on Vivid, which shows the most of it). A real blur on the shrunk copy (1/8 of the size: cheap) makes it a glow.
+  const small = scratch(layer, FROST_HALVINGS + 2, sw, sh);
   if (small && 'filter' in small.ctx) {
     small.ctx.setTransform(1, 0, 0, 1, 0, 0);
     small.ctx.clearRect(0, 0, sw, sh);
@@ -234,7 +277,8 @@ function frostBlock(layer: CanvasRenderingContext2D, block: Rect, world: World):
     small.ctx.filter = 'none';
     src = small.canvas;
   }
-  const out = scratch(layer, FROST_STEPS.length, rw, rh);
+  src = settled(layer, src, x0 / FROST_CELL, y0 / FROST_CELL, sw, sh, world);
+  const out = scratch(layer, FROST_HALVINGS, rw, rh);
   if (!out) return null;
   const o = out.ctx;
   o.setTransform(1, 0, 0, 1, 0, 0);
@@ -245,7 +289,7 @@ function frostBlock(layer: CanvasRenderingContext2D, block: Rect, world: World):
   o.drawImage(src, 0, 0, sw, sh, 0, 0, rw, rh);
   // keep it to the block, with the same soft edge as the cut it fills. The soft edge is drawn in several pieces, so it
   // goes onto a mask of its own first: as destination-in, each piece would erase the others
-  const mask = scratch(layer, FROST_STEPS.length + 1, rw, rh);
+  const mask = scratch(layer, FROST_HALVINGS + 1, rw, rh);
   if (!mask) return null;
   mask.ctx.setTransform(1, 0, 0, 1, 0, 0);
   mask.ctx.clearRect(0, 0, rw, rh);

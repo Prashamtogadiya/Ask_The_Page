@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { seeded } from '@/lib/scenes/engine';
 import { jelly, jellyfish, koi, koiPond, whales } from '@/lib/scenes/mosaic';
@@ -272,6 +273,62 @@ describe('themes', () => {
     }
   });
 
+  it('while you read, an animal\'s tiles hold their shade and fade to a new one: nothing beside the text flickers', () => {
+    // A tile that sat between two shades tipped back and forth as the body bent: for the koi over 700 visible jumps a
+    // second, right beside the text (2026-12-29).
+    const light = (c: string) => {
+      const [r = 0, g = 0, b = 0, a = 1] = c.match(/[\d.]+/g)!.map(Number);
+      return (0.299 * r + 0.587 * g + 0.114 * b) * a + 232 * (1 - a);
+    };
+    const run = (make: typeof koi, calm: number) => {
+      const dc = 11;
+      let frame = new Map<string, number>();
+      let style = '';
+      let origin = { x: 0, y: 0 };
+      const ctx = new Proxy({} as Record<string, unknown>, {
+        get: (_t, k) =>
+          k === 'fillRect'
+            ? (x: number, y: number, size: number) => {
+                if (size === dc - 1) frame.set(`${Math.round((x - origin.x) / dc)},${Math.round((y - origin.y) / dc)}`, light(style));
+              }
+            : () => {},
+        set: (_t, k, v) => {
+          if (k === 'fillStyle') style = String(v);
+          return true;
+        },
+      }) as unknown as CanvasRenderingContext2D;
+      const w = { w: 770, h: 850, t: 0, rand: seeded(5), dpr: 1, calm };
+      const fish = make(w as never, 1) as unknown as {
+        update: (dt: number, w: unknown) => void;
+        tiles: (w: unknown) => unknown;
+        draw: (c: CanvasRenderingContext2D, w: unknown) => void;
+        tileOrigin: { x: number; y: number };
+      };
+      let before: Map<string, number> | null = null;
+      let jumps = 0;
+      let tiles = 0;
+      for (let i = 0; i < 160; i++) {
+        w.t += 1 / 20;
+        fish.update(1 / 20, w);
+        fish.tiles(w);
+        origin = fish.tileOrigin;
+        fish.draw(ctx, w);
+        if (before && i > 10)
+          for (const [k, v] of frame) {
+            const was = before.get(k);
+            if (was === undefined) continue;
+            tiles++;
+            if (Math.abs(was - v) > 14) jumps++;
+          }
+        before = frame;
+        frame = new Map();
+      }
+      return jumps / tiles;
+    };
+    expect(run(koi, 1)).toBeLessThan(0.006);
+    expect(run(koi, 0)).toBeGreaterThan(0.04); // with no conversation open they glitter as ever
+  });
+
   it("a jelly's bell keeps its shape as it turns and moves", () => {
     let tiles = 0;
     const ctx = new Proxy({} as Record<string, unknown>, {
@@ -297,5 +354,29 @@ describe('themes', () => {
     const mean = counts.reduce((a, b) => a + b, 0) / counts.length;
     expect(mean).toBeGreaterThan(20); // a dome is a few dozen tiles
     for (const c of counts) expect(Math.abs(c - mean) / mean).toBeLessThan(0.2); // the same size at every angle and offset
+  });
+});
+
+describe('the accent colours', () => {
+  const css = readFileSync('assets/globals.css', 'utf8').replaceAll('\r\n', '\n');
+  const block = (sel: string) => css.slice(css.indexOf(`${sel} {`)).split('\n}')[0]!;
+
+  it('every animated theme has an accent of its own (Sharks showed Plain\'s bright blue on sand)', () => {
+    for (const t of THEMES.filter((x) => x.scene)) {
+      const own = block(`[data-theme="${t.id}"]`);
+      for (const v of ['--brand', '--brand-soft', '--brand-foreground', '--flow']) expect(own, `${t.id} ${v}`).toContain(`${v}:`);
+    }
+  });
+
+  it('Sharks: the accent reads on its paper, and its own text on it (WCAG AA)', () => {
+    const own = block('[data-theme="sharks"]');
+    const hex = (v: string) => new RegExp(`${v}: (#[0-9a-f]{6});`).exec(own)![1]!;
+    const lum = (h: string) => {
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    const ratio = (a: string, b: string) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+    expect(ratio(hex('--brand'), hex('--background'))).toBeGreaterThan(4.5);
+    expect(ratio(hex('--brand'), hex('--brand-foreground'))).toBeGreaterThan(4.5);
   });
 });

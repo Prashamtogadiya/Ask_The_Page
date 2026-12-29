@@ -1,6 +1,6 @@
 // The living background: reading state, app signals, jellies, ripples, the sharks.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type Actor, CALM_ALPHA, READING, EVENT_LIFE, featherRect, paint, type Scene, seeded, step, UNDER_TEXT, type World } from '@/lib/scenes/engine';
+import { type Actor, CALM_ALPHA, READING, EVENT_LIFE, featherRect, paint, type Scene, seeded, settled, step, UNDER_TEXT, type World } from '@/lib/scenes/engine';
 import { ALARM_TIME, Jelly, type JellyKind, stroke } from '@/lib/scenes/jellies';
 import { jellyfish } from '@/lib/scenes/mosaic';
 import { Ocean, oceanScene, QUIET_DEPTH, Quieted, quietness, sharkCast } from '@/lib/scenes/ocean';
@@ -1105,6 +1105,42 @@ describe('the fade follows the lines of text', () => {
     expect(blits[1]!.alpha).toBeCloseTo(1 - UNDER_TEXT / CALM_ALPHA / READING.balanced.frost);
     paint(main.ctx, layer.ctx, scene, { ...w, lines: [{ x: 16, y: 200, w: 50, h: 20 }] }, []); // new text: drawn again
     expect(maskDraws).toBeGreaterThan(first);
+  });
+
+  it('the frost settles from frame to frame, but a still frame shows only itself (never the theme before it)', () => {
+    const drawn: { image: unknown; alpha: number }[] = [];
+    class Fake {
+      constructor(
+        public width: number,
+        public height: number,
+      ) {}
+      getContext() {
+        const state: Record<string, unknown> = { globalAlpha: 1 };
+        return new Proxy(state, {
+          get: (_t, k) => (k === 'drawImage' ? (image: unknown) => drawn.push({ image, alpha: state.globalAlpha as number }) : (state[k as string] ?? (() => {}))),
+          set: (_t, k, v) => ((state[k as string] = v), true),
+        });
+      }
+    }
+    vi.stubGlobal('OffscreenCanvas', Fake);
+    const owner = {};
+    const [a, b, c] = [new Fake(40, 60), new Fake(40, 60), new Fake(40, 60)] as unknown as OffscreenCanvas[];
+    const first = settled(owner, a!, 0, 0, 40, 60, world({ t: 1 }));
+    drawn.length = 0;
+    const second = settled(owner, b!, 0, 0, 40, 60, world({ t: 1.05 }));
+    const past = drawn.find((d) => d.image === first)!.alpha; // most of what was there, some of what is new
+    expect(past).toBeGreaterThan(0.6);
+    expect(drawn.at(-1)!.image).toBe(b);
+    expect(drawn.at(-1)!.alpha).toBeCloseTo(1 - past);
+    // two canvases by turns: nothing new is made for a third frame
+    expect(second).not.toBe(first);
+    expect(settled(owner, b!, 0, 0, 40, 60, world({ t: 1.1 }))).toBe(first);
+    // "reduce motion": exactly this frame, and nothing of it is left for the next
+    expect(settled(owner, c!, 0, 0, 40, 60, world({ t: 1.1, still: true }))).toBe(c);
+    drawn.length = 0;
+    settled(owner, a!, 0, 0, 40, 60, world({ t: 1.15 }));
+    expect(drawn.map((d) => d.image)).toEqual([a]);
+    vi.unstubAllGlobals();
   });
 
   it('reading levels: Subtle shows less, Vivid more: away from the text, in the frosted block, and behind a line', () => {
