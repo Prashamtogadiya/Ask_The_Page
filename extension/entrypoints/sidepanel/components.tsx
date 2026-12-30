@@ -1023,7 +1023,7 @@ function CiteChip(props: { num: number; cite?: Citation; onClick: () => void }) 
       size="xs"
       onClick={props.onClick}
       className="mx-0.5 h-[18px] min-w-[18px] translate-y-[-1px] rounded-full bg-brand-soft px-1.5 align-middle text-[10.5px] font-semibold text-brand no-underline shadow-none hover:bg-brand hover:text-white data-[state=open]:bg-brand data-[state=open]:text-white"
-      aria-label={`Source ${props.num || ''}: show on page`}
+      aria-label={`Source ${props.num || ''}: ${props.cite?.kind === 'web' ? 'open the web page' : 'show on page'}`}
     >
       {props.num || '·'}
     </Button>
@@ -1074,7 +1074,7 @@ function CiteChip(props: { num: number; cite?: Citation; onClick: () => void }) 
 
 export function AssistantMessage(props: {
   msg: Msg;
-  onCite: (chunkNo: number) => void;
+  onCite: (cite: Citation) => void;
   onFeedback: (value: 0 | 1) => void;
   onRetry?: () => void;
   onRegenerate?: () => void; // a new answer to the same question (replaces this one)
@@ -1124,7 +1124,7 @@ export function AssistantMessage(props: {
                   const chunkNo = Number(m[2]);
                   const web = m[1] === 'web';
                   const cite = cites.find((c) => c.chunk_no === chunkNo && (c.kind === 'web') === web);
-                  return <CiteChip num={cite ? cites.indexOf(cite) + 1 : 0} cite={cite} onClick={() => props.onCite(chunkNo)} />;
+                  return <CiteChip num={cite ? cites.indexOf(cite) + 1 : 0} cite={cite} onClick={() => cite && props.onCite(cite)} />;
                 }
                 if (!isAllowedLink(href, allowedHosts)) {
                   // not this site or a cited source: show the text, never a clickable destination
@@ -1303,7 +1303,7 @@ export function AssistantMessage(props: {
               {cites.map((c, i) => (
                 <li key={c.id}>
                   <button
-                    onClick={() => props.onCite(c.chunk_no)}
+                    onClick={() => props.onCite(c)}
                     className="flex w-full gap-2.5 rounded-md p-2 text-left transition-colors hover:bg-accent"
                   >
                     <span className="mt-px grid size-[18px] shrink-0 place-items-center rounded-full bg-brand-soft text-[10.5px] font-semibold text-brand">

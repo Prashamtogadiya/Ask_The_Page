@@ -2,6 +2,7 @@
 import { youtubeVideoId } from '@/lib/youtube';
 import type { ExtractResult } from '@/entrypoints/extract';
 import type { HighlightResult } from '@/entrypoints/highlight';
+import { type FrameInfo, mayHoldFrames, pickFrames, saysNothing, withFrames } from '@/lib/frames';
 
 export type PageKind = 'normal' | 'restricted' | 'pdf' | 'youtube';
 
@@ -51,36 +52,100 @@ export const requestPageAccess = () => browser.permissions.request(ALL_URLS);
 
 export class NeedsPermissionError extends Error {}
 
+const FRAME_WAIT_MS = 3000; // a page with nothing else to read: its frame's content may still be loading
+const FRAME_WAIT_EXTRA_MS = 1000; // a page with text of its own
+
+/** Reads one document of the tab: the page itself, or one of its frames. */
+async function extractIn(tabId: number, navigated: boolean, frameId?: number): Promise<ExtractResult | undefined> {
+  const target = frameId === undefined ? { tabId } : { tabId, frameIds: [frameId] };
+  // 1) load the extractor bundle (defines window.__askthepageExtract) 2) call it
+  await browser.scripting.executeScript({ target, files: ['/extract.js'] });
+  const [res] = await browser.scripting.executeScript({
+    target,
+    // returns a Promise: Chrome waits for it (the extractor first waits for the text to stop changing)
+    func: (nav: boolean) =>
+      (window as unknown as { __askthepageExtract: (navigated: boolean) => Promise<unknown> }).__askthepageExtract(nav),
+    args: [navigated],
+  });
+  return res?.result as ExtractResult | undefined;
+}
+
+/** The size and amount of text of every document in the tab that Chrome lets the extension read. */
+async function documentsIn(tabId: number): Promise<FrameInfo[]> {
+  const all = await browser.scripting.executeScript({
+    target: { tabId, allFrames: true },
+    func: () => ({ w: window.innerWidth, h: window.innerHeight, chars: (document.body?.innerText ?? '').trim().length }),
+  });
+  return all.flatMap((r) => (r.result ? [{ frameId: r.frameId, ...r.result }] : []));
+}
+
+/** The page plus its big frames, for pages whose content is in one (a Claude artifact…): see lib/frames.ts. */
+async function readFrames(tabId: number, navigated: boolean, top: ExtractResult): Promise<ExtractResult> {
+  const until = Date.now() + (saysNothing(top) ? FRAME_WAIT_MS : FRAME_WAIT_EXTRA_MS);
+  let docs = await documentsIn(tabId);
+  while (pickFrames(docs).loading && Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 250));
+    docs = await documentsIn(tabId);
+  }
+  // Opening the panel lets it read the page, but not a frame from another site: that takes the "Allow" of the panel
+  if (docs.length === 1 && top.layout?.bigFrame && saysNothing(top) && !(await hasPageAccess())) {
+    throw new NeedsPermissionError('The content is in a frame from another site');
+  }
+  const read = await Promise.all(
+    pickFrames(docs).picked.map((f) => extractIn(tabId, navigated, f.frameId).catch(() => undefined)), // gone meanwhile
+  );
+  return withFrames(top, read.filter((r) => r !== undefined));
+}
+
 /** navigated: the tab's URL has just changed, so its new content may still be on the way (lib/settle.ts). */
 export async function extractFromTab(tabId: number, navigated = false): Promise<ExtractResult> {
   try {
-    // 1) load the extractor bundle (defines window.__askthepageExtract) 2) call it
-    await browser.scripting.executeScript({ target: { tabId }, files: ['/extract.js'] });
-    const [res] = await browser.scripting.executeScript({
-      target: { tabId },
-      // returns a Promise: Chrome waits for it (the extractor first waits for the text to stop changing)
-      func: (nav: boolean) =>
-        (window as unknown as { __askthepageExtract: (navigated: boolean) => Promise<unknown> }).__askthepageExtract(nav),
-      args: [navigated],
-    });
-    if (!res?.result) throw new Error('The page returned no content');
-    return res.result as ExtractResult;
+    const top = await extractIn(tabId, navigated);
+    if (!top) throw new Error('The page returned no content');
+    if (top.chat || !mayHoldFrames(top)) return top;
+    try {
+      return await readFrames(tabId, navigated, top);
+    } catch (e) {
+      if (e instanceof NeedsPermissionError) throw e;
+      console.warn('[AskThePage] reading the page\'s frames failed', e);
+      return top;
+    }
   } catch (e) {
+    if (e instanceof NeedsPermissionError) throw e;
     const msg = e instanceof Error ? e.message : String(e);
     if (/cannot access|permission|must request/i.test(msg)) throw new NeedsPermissionError(msg);
     throw e;
   }
 }
 
-export async function highlightInTab(tabId: number, quote: string): Promise<HighlightResult> {
-  await browser.scripting.executeScript({ target: { tabId }, files: ['/highlight.js'] });
+async function highlightIn(tabId: number, quote: string, frameId?: number): Promise<HighlightResult> {
+  const target = frameId === undefined ? { tabId } : { tabId, frameIds: [frameId] };
+  await browser.scripting.executeScript({ target, files: ['/highlight.js'] });
   const [res] = await browser.scripting.executeScript({
-    target: { tabId },
+    target,
     func: (q: string) =>
       (window as unknown as { __askthepageHighlight: (q: string) => unknown }).__askthepageHighlight(q),
     args: [quote],
   });
   return (res?.result as HighlightResult | undefined) ?? { found: false };
+}
+
+let marked: { tabId: number; frameId: number } | null = null; // the frame holding the last highlight, if it was a frame
+
+export async function highlightInTab(tabId: number, quote: string): Promise<HighlightResult> {
+  if (marked?.tabId === tabId) await highlightIn(tabId, '', marked.frameId).catch(() => undefined); // clears it
+  marked = null;
+  const top = await highlightIn(tabId, quote);
+  if (top.found) return top;
+  const { picked } = pickFrames(await documentsIn(tabId).catch(() => []));
+  for (const { frameId } of picked) {
+    const r = await highlightIn(tabId, quote, frameId).catch(() => ({ found: false }) as HighlightResult);
+    if (r.found) {
+      marked = { tabId, frameId };
+      return r;
+    }
+  }
+  return top;
 }
 
 export async function sha256(text: string): Promise<string> {

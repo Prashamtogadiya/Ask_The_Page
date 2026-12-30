@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      body { margin: 0; }
+      iframe { width: 100%; height: 100vh; border: 0; }
+    </style>
+  </head>
+  <body>
+    <script>
+      // the content arrives a moment later, in a frame of its own
+      const run = new URLSearchParams(location.search).get('run') ?? '';
+      setTimeout(() => {
+        const f = document.createElement('iframe');
+        f.sandbox = 'allow-scripts';
+        f.srcdoc = `<!doctype html><html lang="en"><title>Acme plans</title><body><main><h1>Acme plans</h1>
+          <p>The Pro plan costs $12 per month and includes unlimited projects.</p>
+          <p>The Team plan costs $30 per month for up to ten people, with shared workspaces and priority support.</p>
+          <p>Every plan starts with a 14-day free trial, and you can cancel at any time from the billing page.</p>
+          <p>Edition ${run.replace(/[^\w-]/g, '')}.</p></main></body></html>`;
+        document.body.append(f);
+      }, 900);
+    </script>
+  </body>
+</html>

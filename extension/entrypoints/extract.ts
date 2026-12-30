@@ -6,6 +6,7 @@ import { Readability } from '@mozilla/readability';
 import TurndownService from 'turndown';
 import { chatHint } from '@/lib/chat/readers';
 import type { ChatHint } from '@/lib/chat/types';
+import { type Layout, MIN_SHARE, share } from '@/lib/frames';
 import { FRESH, waitFor, waitForStableText, waitForText } from '@/lib/settle';
 
 export interface ExtractResult {
@@ -17,6 +18,7 @@ export interface ExtractResult {
   selection: string;
   metadata: { author?: string; published?: string; site?: string; language?: string; description?: string };
   chat?: ChatHint | null; // the page looks like a conversation (lib/chat/readers.ts): the panel offers to read it as one
+  layout?: Layout; // whether the content may be in a frame of the page (lib/frames.ts)
 }
 
 const MAX_CHARS = 300_000;
@@ -45,6 +47,15 @@ function chatHintHere(): ChatHint | null {
     console.warn('[AskThePage] chat detection failed', e);
     return null;
   }
+}
+
+function layoutHere(): Layout {
+  const view = { w: window.innerWidth, h: window.innerHeight };
+  const bigFrame = [...document.querySelectorAll('iframe, frame')].some((f) => {
+    const r = f.getBoundingClientRect();
+    return share({ w: r.width, h: r.height }, view) >= MIN_SHARE;
+  });
+  return { bigFrame, scrolls: (document.scrollingElement?.scrollHeight ?? 0) > view.h + 50 };
 }
 
 function extractPage(): ExtractResult {
@@ -99,6 +110,7 @@ function extractPage(): ExtractResult {
     selection,
     metadata,
     chat,
+    layout: layoutHere(),
   };
 }
 

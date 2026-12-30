@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ApiError,
   checkPage,
+  type Citation,
   deletePage,
   extractPdf,
   getYoutubeTranscript,
@@ -1082,19 +1083,15 @@ export default function App() {
     }
   };
 
-  const showCitation = async (msg: Msg, chunkNo: number) => {
-    const codeCite = msg.citations?.find((c) => c.kind === 'code' && c.chunk_no === chunkNo);
-    if (codeCite?.url && /^https:\/\//i.test(codeCite.url)) {
-      await browser.tabs.create({ url: codeCite.url, active: true }); // the file at that commit, at its lines
+  /** Opens a source: a web result or a repository's file in a new tab, anything else at its place on the page. What the
+   *  source is decides, not how the answer came about: a search the agent ran by itself has web sources too. */
+  const showCitation = async (msg: Msg, cite: Citation) => {
+    if (cite.kind === 'web' || cite.kind === 'code') {
+      const safe = cite.kind === 'web' ? /^https?:\/\//i : /^https:\/\//i;
+      if (cite.url && safe.test(cite.url)) await browser.tabs.create({ url: cite.url, active: true });
       return;
     }
-    const webCite = msg.web ? msg.citations?.find((c) => c.kind === 'web' && c.chunk_no === chunkNo) : undefined;
-    if (webCite?.url && /^https?:\/\//i.test(webCite.url)) {
-      await browser.tabs.create({ url: webCite.url, active: true }); // a web source: open it beside the page
-      return;
-    }
-    const cite = msg.citations?.find((c) => c.chunk_no === chunkNo);
-    if (!tab || !cite || !chatKey) return;
+    if (!tab || !chatKey) return;
     const setNote = (note: string | undefined) =>
       setChats((c) => ({ ...c, [chatKey]: (c[chatKey] ?? []).map((m) => (m.id === msg.id ? { ...m, note } : m)) }));
     const pdfPage = !selectionId && page.kind === 'ready' && page.pdf ? pdfPageOf(cite.heading_path) : null;
@@ -1473,7 +1470,7 @@ export default function App() {
             ) : (
               <AssistantMessage
                 msg={m}
-                onCite={(n) => void showCitation(m, n)}
+                onCite={(c) => void showCitation(m, c)}
                 onFeedback={(v) => void giveFeedback(m, v)}
                 onRetry={(m.error || m.stopped) && !busy && !m.web ? () => retry(m) : undefined}
                 onEdit={m.stopped && !busy ? () => editQuestion(m) : undefined}

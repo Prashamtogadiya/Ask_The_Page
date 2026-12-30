@@ -21,7 +21,7 @@ private happens.
 | | |
 |---|---|
 | **Cited answers** | Every factual sentence cites an excerpt `[c3]`; click it to highlight the passage on the page, jump to the PDF page, or play the video from that moment |
-| **Any page** | Articles (Defuddle extraction), PDFs (also behind a login), YouTube transcripts, a selection via right-click, local files |
+| **Any page** | Articles (Defuddle extraction), pages whose content sits in an embedded frame (like a Claude artifact), PDFs (also behind a login), YouTube transcripts, a selection via right-click, local files |
 | **Ask about images** | Paste (e.g. a snip with Win+Shift+S), drop or upload up to 3 images with a question: charts, diagrams and canvas pages (Docs, Figma, maps) are read by a vision model alongside the page's excerpts. Images are re-encoded first (which strips photo metadata such as GPS), and never stored, cached or traced |
 | **Long pages** | Hybrid retrieval (BM25 + vectors, RRF), then Jina reranking, then a token-budgeted context; short pages are read whole |
 | **Honest abstention** | "This page doesn't say." when the page doesn't answer, then an offer to search the web |

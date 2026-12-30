@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Acme plans - Studio</title>
+    <meta name="description" content="Studio helps you make things." />
+    <style>
+      body { margin: 0; display: flex; height: 100vh; overflow: hidden; }
+      nav { width: 200px; }
+      iframe { flex: 1; border: 0; }
+    </style>
+  </head>
+  <body>
+    <!-- like a Claude artifact: the page is a menu, and the content is in a sandboxed frame from another site -->
+    <nav>
+      <h2>Navigation</h2>
+      <ul>
+        <li><a href="/new">New</a></li>
+        <li><a href="/projects">Projects</a></li>
+        <li><a href="/artifacts">Artifacts</a></li>
+        <li><a href="/chat/1">My private chat about salaries</a></li>
+        <li><a href="/chat/2">Letter to the landlord</a></li>
+      </ul>
+    </nav>
+    <iframe id="frame" sandbox="allow-scripts"></iframe>
+    <script>
+      document.getElementById('frame').src = 'http://localhost:8788/artifact-frame.html' + location.search;
+    </script>
+  </body>
+</html>
