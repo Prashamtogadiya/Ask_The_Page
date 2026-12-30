@@ -51,6 +51,7 @@ from app.resilience import guarded
 from app.retrieval.context import bm25_rank, budget_fill, build_context
 from app.retrieval.rerank import rerank, rerank_available
 from app.security.guards import output_guard, scrub
+from app.security.links import without_secrets
 from app.telemetry import TOKENS, ProviderTimer
 from app.tools import fetch_link as fetch_module
 from app.tools.fetch_link import FetchError, check_public, first_url
@@ -474,6 +475,7 @@ IMAGES_OFF = {"type": "images_unused", "message": "Images are off in Settings, s
 
 
 def _same_page(a: str, b: str) -> bool:
+    a, b = without_secrets(a), without_secrets(b)  # a page is saved without them, a pasted link may have them
     return bool(a) and a.split("#")[0].rstrip("/") == b.split("#")[0].rstrip("/")
 
 

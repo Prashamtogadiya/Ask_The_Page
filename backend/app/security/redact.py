@@ -8,6 +8,7 @@ import re
 from typing import Any
 
 from app.config import get_settings
+from app.security.links import is_secret_name
 
 EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 SECRET = re.compile(
@@ -15,6 +16,8 @@ SECRET = re.compile(
     r"|sk-(?:proj-|lf-)?[A-Za-z0-9_-]{20,}|pk-lf-[A-Za-z0-9-]{16,})"
     r"|\bBearer\s+[A-Za-z0-9._~+/=-]{16,}",
 )
+LINK = re.compile(r"https?://[^\s\"'<>)\]]+")
+LINK_PARAM = re.compile(r"(?<=[?&#])([^=&#]+)=([^&#]+)")  # a pasted link may hold a key
 CARD = re.compile(r"(?<![\d-])(?:\d[ -]?){12,18}\d(?![\d-])")
 PHONE = re.compile(r"(?<![\w+])\+\d{1,3}[\s.-]?\(?\d{1,4}\)?(?:[\s.-]?\d{2,4}){2,4}(?!\w)|\(\d{3}\)\s?\d{3}-\d{4}\b")
 # a screenshot (or any image) inlined as a data URL: never traced, whatever the settings
@@ -37,8 +40,13 @@ def _luhn(digits: str) -> bool:
     return total % 10 == 0
 
 
+def _hide_key(m: re.Match) -> str:
+    return f"{m.group(1)}=[secret]" if is_secret_name(m.group(1)) else m.group(0)
+
+
 def redact_text(text: str) -> str:
     text = SECRET.sub("[secret]", text)
+    text = LINK.sub(lambda m: LINK_PARAM.sub(_hide_key, m.group(0)), text)
     text = EMAIL.sub("[email]", text)
     text = CARD.sub(lambda m: "[card]" if _luhn(re.sub(r"\D", "", m.group(0))) else m.group(0), text)
     return PHONE.sub("[phone]", text)

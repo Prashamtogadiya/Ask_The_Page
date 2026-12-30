@@ -24,12 +24,13 @@ from app.ingestion.service import content_hash_of, estimate, ingest_page
 from app.ingestion.youtube import YouTubeError, fetch_transcript, video_id_from_url, video_title
 from app.principal import scoped_thread
 from app.repository import PageRecord, get_repository
+from app.security.links import PageUrl
 
 router = APIRouter(prefix="/v1", tags=["pages"], dependencies=[Depends(verify_token)])
 
 
 class PageIn(BaseModel):
-    url: str = Field(max_length=4096)
+    url: PageUrl
     title: str = Field(default="", max_length=1000)
     markdown: str = Field(min_length=1)
     content_hash: str | None = Field(default=None, max_length=128)  # informational; the server recomputes it

@@ -15,6 +15,7 @@ from app.graph import build  # noqa: F401  (registers the "chat.graph" jobs)
 from app.graph.store import get_graph_store
 from app.ingestion.embed import QuotaExhaustedError
 from app.jobs import enqueue
+from app.security.links import PageUrl
 
 router = APIRouter(prefix="/v1", tags=["chats"], dependencies=[Depends(verify_token)])
 
@@ -37,7 +38,7 @@ class MessageIn(BaseModel):
 
 
 class ChatIn(BaseModel):
-    url: str = Field(max_length=4096)
+    url: PageUrl
     title: str = Field(default="", max_length=1000)
     site: Literal["whatsapp", "slack", "telegram", "gmail", "generic"]
     messages: list[MessageIn] = Field(min_length=1, max_length=MAX_MESSAGES)
