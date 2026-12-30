@@ -368,7 +368,7 @@ async def _guard_chunks(
     if known and "flagged" in known:
         quotes = {i: known["flagged"].get(str(item.get("chunk_no")), []) for i, item in enumerate(items)}
     else:
-        found = await scan_texts([item[field] for item in items])
+        found = await scan_texts([item[field] for item in items], waiting=True)
         quotes = None if found is None else {i: found.get(i, []) for i in range(len(items))}
     out, removed = [], []
     for i, item in enumerate(items):

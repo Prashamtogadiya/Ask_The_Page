@@ -17,7 +17,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
-from app.agent.providers import STRUCTURED_METHOD, ProviderError, build_chat, classify
+from app.agent.providers import ProviderError, build_chat, classify, structured_args
 from app.config import get_settings
 from app.credentials import ModelChoice, current
 from app.resilience import guarded
@@ -127,11 +127,11 @@ def salvage(schema: type[BaseModel], text: str) -> BaseModel | None:
     return None
 
 
-async def _structured(schema: type[BaseModel], messages: list[BaseMessage]):
-    """Structured output from the helper model: salvage schema-echo replies, retry once on a bad parse."""
+async def _structured(schema: type[BaseModel], messages: list[BaseMessage], strict: bool = False):
+    """Structured output from the helper model: salvage schema-echo replies, retry once on a bad parse. strict: see
+    providers.structured_args."""
     model, choice = _small()
-    method = STRUCTURED_METHOD.get(choice.provider, "json_schema")
-    llm = model.with_structured_output(schema, method=method, include_raw=True)
+    llm = model.with_structured_output(schema, include_raw=True, **structured_args(choice.provider, strict))
     for attempt in range(2):
         try:
             async with guarded(choice.provider):
@@ -223,7 +223,7 @@ async def plan_web_search(question: str, history: list[BaseMessage], today: str,
         ),
         HumanMessage(f"Conversation so far:\n{_history_text(history) or '(none)'}\n\nLatest message: {question}"),
     ]
-    plan = await _structured(WebPlan, msgs)
+    plan = await _structured(WebPlan, msgs, strict=True)
     plan.queries = [q.strip()[:200] for q in plan.queries if q.strip()][:3]
     if not plan.queries:
         raise ValueError("no search query")

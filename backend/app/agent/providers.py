@@ -36,6 +36,15 @@ STRUCTURED_METHOD = {
 }
 
 
+def structured_args(provider: str, strict: bool = False) -> dict:
+    """How to ask this provider for JSON of a fixed shape. strict: Groq decodes along the schema, so the reply always
+    fits; its default is best effort, and gpt-oss-20b now and then leaves a field out (a search planned twice,
+    2026-12-30). Only for shapes whose every field is wanted: strict makes optional ones required, and the chat
+    lookups then got dates nobody asked for (LangChain drops it for Groq models without it)."""
+    method = STRUCTURED_METHOD.get(provider, "json_schema")
+    return {"method": method, **({"strict": True} if strict and provider == "groq" else {})}
+
+
 def build_chat(choice: ModelChoice, key: str, *, max_tokens: int, hide_reasoning: bool = False) -> BaseChatModel:
     """A LangChain chat model for this provider + model, with retries off (callers handle rate limits and tell
     the user) and a timeout. `key` is used for this object only and never logged."""

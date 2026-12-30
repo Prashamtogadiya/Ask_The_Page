@@ -104,7 +104,7 @@ def isolated_backend(monkeypatch):
     monkeypatch.setattr(get_settings(), "defense_output", False)
     import app.security.scanner as scanner_module
 
-    async def scanner_unavailable(texts):
+    async def scanner_unavailable(texts, waiting=False):
         return None  # never call Gemini from tests; tests that need the scanner fake it
 
     monkeypatch.setattr(scanner_module, "scan_impl", scanner_unavailable)

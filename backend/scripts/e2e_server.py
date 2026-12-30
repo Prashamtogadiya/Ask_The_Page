@@ -150,7 +150,7 @@ async def supported(question, answer, context_text):
     return llm.Verdict(verdict="supported", unsupported_claims=[])
 
 
-async def no_scanner(texts):
+async def no_scanner(texts, waiting=False):
     return None
 
 
