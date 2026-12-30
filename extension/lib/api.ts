@@ -2,6 +2,7 @@
 // scripts, which run with the web page's origin and are blocked by CORS).
 
 import type { ChatCapture } from '@/lib/chat/types';
+import type { LittleText } from '@/lib/little-text';
 import {
   type Catalog,
   type KeyCheck,
@@ -417,6 +418,7 @@ export const streamChat = (
     regenerate?: boolean;
     images?: string[]; // JPEG data URLs the user attached to this question (lib/images.ts), at most 3
     page_only?: boolean; // the conversation is set to "Page only" in the composer: never search the web
+    little_text?: LittleText; // the page could hardly be read (lib/little-text.ts): say so, and ask before searching
   },
   handlers: ChatHandlers,
   signal: AbortSignal,

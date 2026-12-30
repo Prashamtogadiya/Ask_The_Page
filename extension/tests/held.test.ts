@@ -18,6 +18,12 @@ describe('the reply to a question sent before the page is ready', () => {
     expect(noModel).toContain('**Keyword search only**');
     expect(noModel).not.toContain('Index with embeddings');
   });
+  it('a page with almost no text: says so first, and offers to read it again', () => {
+    const reply = heldReply({ ...index(0, null), extra: { little: 'empty' } } as Waiting);
+    expect(reply).toContain('almost no text');
+    expect(reply).toContain('**Read again**');
+    expect(reply).toContain('**Use this page**');
+  });
   it("doesn't say the page is unread when it's only being indexed again", () => {
     expect(heldReply(index(40, 'gemini-embedding', true))).not.toContain("haven't read");
   });

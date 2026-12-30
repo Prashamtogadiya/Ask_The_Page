@@ -42,6 +42,7 @@ import { type Activity } from '@/lib/scenes/engine';
 import { originOf, sceneEvent } from '@/lib/scenes/signals';
 import { headingsOf, starters } from '@/lib/starters';
 import { heldReply, waitingPlaceholder } from '@/lib/held';
+import { LITTLE_TEXT, type LittleText, littleText } from '@/lib/little-text';
 import { useTheme } from '@/lib/theme';
 import { cn, glass } from '@/lib/utils';
 import {
@@ -129,6 +130,7 @@ type PageState =
       video?: VideoInfo;
       headings: string[]; // the page's section headings, for contextual starter questions
       repo?: { host: string; path: string; commit: string; files: number; embedded: number }; // a repository's code
+      little?: LittleText; // it could hardly be read (lib/little-text.ts)
       chat?: ChatHint; // a page that also reads as a conversation (a forum thread): offered as one
       conversation?: {
         site: ChatSite;
@@ -280,6 +282,7 @@ export default function App() {
     video: extra?.video,
     headings: extra?.headings ?? [],
     chat: extra?.chat,
+    little: extra?.little,
   });
 
   const handleError = (e: unknown, set: (s: PageState) => void) => {
@@ -361,7 +364,10 @@ export default function App() {
             read = {
               body,
               method: ex.method,
-              extra: { ...(videoFallback ? { video: { fallback: videoFallback } } : {}), ...(ex.chat ? { chat: ex.chat } : {}) },
+              extra: {
+                ...(videoFallback ? { video: { fallback: videoFallback } } : { little: littleText(ex) ?? undefined }),
+                ...(ex.chat ? { chat: ex.chat } : {}),
+              },
             };
           }
         } catch (e) {
@@ -876,6 +882,7 @@ export default function App() {
           ...(opts.fresh ? { fresh: true } : {}),
           ...(opts.regenerate ? { regenerate: true } : {}),
           ...(pageOnly[key] ? { page_only: true } : {}),
+          ...(!forSelection && page.kind === 'ready' && page.little ? { little_text: page.little } : {}),
         },
         {
           onStatus: (s, waitS, waitingFor) =>
@@ -1334,6 +1341,17 @@ export default function App() {
         </Banner>
       )}
 
+      {!selection && page.kind === 'ready' && page.little && (
+        <Banner>
+          <span className="flex-1">
+            {LITTLE_TEXT[page.little].title}. {LITTLE_TEXT[page.little].hint}
+          </span>
+          <Button variant="outline" size="xs" disabled={busy} onClick={refresh}>
+            Read again
+          </Button>
+        </Banner>
+      )}
+
       {!selection && page.kind === 'ready' && page.video?.fallback && (
         <Banner>
           <span className="flex-1">
@@ -1429,6 +1447,8 @@ export default function App() {
             estimate={page.estimate}
             usage={page.usage}
             reindex={page.reindex}
+            little={page.extra?.little}
+            onReadAgain={refresh}
             onIndex={(embed) => void indexPage(embed)}
           />
         )}
@@ -1712,7 +1732,7 @@ function PageStatus({ page }: { page: PageState }) {
 type PdfInfo = { pages: number; pagesRead: number; pagesWithText: number; truncated: boolean };
 /** fallback: no transcript was available, so the page's own text (title, description) is used. */
 type VideoInfo = { durationS?: number; language?: string; generated?: boolean; fallback?: 'no_transcript' | 'blocked' };
-type PageExtra = { pdf?: PdfInfo; video?: VideoInfo; headings?: string[]; chat?: ChatHint };
+type PageExtra = { pdf?: PdfInfo; video?: VideoInfo; headings?: string[]; chat?: ChatHint; little?: LittleText };
 type PageRead = { body: PageBody; method: string; extra?: PageExtra };
 
 /** Transcript via the backend; the title comes from YouTube (oEmbed), the tab title can lag behind. */

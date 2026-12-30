@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Acme app</title>
+  </head>
+  <body>
+    <!-- a page that shows only its menu until its content is opened -->
+    <nav>
+      <a href="/new">New</a> <a href="/projects">Projects</a> <a href="/settings">Settings</a>
+    </nav>
+    <main id="main">
+      <button id="open">Open</button>
+    </main>
+    <script>
+      document.getElementById('open').onclick = () => {
+        document.getElementById('main').innerHTML = `<h1>Acme Pricing</h1>
+          <p>The Pro plan costs $12 per month and includes unlimited projects.</p>
+          <p>The Team plan costs $30 per month for up to ten people, with shared workspaces and priority support.</p>
+          <p>Opened as ${new URLSearchParams(location.search).get('run')}.</p>`;
+      };
+    </script>
+  </body>
+</html>

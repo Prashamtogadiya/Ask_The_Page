@@ -70,6 +70,12 @@ describe('putting it together', () => {
     expect(withFrames(doc(buttons, { method: 'innerText' }), [doc(ARTIFACT)]).markdown).toBe(ARTIFACT);
   });
 
+  it('a frame drawn as a picture makes the page one', () => {
+    const canvas = doc('File Edit View', { layout: { bigFrame: false, scrolls: false, drawn: true } });
+    expect(withFrames(doc(MENU), [canvas]).layout?.drawn).toBe(true);
+    expect(withFrames(doc(MENU), [doc(ARTIFACT)]).layout?.drawn).toBeFalsy();
+  });
+
   it('nothing in the frames: the page as it was', () => {
     const top = doc(MENU);
     expect(withFrames(top, [])).toBe(top);

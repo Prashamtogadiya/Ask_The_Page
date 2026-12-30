@@ -54,6 +54,7 @@ from app.security.guards import output_guard, scrub
 from app.telemetry import TOKENS, ProviderTimer
 from app.tools import fetch_link as fetch_module
 from app.tools.fetch_link import FetchError, check_public, first_url
+from app.tools.language import readable_first
 from app.tools.web_search import (
     WebSearchError,
     clean_query,
@@ -160,6 +161,7 @@ class AgentState(TypedDict, total=False):
     web_uses_page: bool  # the question needs the page (or the conversation) as well as the web
     web_auto: bool  # search without asking first (the user's setting; default)
     page_only: bool  # "Page only" in the composer for this conversation: never search the web
+    little_text: str | None  # the panel could hardly read the page: "empty" or "drawn" (LITTLE_TEXT)
     link_url: str
     web_decision: str  # approved | rejected
     web_results: list[dict]  # {id: "w1", title, url, content}
@@ -619,6 +621,15 @@ async def direct_reply(state: AgentState, config: RunnableConfig) -> dict:
     }
 
 
+# The page didn't answer, but it could hardly be read (the panel measures it: extension/lib/little-text.ts). Saying
+# only "This page doesn't say." would be wrong, and so is quietly answering from the web instead (2026-12-30: a Claude
+# artifact, read as its menu, was answered from five blog posts).
+LITTLE_TEXT = {  # what to do about it is said above the chat
+    "empty": "I found almost no text on this page, so the answer may be there without me seeing it.",
+    "drawn": "This page is drawn as a picture, so the answer may be in a part I can't read.",
+}
+
+
 async def finalize(state: AgentState) -> dict:
     text = state.get("answer", "")
     warnings = list(state.get("warnings", []))
@@ -640,7 +651,10 @@ async def finalize(state: AgentState) -> dict:
         cites = [asdict(c) for c in found]
         if invalid:
             warnings.append({"type": "invalid_citations", "message": f"Ignored unknown citations: {invalid}"})
-        if (
+        unread = LITTLE_TEXT.get(state.get("little_text") or "")
+        if state["route"] == "page_qa" and unread and _ABSTAIN.search(text):
+            warnings.append({"type": "little_text", "message": unread})
+        elif (
             state["route"] == "page_qa"
             and not _private(state)
             and _ABSTAIN.search(text)
@@ -697,7 +711,7 @@ async def plan_search(state: AgentState) -> dict:
         "web_queries": queries,
         "web_query": " · ".join(queries),
         "web_uses_page": uses_page,
-        **({"web_decision": "auto"} if state.get("web_auto", True) else {}),
+        **({"web_decision": "auto"} if _searches_by_itself(state) else {}),
     }
 
 
@@ -724,6 +738,9 @@ def _emit_text(text: str) -> None:
     get_stream_writer()({"type": "text", "text": text})
 
 
+SPARE_RESULTS = 3
+
+
 async def search_web(state: AgentState) -> dict:
     """Run the planned searches in parallel, each shown as it starts (like a log), then merge their results:
     unique pages, renumbered w1, w2, …"""
@@ -731,15 +748,18 @@ async def search_web(state: AgentState) -> dict:
     per_query = max(3, get_settings().web_max_results if len(queries) == 1 else 8 // len(queries) + 1)
     for q in queries:
         _status(f"Searching the web for “{q}”…", "search_web")
-    outcomes = await asyncio.gather(*(web_search(q, per_query) for q in queries), return_exceptions=True)
+    # a few more than needed, to have others in place of results in languages the reader may not know
+    outcomes = await asyncio.gather(
+        *(web_search(q, per_query + SPARE_RESULTS) for q in queries), return_exceptions=True
+    )
     merged, seen, errors = [], set(), []
-    for out in outcomes:
+    for q, out in zip(queries, outcomes, strict=True):
         if isinstance(out, WebSearchError):
             errors.append(out)
             continue
         if isinstance(out, BaseException):
             raise out
-        for r in out:
+        for r in readable_first(out, state["question"], q)[:per_query]:
             if r.url not in seen:
                 seen.add(r.url)
                 merged.append(r)
@@ -838,7 +858,8 @@ async def verify_web(state: AgentState) -> dict:
 
 async def finalize_web(state: AgentState) -> dict:
     text = state.get("answer", "")
-    warnings = list(state.get("warnings", []))
+    # (the note about a page that could hardly be read was shown with the page's own answer)
+    warnings = [w for w in state.get("warnings", []) if w["type"] != "little_text"]
     answer_update = {}
     if get_settings().defense_output:
         hosts = {_host_of(r["url"]) for r in state.get("web_results", [])} | {_host_of(_page(state).url)}
@@ -880,11 +901,17 @@ def _after_route(state: AgentState) -> str:
     return "plan_search" if state["route"] in ("web", "link") else "retrieve"
 
 
+def _searches_by_itself(state: AgentState) -> bool:
+    """Searching is automatic by default (shown step by step); the user can ask to approve each one first. Never by
+    itself because a page didn't answer that could hardly be read: that's no sign that the answer isn't there."""
+    unread = state["route"] not in ("web", "link") and bool(state.get("little_text"))
+    return bool(state.get("web_auto", True)) and not unread
+
+
 def _after_plan(state: AgentState) -> str:
-    """Searching is automatic by default (shown step by step); the user can ask to approve each one first."""
     if state.get("web_decision") == "blocked":
         return "finalize_web"
-    if state.get("web_auto", True):
+    if _searches_by_itself(state):
         return "read_link" if state.get("web_kind") == "fetch_link" else "search_web"
     return "offer_search"
 

@@ -463,3 +463,96 @@ def test_page_only_never_searches_and_says_why_without_nagging(client, auth, fak
     body["question"] = "search the web for acme founders"
     ev = parse_sse(client.post("/v1/chat", json=body, headers=auth).text)
     assert dict(ev)["done"]["route"] == "web"
+
+
+# ---------------------------------------------------------------- a page that could hardly be read
+def notes_in(ev):
+    return [d for n, d in ev if n == "warning"]
+
+
+@pytest.mark.parametrize(("little", "says"), [("empty", "almost no text"), ("drawn", "drawn as a picture")])
+def test_a_page_that_could_hardly_be_read_says_so_and_asks_before_searching(client, auth, fake_llm, web, little, says):
+    """A Claude artifact read as its menu was answered from five blog posts, without a word (2026-12-30)."""
+    fake_llm.answers = ["This page doesn't say.", "Version 0.8.0 came out in 2025 [w1]."]
+    pid = page(client, auth)
+    body = {"page_id": pid, "question": "When was pgvector 0.8 released?", "little_text": little}
+    ev = parse_sse(client.post("/v1/chat", json=body, headers=auth).text)
+    assert not web and dict(ev)["approval_required"]["reason"] == "page_doesnt_say"
+    assert [w["type"] for w in notes_in(ev)] == ["little_text"] and says in notes_in(ev)[0]["message"]
+    done = dict(ev)["done"]
+    assert done["awaiting_approval"] and done["web_decision"] != "auto"
+    ev = resume(client, auth, pid, done["thread_id"], "approve")
+    assert len(web) == 1 and notes_in(ev) == []  # said once
+    # the page reads fine again: the next question searches by itself, as usual
+    fake_llm.answers = ["This page doesn't say.", "Version 0.8.0 came out in 2025 [w1]."]
+    body = {"page_id": pid, "question": "And who released pgvector 0.8, exactly?", "thread_id": done["thread_id"]}
+    ev = parse_sse(client.post("/v1/chat", json=body, headers=auth).text)
+    assert "approval_required" not in names(ev) and len(web) == 2
+
+
+def test_a_page_that_could_hardly_be_read_still_answers_and_searches_when_told(client, auth, fake_llm, web):
+    pid = page(client, auth)
+    fake_llm.answer = "Pro costs $12 [c0]."
+    body = {"page_id": pid, "question": "How much is Pro?", "little_text": "empty"}
+    ev = parse_sse(client.post("/v1/chat", json=body, headers=auth).text)
+    assert notes_in(ev) == [] and "approval_required" not in names(ev)  # it answered: nothing to say
+    fake_llm.answer = "Version 0.8.0 came out in 2025 [w1]."
+    body["question"] = "search the web for pgvector 0.8 release date"
+    ev = parse_sse(client.post("/v1/chat", json=body, headers=auth).text)
+    assert list(web) == ["pgvector 0.8 release date"] and "approval_required" not in names(ev)
+
+
+def test_without_web_search_the_note_is_about_the_page_not_about_a_key(client, auth, fake_llm, monkeypatch):
+    monkeypatch.setattr(get_settings(), "web_search_enabled", False)
+    fake_llm.answer = "This page doesn't say."
+    body = {"page_id": page(client, auth), "question": "Who founded Acme?", "little_text": "empty"}
+    ev = parse_sse(client.post("/v1/chat", json=body, headers=auth).text)
+    assert [w["type"] for w in notes_in(ev)] == ["little_text"] and "approval_required" not in names(ev)
+    assert client.post("/v1/chat", json={**body, "little_text": "maybe"}, headers=auth).status_code == 422
+
+
+# ---------------------------------------------------------------- results the reader can read
+KOREAN = (
+    "Neo4j는 GraphRAG 패턴으로 “contextual subgraph retrieval”, “hybrid search” 등을 강조합니다. 다만 만능은 아닙니다."
+)
+ENGLISH = "This guide covers the graph construction pipeline and the hybrid query that combines vector and graph."
+SPANISH = "Esta guía explica cómo construir el grafo y qué es la búsqueda que combina los vectores con el grafo."
+
+
+def found(*contents):
+    return [WebResult(f"w{i}", f"Result {i}", f"https://s{i}.example/", c) for i, c in enumerate(contents, 1)]
+
+
+@pytest.mark.parametrize(
+    ("question", "query", "kept"),
+    [
+        ("What is GraphRAG in this artifact?", "GraphRAG Neo4j", [1, 3, 5]),
+        ("neo4j graphrag", "neo4j graphrag", [1, 3, 4, 5]),  # nobody's language: only another alphabet is left out
+        ("¿Qué es GraphRAG y cómo se usa?", "GraphRAG", [1, 3, 4, 5]),
+        ("GraphRAG가 무엇인가요?", "GraphRAG", [1, 2, 3, 5]),
+        ("GraphRAG क्या है?", "GraphRAG", [1, 3, 5]),
+        ("Find Korean articles about GraphRAG", "GraphRAG", [1, 2, 3, 4, 5]),
+        ("What do people there say?", "GraphRAG 한국어 후기", [1, 2, 3, 5]),  # searched in Korean on purpose
+    ],
+)
+def test_results_in_a_language_the_reader_knows(question, query, kept):
+    from app.tools.language import readable_first
+
+    results = found(ENGLISH, KOREAN, ENGLISH + " More.", SPANISH, ENGLISH + " And more of it.")
+    assert [int(r.id[1:]) for r in readable_first(results, question, query)] == kept
+
+
+def test_too_few_readable_results_keeps_the_others_last():
+    from app.tools.language import readable_first
+
+    assert [r.id for r in readable_first(found(KOREAN, ENGLISH, KOREAN), "What is GraphRAG?")] == ["w2", "w1", "w3"]
+    assert readable_first([], "What is GraphRAG?") == []
+
+
+def test_an_answer_cites_readable_results_and_as_many_as_before(client, auth, fake_llm, web, small_model):
+    web.results = found(*[KOREAN, *[f"{ENGLISH} Part {i}." for i in range(7)]])
+    fake_llm.answer = "It combines vector and graph [w1]."
+    events = auto_ask(client, auth, page(client, auth), "search the web for what GraphRAG is")
+    prompt = fake_llm[-1][-1].content
+    assert "강조합니다" not in prompt and "Part 4." in prompt and "Part 5." not in prompt  # five, as set
+    assert dict(events)["citations"][0]["url"] == "https://s2.example/"

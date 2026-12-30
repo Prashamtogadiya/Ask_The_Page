@@ -55,7 +55,10 @@ function layoutHere(): Layout {
     const r = f.getBoundingClientRect();
     return share({ w: r.width, h: r.height }, view) >= MIN_SHARE;
   });
-  return { bigFrame, scrolls: (document.scrollingElement?.scrollHeight ?? 0) > view.h + 50 };
+  // what's on top in the middle and halfway to each corner (a canvas behind the text, as decoration, isn't)
+  const spots = [[0.5, 0.5], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]] as const;
+  const canvases = spots.filter(([x, y]) => document.elementFromPoint(x * view.w, y * view.h) instanceof HTMLCanvasElement);
+  return { bigFrame, scrolls: (document.scrollingElement?.scrollHeight ?? 0) > view.h + 50, drawn: canvases.length >= 3 };
 }
 
 function extractPage(): ExtractResult {

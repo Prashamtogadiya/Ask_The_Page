@@ -92,6 +92,7 @@ test('web sources open when the search ran by itself, and never take a page sour
   );
   await ask(panel, 'Is that cheap?');
 
+  await expect(panel.getByText('From the web and this page')).toBeVisible(); // said above the answer
   // the page's source is highlighted on the page…
   await panel.getByRole('button', { name: /^Source .*show on page$/ }).click();
   await expect.poll(() => page.evaluate(() => CSS.highlights.has('askthepage'))).toBe(true);

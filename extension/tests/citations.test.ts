@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { linkCitations, sourcesOf, tidyPartial } from '@/entrypoints/sidepanel/components';
+import { linkCitations, sourcesOf, tidyPartial, webLabel } from '@/entrypoints/sidepanel/components';
 
 describe('linkCitations', () => {
   it('links page and web citations in every form the models emit', () => {
@@ -62,5 +62,26 @@ describe('tidyPartial (an answer still being written)', () => {
     expect(tidyPartial('```py\nx = a ** 2')).toBe('```py\nx = a ** 2');
     expect(tidyPartial('See [the docs](https://x.y)')).toBe('See [the docs](https://x.y)');
     expect(tidyPartial('Use [square')).toBe('Use [square');
+  });
+});
+
+describe('where an answer comes from', () => {
+  const web = { id: 'w1', chunk_no: 1, heading_path: 'T', quote: 'q', kind: 'web' as const, url: 'https://a.b/' };
+  const own = { id: 'c1', chunk_no: 1, heading_path: 'T', quote: 'q' };
+  const done = (route: string) => ({ route }) as never;
+
+  it('says nothing for answers from the page', () => {
+    expect(webLabel({ citations: [own], done: done('page_qa') })).toBeNull();
+    expect(webLabel({ done: done('page_qa') })).toBeNull(); // also a search that failed: nothing came from the web
+  });
+  it('names the web however the search came about', () => {
+    expect(webLabel({ citations: [web], done: done('page_qa') })).toBe('Not on this page: from the web'); // by itself
+    expect(webLabel({ web: true, citations: [web], done: done('page_qa') })).toBe('Not on this page: from the web'); // approved
+    expect(webLabel({ citations: [web], done: done('web') })).toBe('From the web'); // asked for
+    expect(webLabel({ web: true })).toBe('From the web'); // still being written
+  });
+  it('and a mix, or a linked page', () => {
+    expect(webLabel({ citations: [web, own], done: done('web') })).toBe('From the web and this page');
+    expect(webLabel({ citations: [web], done: done('link') })).toBe('From the page you linked');
   });
 });

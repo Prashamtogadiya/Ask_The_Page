@@ -21,6 +21,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { useMessageScroller } from '@/components/ui/message-scroller';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { Citation, DoneInfo, Estimate, ModelUsage, PageBody } from '@/lib/api';
+import { LITTLE_TEXT, type LittleText } from '@/lib/little-text';
 import type { ProviderId } from '@/lib/providers';
 import { faviconUrl, hostOf as linkHost, isAllowedLink } from '@/lib/safe-links';
 import { type PendingSelection, wordCount } from '@/lib/selection';
@@ -459,8 +460,33 @@ export function IndexCard(props: {
   reindex?: boolean;
   onIndex: (embed: boolean) => void;
   onSettings?: () => void;
+  little?: LittleText; // the page could hardly be read: say so before anything else
+  onReadAgain?: () => void;
 }) {
   const e = props.estimate;
+  if (props.little && e.chunks_to_embed === 0) {
+    const { title, hint } = LITTLE_TEXT[props.little];
+    return (
+      <Card className={cn(glass, 'gap-4 py-5')}>
+        <CardHeader className="px-5">
+          <CardTitle className="text-[15px]">{title}</CardTitle>
+          <CardDescription>{hint}</CardDescription>
+        </CardHeader>
+        <CardContent className="px-5">
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" onClick={props.onReadAgain}>
+              <RotateCw />
+              Read again
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => props.onIndex(true)}>
+              Use this page
+            </Button>
+          </div>
+          <p className="mt-2 text-xs text-muted-foreground">Nothing has been sent yet.</p>
+        </CardContent>
+      </Card>
+    );
+  }
   if (e.chunks_to_embed === 0) {
     return (
       <Card className={cn(glass, 'gap-4 py-5')}>
@@ -866,6 +892,17 @@ const AMBER = 'border-amber-300/60 bg-amber-50/80 text-amber-900 dark:border-amb
 const SKY = 'border-sky-300/60 bg-sky-50/80 text-sky-900 dark:border-sky-300/25 dark:bg-sky-300/10 dark:text-sky-100';
 const RED = 'border-red-300/60 bg-red-50/80 text-red-900 dark:border-red-300/25 dark:bg-red-300/10 dark:text-red-100';
 
+/** Where an answer that isn't from the page comes from, said above it (null: from the page). Read from its sources, so
+ *  it's there however the search came about. */
+export function webLabel(msg: Pick<Msg, 'web' | 'citations' | 'done'>): string | null {
+  const kinds = (msg.citations ?? []).map((c) => c.kind === 'web');
+  if (!msg.web && !kinds.includes(true)) return null;
+  if (msg.done?.route === 'link') return 'From the page you linked';
+  if (kinds.includes(false)) return 'From the web and this page';
+  // the question was about the page, which didn't answer it
+  return msg.done && msg.done.route !== 'web' ? 'Not on this page: from the web' : 'From the web';
+}
+
 /** Warnings shown under an answer (others, like invalid_citations, are for logs only). */
 const WARNING_STYLE: Record<string, { icon: typeof AlertTriangle; className: string }> = {
   low_confidence: { icon: AlertTriangle, className: AMBER },
@@ -874,6 +911,7 @@ const WARNING_STYLE: Record<string, { icon: typeof AlertTriangle; className: str
   suspicious_request: { icon: ShieldAlert, className: RED },
   web_unavailable: { icon: AlertTriangle, className: AMBER },
   images_unused: { icon: ImageIcon, className: SKY },
+  little_text: { icon: AlertTriangle, className: AMBER },
 };
 
 /** Site icon for a web source; a globe when Chrome has no icon cached (or outside the extension). */
@@ -1091,15 +1129,16 @@ export function AssistantMessage(props: {
   const { msg } = props;
   const allowedHosts = [linkHost(props.pageUrl), ...(msg.citations ?? []).map((c) => linkHost(c.url))];
   const [copied, setCopied] = useState(false);
+  const fromWeb = webLabel(msg);
   const { sources: cites, sourceOf } = useMemo(() => sourcesOf(msg.citations ?? []), [msg.citations]);
 
   return (
     <Message align="start">
       <MessageContent className="gap-0">
-      {msg.web && (
+      {fromWeb && (
         <Badge variant="secondary" className="mb-2 gap-1 font-normal text-muted-foreground">
           <Globe className="size-3" />
-          From the web
+          {fromWeb}
         </Badge>
       )}
       {msg.text && (

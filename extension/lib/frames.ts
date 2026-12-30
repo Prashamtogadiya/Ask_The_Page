@@ -7,6 +7,7 @@ import type { ExtractResult } from '@/entrypoints/extract';
 export interface Layout {
   bigFrame: boolean; // a frame fills a good part of the window
   scrolls: boolean; // a document you scroll through; false: an app that fills the window (Claude, a dashboard)
+  drawn?: boolean; // most of the window is a canvas: a picture, whose text can't be read (lib/little-text.ts)
 }
 
 /** One document of a tab: the page (frameId 0) or a frame in it, however deep. */
@@ -70,6 +71,7 @@ export function withFrames(top: ExtractResult, frames: ExtractResult[]): Extract
   const markdown = [...(keepTop ? [top.markdown.trim()] : []), ...parts].join('\n\n');
   return {
     ...top,
+    ...(top.layout ? { layout: { ...top.layout, drawn: top.layout.drawn || inner.some((f) => f.layout?.drawn) } } : {}),
     markdown: markdown.slice(0, MAX_CHARS),
     method: keepTop ? top.method : inner[0]!.method,
     truncated: top.truncated || inner.some((f) => f.truncated) || markdown.length > MAX_CHARS,

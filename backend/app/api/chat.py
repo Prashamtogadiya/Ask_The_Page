@@ -82,6 +82,8 @@ class ChatRequest(BaseModel):
     regenerate: bool = False  # replace the conversation's last turn (branch from the checkpoint before it)
     ask_before_web: bool = False  # the user's setting: approve each web search / link read before it runs
     page_only: bool = False  # this conversation is set to "Page only" in the composer: never search the web
+    # the panel could hardly read the page: almost no text on it, or it's drawn as a picture (a canvas)
+    little_text: Literal["empty", "drawn"] | None = None
     # images the user attached (pasted, dropped or uploaded), as data URLs (week 7); at most `max_images`
     images: list[Annotated[str, Field(max_length=5_000_000)]] | None = Field(default=None, max_length=5)
 
@@ -391,6 +393,7 @@ async def chat(req: ChatRequest, request: Request) -> AsyncIterable[ServerSentEv
         "question": req.question,
         "web_auto": not req.ask_before_web,  # search the web without asking first, unless the user wants to approve
         "page_only": req.page_only,  # set on every question: "Page only" is this conversation's choice, now
+        "little_text": req.little_text,
     }
     run = _run(graph_input, config, thread_id, trace_id, cache, run_config, images=req.images)
     async for ev in _locked(thread_id, run, request):

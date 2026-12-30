@@ -2,12 +2,18 @@
 // locked: the question shows in the chat with a reply saying what to do, and is asked by itself once the page is
 // ready. Nothing is sent before that.
 import type { Estimate } from '@/lib/api';
+import type { LittleText } from '@/lib/little-text';
 
 /** What the reply depends on (the panel's PageState has all of these). */
 export type Waiting =
   | { kind: 'idle' | 'loading' | 'ready' | 'restricted' | 'needs_permission' | 'needs_file_access' }
   | { kind: 'error'; keyProvider?: unknown }
-  | { kind: 'needs_index'; estimate: Pick<Estimate, 'chunks_to_embed' | 'planned_model'>; reindex: boolean }
+  | {
+      kind: 'needs_index';
+      estimate: Pick<Estimate, 'chunks_to_embed' | 'planned_model'>;
+      reindex: boolean;
+      extra?: { little?: LittleText };
+    }
   | { kind: 'chat'; hint: { site: string } };
 
 const THEN = "I'll answer your question right away.";
@@ -21,6 +27,8 @@ export function heldReply(page: Waiting, run?: { reading?: boolean; selection?: 
   switch (page.kind) {
     case 'needs_index': {
       if (page.reindex) return `This page is waiting for your choice. Pick one below and ${THEN}`;
+      if (page.extra?.little && page.estimate.chunks_to_embed === 0)
+        return `I found almost no text on this page, so I probably can't answer from it. Press **Read again** below once you can see its content, or **Use this page** to ask anyway.`;
       const why = "I haven't read this page yet, so I can't answer.";
       if (page.estimate.chunks_to_embed === 0) return `${why} Press **Use this page** below and ${THEN}`;
       if (!page.estimate.planned_model) return `${why} Press **Keyword search only** below and ${THEN}`;
