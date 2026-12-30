@@ -22,7 +22,7 @@ from app.config import get_settings
 
 ISSUER = "askthepage"
 AUDIENCE = "askthepage-panel"
-TERMS_VERSION = "2026-12-28"
+TERMS_VERSION = "2026-12-30"
 GOOGLE_ISSUERS = {"accounts.google.com", "https://accounts.google.com"}
 
 

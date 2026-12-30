@@ -147,6 +147,7 @@ export function dataFlows(models: Record<string, string | undefined>, mode: 'sel
           'Pages you used and conversation memory, until you forget them or delete your data. Your own keys pass through for each request and are never stored.',
         ]
       : ['Your database', 'Pages you indexed and conversation memory, until you forget them.'],
+    ['This browser', 'Your last 50 conversations (without attached images), so they are here when you open the panel again.'],
   ];
 }
 

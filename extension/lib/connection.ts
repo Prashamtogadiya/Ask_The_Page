@@ -8,6 +8,8 @@
 // "openid" (no email, no profile). The ID token is bound to a one-time nonce, which the backend checks, so a token
 // captured elsewhere can't be replayed. The backend keeps a pseudonymous id, never the email.
 
+import { pruneConversations } from '@/lib/history';
+
 export type Mode = 'self' | 'cloud';
 
 export interface Connection {
@@ -19,7 +21,7 @@ export const CONNECTION_KEY = 'connection';
 export const TOKEN_KEY = 'apiToken'; // self: the backend's access token
 export const SELF_URL: string = import.meta.env.WXT_BACKEND_URL || 'http://127.0.0.1:8000';
 export const CLOUD_URL: string = import.meta.env.WXT_CLOUD_URL || '';
-export const TERMS_VERSION = '2026-12-28';
+export const TERMS_VERSION = '2026-12-30';
 
 /** The saved connection. Before this existed, a saved access token meant "self". */
 export async function getConnection(): Promise<Connection | null> {
@@ -59,6 +61,7 @@ export async function useOwnBackend(token: string): Promise<void> {
 
 export async function signOut(): Promise<void> {
   await browser.storage.local.remove(CONNECTION_KEY);
+  await pruneConversations(0); // the next person at this computer doesn't get to read them
 }
 
 export class SignInCancelled extends Error {

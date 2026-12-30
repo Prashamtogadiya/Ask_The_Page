@@ -42,6 +42,7 @@ import { type Activity } from '@/lib/scenes/engine';
 import { originOf, sceneEvent } from '@/lib/scenes/signals';
 import { headingsOf, starters } from '@/lib/starters';
 import { heldReply, waitingPlaceholder } from '@/lib/held';
+import { loadConversation, pruneConversations, removeConversation, saveConversation } from '@/lib/history';
 import { LITTLE_TEXT, type LittleText, littleText } from '@/lib/little-text';
 import { useTheme } from '@/lib/theme';
 import { cn, glass } from '@/lib/utils';
@@ -218,7 +219,11 @@ export default function App() {
   const lastPendingAt = useRef(0);
 
   const selectionId = selection?.status === 'ready' ? selection.pageId : null;
-  const chatKey = selectionId ?? (page.kind === 'ready' ? page.pageId : null);
+  const openId = selectionId ?? (page.kind === 'ready' ? page.pageId : null);
+  // the conversations already looked up in this browser's storage (lib/history.ts): only then can one go on, or a new
+  // question would start over and replace it
+  const [lookedUp, setLookedUp] = useState<ReadonlySet<string>>(new Set());
+  const chatKey = openId && lookedUp.has(openId) ? openId : null;
   const messages = chatKey ? (chats[chatKey] ?? []) : [];
   // No way to answer yet: the keys are locked, or no provider can answer (no key of the user's, and this backend has
   // no answer key of its own). Shown instead of the page's choices; nothing is sent meanwhile.
@@ -240,6 +245,41 @@ export default function App() {
   const [imageNote, setImageNote] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
+
+  // ---------- conversations kept in this browser (lib/history.ts)
+  const kept = useRef(new Map<string, unknown[]>()); // what storage holds, to write only what changed
+  useEffect(() => {
+    if (!openId || lookedUp.has(openId)) return;
+    const id = openId;
+    void loadConversation(id)
+      .catch(() => null)
+      .then((c) => {
+        if (c) {
+          const list = c.messages.map((m) => ({ ...m, id: nextId++ }));
+          kept.current.set(id, [list, c.thread, c.model, !!c.pageOnly]);
+          setChats((s) => ({ ...s, [id]: list }));
+          if (c.thread) setThreads((s) => ({ ...s, [id]: c.thread! }));
+          if (c.model) setPicks((s) => ({ ...s, [id]: c.model! }));
+          if (c.pageOnly) setPageOnly((s) => ({ ...s, [id]: true }));
+        }
+        setLookedUp((s) => new Set(s).add(id));
+      });
+  }, [openId, lookedUp]);
+  const wasBusy = useRef(false);
+  useEffect(() => {
+    const midAnswer = busy && wasBusy.current; // written when an answer starts and when it ends, not at every word
+    wasBusy.current = busy;
+    if (midAnswer) return;
+    for (const [id, list] of Object.entries(chats)) {
+      const now = [list, threads[id], picks[id], !!pageOnly[id]];
+      if (now.every((v, i) => v === kept.current.get(id)?.[i])) continue;
+      kept.current.set(id, now);
+      saveConversation(id, { messages: list, thread: threads[id], model: picks[id], pageOnly: pageOnly[id] }).catch((e) =>
+        console.warn('[AskThePage] keeping the conversation failed', e),
+      );
+    }
+  }, [busy, chats, threads, picks, pageOnly]);
+  useEffect(() => void pruneConversations().catch(() => undefined), []);
 
   // ---------- backend + token
   const checkBackend = useCallback(async () => {
@@ -627,7 +667,7 @@ export default function App() {
           markdown: sel.text,
           content_hash: await sha256(sel.text),
           source_type: 'selection',
-          metadata: { from_url: sel.url, truncated: sel.truncated, chars: sel.text.length },
+          metadata: { truncated: sel.truncated, chars: sel.text.length },
         },
         false,
       );
@@ -1003,6 +1043,8 @@ export default function App() {
     setChats(({ [key]: _gone, ...rest }) => rest);
     setThreads(({ [key]: _gone, ...rest }) => rest);
     setPicks(({ [key]: _gone, ...rest }) => rest);
+    kept.current.delete(key);
+    void removeConversation(key);
     if (selectionId === key) clearSelection();
     else void loadPage(tab, true); // the page now needs your OK again before anything is sent
   };
