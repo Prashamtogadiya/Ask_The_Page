@@ -56,6 +56,11 @@ test('index a repository and ask about its code, with citations that open the fi
   await ask.press('Enter');
   await expect(panel.getByText('The Pro plan costs $12 per month').first()).toBeVisible({ timeout: 20_000 });
 
+  // the page itself is read meanwhile (this one says almost nothing, so its reading takes longest): that result comes
+  // after the code is ready, and must not replace it
+  await panel.waitForTimeout(3500);
+  await expect(panel.getByText(/(Use|Index) this page\?/)).toHaveCount(0);
+
   // a code citation opens the file at that commit, at its lines (links are https, as on any real forge: the test
   // answers for the local test site)
   // (the tab is created by the extension itself: ask Chrome for its address rather than watch its traffic)

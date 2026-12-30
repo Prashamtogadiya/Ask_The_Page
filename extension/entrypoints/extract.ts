@@ -6,6 +6,7 @@ import { Readability } from '@mozilla/readability';
 import TurndownService from 'turndown';
 import { chatHint } from '@/lib/chat/readers';
 import type { ChatHint } from '@/lib/chat/types';
+import { FRESH, waitFor, waitForStableText, waitForText } from '@/lib/settle';
 
 export interface ExtractResult {
   url: string;
@@ -20,29 +21,20 @@ export interface ExtractResult {
 
 const MAX_CHARS = 300_000;
 const MIN_USEFUL_CHARS = 200;
+const EMPTY_CHARS = 80; // less than this: a page still loading, not a short page
+const LATE_TEXT_MS = 2500;
 
-/** Single-page apps change the URL before they render the new content. Wait until the DOM has been
- *  quiet for `quietMs` (or `maxMs` passed) so we never extract the previous page's text. */
-function waitForStableDom(quietMs = 400, maxMs = 3000): Promise<void> {
-  return new Promise((resolve) => {
-    let timer = window.setTimeout(done, quietMs);
-    const hardStop = window.setTimeout(done, maxMs);
-    const obs = new MutationObserver(() => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(done, quietMs);
-    });
-    obs.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-    function done() {
-      obs.disconnect();
-      window.clearTimeout(timer);
-      window.clearTimeout(hardStop);
-      resolve();
-    }
-  });
-}
-
-async function extractWhenStable(): Promise<ExtractResult> {
-  await waitForStableDom();
+/** Reads the page once its text is still (lib/settle.ts). navigated: the panel has just seen its URL change. */
+async function extractWhenStable(navigated = false): Promise<ExtractResult> {
+  const wait = waitFor(navigated);
+  await waitForStableText(wait);
+  const result = extractPage();
+  const chars = result.markdown.trim().length;
+  if (result.chat || chars >= MIN_USEFUL_CHARS) return result;
+  // almost nothing to read. A page open for a while: it may be changing just now, so give it the full wait. A new one
+  // with next to no text ("Loading…"): its content is probably still being fetched, so wait for it to arrive.
+  if (wait === FRESH && (chars >= EMPTY_CHARS || !(await waitForText(LATE_TEXT_MS)))) return result;
+  await waitForStableText(FRESH);
   return extractPage();
 }
 

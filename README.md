@@ -239,6 +239,8 @@ Then load the extension:
 4. Choose your AI provider, follow its steps to get a key, and paste it (or skip, if `backend/.env` has keys).
 5. Press **Allow reading pages**.
 
+To make the panel wider, drag its inner edge (Chrome doesn't let an extension set the width).
+
 On Windows, start the backend with `run.py`. psycopg's async mode needs a selector event loop, and `run.py` sets one up.
 
 ### Operations

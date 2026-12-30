@@ -51,14 +51,17 @@ export const requestPageAccess = () => browser.permissions.request(ALL_URLS);
 
 export class NeedsPermissionError extends Error {}
 
-export async function extractFromTab(tabId: number): Promise<ExtractResult> {
+/** navigated: the tab's URL has just changed, so its new content may still be on the way (lib/settle.ts). */
+export async function extractFromTab(tabId: number, navigated = false): Promise<ExtractResult> {
   try {
     // 1) load the extractor bundle (defines window.__askthepageExtract) 2) call it
     await browser.scripting.executeScript({ target: { tabId }, files: ['/extract.js'] });
     const [res] = await browser.scripting.executeScript({
       target: { tabId },
-      // returns a Promise: Chrome waits for it (the extractor first waits for the page to stop changing)
-      func: () => (window as unknown as { __askthepageExtract: () => Promise<unknown> }).__askthepageExtract(),
+      // returns a Promise: Chrome waits for it (the extractor first waits for the text to stop changing)
+      func: (nav: boolean) =>
+        (window as unknown as { __askthepageExtract: (navigated: boolean) => Promise<unknown> }).__askthepageExtract(nav),
+      args: [navigated],
     });
     if (!res?.result) throw new Error('The page returned no content');
     return res.result as ExtractResult;

@@ -1086,6 +1086,7 @@ export function AssistantMessage(props: {
   rerankTip?: { onAdd: () => void; onDismiss: () => void }; // once: a free Jina key ranks the excerpts better
   tryAnother?: React.ReactNode; // "Try with another model" (model-picker.tsx), on the last answer
   switchTo?: SwitchOffer; // the model failed (a limit, an outage, a retired model): answer with another now
+  own?: boolean; // the panel's own words, not an answer: nothing to copy
 }) {
   const { msg } = props;
   const allowedHosts = [linkHost(props.pageUrl), ...(msg.citations ?? []).map((c) => linkHost(c.url))];
@@ -1220,7 +1221,7 @@ export function AssistantMessage(props: {
         msg.note && <div className="mt-1 text-xs text-muted-foreground">{msg.note}</div>
       )}
 
-      {!msg.streaming && msg.text && (
+      {!msg.streaming && msg.text && !props.own && (
         <Collapsible>
           <MessageFooter className="mt-2 gap-1 px-0 font-normal">
             {cites.length > 0 && (

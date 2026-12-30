@@ -40,6 +40,7 @@ import { ImageError, imagesInPaste, MAX_IMAGES, prepareImage } from '@/lib/image
 import { type Activity } from '@/lib/scenes/engine';
 import { originOf, sceneEvent } from '@/lib/scenes/signals';
 import { headingsOf, starters } from '@/lib/starters';
+import { heldReply, waitingPlaceholder } from '@/lib/held';
 import { useTheme } from '@/lib/theme';
 import { cn, glass } from '@/lib/utils';
 import {
@@ -141,6 +142,15 @@ type PageState =
   | { kind: 'chat'; hint: ChatHint; url: string };
 
 
+/** A question sent before the page could answer it (lib/held.ts): shown in the chat, asked once the page is ready. */
+interface Held {
+  id: number;
+  text: string;
+  images: string[];
+  tabId: number;
+  url: string;
+}
+
 let nextId = 1;
 
 export default function App() {
@@ -190,6 +200,7 @@ export default function App() {
   // "Page only" conversations (the composer's web chip); the rest search the web when needed
   const [pageOnly, setPageOnly] = useState<Record<string, boolean>>({});
   const [input, setInput] = useState('');
+  const [held, setHeld] = useState<Held[]>([]);
   const [busy, setBusy] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const loadSeq = useRef(0);
@@ -206,6 +217,13 @@ export default function App() {
   const selectionId = selection?.status === 'ready' ? selection.pageId : null;
   const chatKey = selectionId ?? (page.kind === 'ready' ? page.pageId : null);
   const messages = chatKey ? (chats[chatKey] ?? []) : [];
+  // No way to answer yet: the keys are locked, or no provider can answer (no key of the user's, and this backend has
+  // no answer key of its own). Shown instead of the page's choices; nothing is sent meanwhile.
+  const needsKeys =
+    providers.ready && backendOk === true && health !== null && (providers.lock === 'locked' || !canAnswer(providers, health));
+  // The box is open whenever there's something to ask about, also before the page is ready: a question sent early is
+  // held and answered later (lib/held.ts)
+  const canType = !needsKeys && (!!chatKey || !!tab);
   // what the background's animals react to: thinking (no words yet), then answering, then idle
   const lastMsg = messages[messages.length - 1];
   const activity: Activity =
@@ -275,7 +293,8 @@ export default function App() {
     } else set({ kind: 'error', message: e instanceof Error ? e.message : String(e) });
   };
 
-  const loadPage = useCallback(async (t: ActiveTab | null, force = false, reindex = false): Promise<string | null> => {
+  // navigated: the tab's URL has just changed, so its new content may still be on the way
+  const loadPage = useCallback(async (t: ActiveTab | null, force = false, reindex = false, navigated = false): Promise<string | null> => {
     // Don't re-send a page that is already loading/loaded (title changes, #anchors, re-activations).
     const videoId = t ? youtubeVideoId(t.url) : null;
     const key = t ? (videoId ? `${t.id}|youtube:${videoId}` : `${t.id}|${t.url.split('#')[0]}`) : null;
@@ -323,7 +342,7 @@ export default function App() {
       if (!read) {
         set({ kind: 'loading', step: 'Reading the page…' });
         try {
-          const ex = await extractFromTab(t.id);
+          const ex = await extractFromTab(t.id, navigated);
           // a chat app's conversation: private, so stop here and let the user decide (nothing was sent)
           if (ex.chat && ex.chat.site !== 'generic') {
             setChatRun(null);
@@ -521,7 +540,14 @@ export default function App() {
       };
       stickyRepo.current = { host: target.host, path: target.path, state: ready };
       setRepoRun(null);
-      setPage(ready);
+      // Shown only while still on this repository (another tab keeps its own page; coming back finds the code), and
+      // the page itself may still be being read: that result comes too late now, and must not replace the code
+      const now = await getActiveTab();
+      const here = now ? repoFromUrl(now.url) : null;
+      if (here?.host === target.host && here.path === target.path) {
+        loadSeq.current++;
+        setPage(ready);
+      }
     } catch (e) {
       const aborted = e instanceof DOMException && e.name === 'AbortError';
       if (e instanceof UnauthorizedError) setHasToken(false);
@@ -543,24 +569,33 @@ export default function App() {
 
   // ---------- follow the active tab
   useEffect(() => {
-    const refresh = async () => {
+    const refresh = async (navigated = false) => {
       const t = await getActiveTab();
       setTab(t);
-      if (hasToken) void loadPage(t);
+      if (hasToken) void loadPage(t, false, false, navigated);
     };
     void refresh();
     // Page events come in bursts (URL change, then title, then 'complete'); act once they settle.
     let debounce: ReturnType<typeof setTimeout> | undefined;
-    const settled = () => {
+    let navigated = false; // one of the burst's events was a navigation
+    const settled = (nav: boolean, ms = 600) => {
+      navigated ||= nav;
       clearTimeout(debounce);
-      debounce = setTimeout(() => void refresh(), 600);
+      debounce = setTimeout(() => {
+        void refresh(navigated);
+        navigated = false;
+      }, ms);
     };
-    const onActivated = () => settled();
+    // Switching to a page that's already open: nothing more is coming, so only long enough to pass over tabs quickly.
+    const onActivated = async ({ tabId }: { tabId: number }) => {
+      const open = await browser.tabs.get(tabId).then((t) => t.status === 'complete', () => false);
+      settled(!open, open ? 150 : 600);
+    };
     // onUpdated fires for EVERY tab (background tabs too) — only react to the active one.
     const onUpdated = async (tabId: number, info: { status?: string; url?: string }) => {
       if (!(info.status === 'complete' || info.url)) return;
       const active = await getActiveTab();
-      if (active?.id === tabId) settled();
+      if (active?.id === tabId) settled(true);
     };
     browser.tabs.onActivated.addListener(onActivated);
     browser.tabs.onUpdated.addListener(onUpdated);
@@ -743,17 +778,19 @@ export default function App() {
   };
   /** Send a new question (typed, a quick action or a suggestion), with the attached images if any. */
   const send = (question: string) => {
-    if (!chatKey || !tab || busy) return;
+    if (!tab || busy) return;
     const ready = images.flatMap((i) => (i.url ? [i.url] : []));
     if (ready.length !== images.length) return; // still preparing one (the composer waits too)
-    void ask(question, ready.length ? { images: ready } : {});
+    if (chatKey) void ask(question, ready.length ? { images: ready } : {});
+    // the page can't answer yet: keep the question, with a reply saying what to do (lib/held.ts)
+    else setHeld((h) => [...h, { id: nextId++, text: question, images: ready, tabId: tab.id, url: tab.url }]);
     setImages([]);
     setImageNote(null);
   };
 
   /** Attach images (up to MAX_IMAGES per question): each is prepared (scaled, re-encoded) before it can be sent. */
   const addImages = (files: File[]) => {
-    if (!chatKey) return; // nothing to ask about yet (the input is disabled too)
+    if (!canType) return; // nothing to ask about (the input is disabled too)
     setImageNote(null);
     if (!files.length) return;
     if (providers.models.vision === 'off') return setImageNote('Images are off in Settings (Models → Images): turn them on to ask about pictures.');
@@ -923,6 +960,26 @@ export default function App() {
       abortRef.current = null;
     }
   };
+
+  // Held questions: ask them, one after the other, as soon as the page (or the selection) can answer
+  useEffect(() => {
+    const next = held[0];
+    if (!next || !chatKey || needsKeys || busy || selection?.status === 'loading') return;
+    if (!tab || tab.id !== next.tabId || !sameDocument(tab.url, next.url)) return; // another page: see below
+    setHeld((h) => h.slice(1));
+    void ask(next.text, next.images.length ? { images: next.images } : {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- when the page becomes ready, or the last answer ends
+  }, [held, chatKey, needsKeys, busy, selection?.status]);
+  // They were about that page: on another tab or page they go back into the box, never to a page they weren't meant for
+  useEffect(() => {
+    const away = tab ? held.filter((h) => h.tabId !== tab.id || !sameDocument(h.url, tab.url)) : held;
+    if (!away.length) return;
+    setHeld((h) => h.filter((x) => !away.includes(x)));
+    setInput((cur) => [...away.map((h) => h.text), cur].filter((t) => t.trim()).join('\n'));
+    const back = away.flatMap((h) => h.images).slice(0, MAX_IMAGES - imagesRef.current.length);
+    if (back.length) setImages((cur) => [...cur, ...back.map((url) => ({ id: nextId++, url }))]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the tab or its page changes
+  }, [tab]);
 
   /** Delete the open page (or selection) and its conversation from the server, then show it as new. */
   const forget = async () => {
@@ -1107,10 +1164,6 @@ export default function App() {
       />
     );
 
-  // No way to answer yet: the keys are locked, or no provider can answer (no key of the user's, and this backend has
-  // no answer key of its own). Shown instead of the page's choices; nothing is sent meanwhile.
-  const needsKeys =
-    providers.ready && backendOk === true && health !== null && (providers.lock === 'locked' || !canAnswer(providers, health));
   // where data goes: the user's choice per job; a job with no choice runs on the backend's own keys, if it has them
   const flowModels: Record<string, string | undefined> = {};
   for (const role of ['answer', 'helper', 'vision', 'fallback', 'embed', 'rerank', 'web'] as const)
@@ -1154,13 +1207,39 @@ export default function App() {
   // Before the first question the input sits in the middle of the panel; it glides down when the chat starts. Not
   // while a notice (permission, indexing choice, error) needs the room.
   const notice = !selection && ['needs_permission', 'needs_file_access', 'needs_index', 'error'].includes(page.kind);
-  const centered = messages.length === 0 && !notice;
+  const centered = messages.length === 0 && !held.length && !notice;
 
   const suggestions = selectionId
     ? starters('selection')
     : page.kind === 'ready'
       ? starters(page.conversation ? 'chat' : page.pdf ? 'pdf' : page.video && !page.video.fallback ? 'video' : 'page', page.headings)
       : starters('page');
+
+  // questions waiting for the page, with one reply: what to do, or that it's on its way (none while answering another)
+  const heldMessages = held.length > 0 && (
+    <>
+      {held.map((h) => (
+        <UserMessage key={h.id} text={h.text} images={h.images} />
+      ))}
+      {!busy && (
+        <div role="status">
+          <AssistantMessage
+            msg={{
+              id: 0,
+              role: 'assistant',
+              text: heldReply(page, {
+                reading: chatRun?.busy,
+                selection: selection && selection.status !== 'ready' ? selection.status : undefined,
+              }),
+            }}
+            own
+            onCite={() => {}}
+            onFeedback={() => {}}
+          />
+        </div>
+      )}
+    </>
+  );
 
   return (
     <main
@@ -1177,7 +1256,7 @@ export default function App() {
       onDragOver={(e) => {
         if (!e.dataTransfer.types.includes('Files')) return;
         e.preventDefault();
-        e.dataTransfer.dropEffect = chatKey ? 'copy' : 'none';
+        e.dataTransfer.dropEffect = canType ? 'copy' : 'none';
       }}
       onDragLeave={() => {
         dragDepth.current = Math.max(0, dragDepth.current - 1);
@@ -1188,15 +1267,15 @@ export default function App() {
         e.preventDefault();
         dragDepth.current = 0;
         setDragging(false);
-        if (chatKey && !settings) addImages([...e.dataTransfer.files]); // not into a hidden chat
+        if (canType && !settings) addImages([...e.dataTransfer.files]); // not into a hidden chat
       }}
     >
-      {dragging && chatKey && (
+      {dragging && canType && (
         <div className="pointer-events-none absolute inset-2 z-50 grid place-items-center rounded-2xl border-2 border-dashed border-brand/50 bg-background/80 backdrop-blur-sm">
           <p className="text-sm font-medium text-brand">Drop images to ask about them (up to {MAX_IMAGES})</p>
         </div>
       )}
-      <SceneCanvas theme={theme} calm={messages.length > 0} activity={activity} />
+      <SceneCanvas theme={theme} calm={messages.length > 0 || held.length > 0} activity={activity} />
       <Header
         page={
           tab ? (
@@ -1292,6 +1371,7 @@ export default function App() {
             <MessageScrollerContent className="scene-text reading-column-padded gap-5 px-4 py-4">
         {needsKeys &&
           (providers.lock === 'locked' ? <UnlockCard /> : <SetupCard state={providers} onOpenSettings={() => openSettings()} />)}
+        {!chatKey && heldMessages}
         {!selection && page.kind === 'needs_permission' && (
           <Notice
             title="Allow AskThePage to read pages"
@@ -1425,6 +1505,7 @@ export default function App() {
             )}
           </MessageScrollerItem>
         ))}
+        {chatKey && heldMessages}
         <JumpToNewQuestion id={lastQuestionId} />
             </MessageScrollerContent>
           </MessageScrollerViewport>
@@ -1463,10 +1544,10 @@ export default function App() {
         images={{ items: images, note: imageNote, onAdd: addImages, onRemove: removeImage }}
         onStop={() => abortRef.current?.abort()}
         busy={busy}
-        disabled={!chatKey || needsKeys}
+        disabled={!canType}
         inputRef={inputRef}
         context={composerContext}
-        lastQuestion={[...messages].reverse().find((m) => m.role === 'user')?.text}
+        lastQuestion={held.at(-1)?.text ?? [...messages].reverse().find((m) => m.role === 'user')?.text}
         hints={chatKey && messages.length === 0 ? suggestions : undefined}
         onPasteLong={(text) => {
           const n = tab ? normalizeSelection(text) : null;
@@ -1480,7 +1561,7 @@ export default function App() {
               : 'Add an AI provider key to start…'
             : selection?.status === 'loading'
             ? 'Preparing the text…'
-            : images.length && chatKey
+            : images.length && canType
               ? images.length > 1
                 ? 'Ask about these images, or just send…'
                 : 'Ask about this image, or just send…'
@@ -1490,7 +1571,7 @@ export default function App() {
                 : 'Ask about the selected text…'
               : page.kind === 'ready'
                 ? `Ask about “${page.title.length > 40 ? `${page.title.slice(0, 38)}…` : page.title || 'this page'}”…`
-                : 'Waiting for the page…'
+                : waitingPlaceholder(page)
         }
       />
       {/* the space under the input while there's no chat, none once it starts. Animated themes: the input lands near
