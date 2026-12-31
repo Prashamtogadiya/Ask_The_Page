@@ -55,7 +55,7 @@ afterEach(() => {
 /** Run the frame clock for `ms` at 60 Hz (the browser's rate); returns how many frames the scene drew. */
 function advance(ms: number, frames: { n: number }) {
   const start = frames.n;
-  for (const end = now + ms; now < end; ) {
+  for (const end = now + ms; now < end;) {
     now += 1000 / 60;
     const due = rafs;
     rafs = [];

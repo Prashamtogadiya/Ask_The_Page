@@ -1,4 +1,4 @@
-"""Which files of a repository are worth reading (PROJECT_PLAN.md §25.2).
+"""Which files of a repository are worth reading.
 
 Skipped: dependencies and build output (node_modules, vendor, dist, target, …), lockfiles, binaries (a NUL byte, or
 not UTF-8), minified or generated files (very long lines, `@generated` / `DO NOT EDIT` markers, .gitattributes

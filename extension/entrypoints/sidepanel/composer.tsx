@@ -35,7 +35,7 @@ import { type Command, COMMANDS, matchCommands, resolveInput } from '@/lib/comma
 import { ACCEPT, MAX_IMAGES } from '@/lib/images';
 import { cn, glass } from '@/lib/utils';
 
-export const MAX_QUESTION_CHARS = 2000; // the backend's limit
+const MAX_QUESTION_CHARS = 2000; // the backend's limit
 const LONG_PASTE_CHARS = 1200; // longer pastes become a "Pasted text" chip (Claude's pattern)
 const COUNTER_FROM = 1600;
 
@@ -73,7 +73,13 @@ function ContextChip({ ctx }: { ctx: ComposerContext }) {
   const label = (
     <>
       <Icon className={cn('size-3.5 shrink-0', attached ? 'text-brand' : 'text-muted-foreground')} />
-      <span className={cn('max-w-full shrink-0 truncate font-medium', ctx.status === 'loading' && 'shimmer', ctx.status === 'error' && 'text-destructive')}>
+      <span
+        className={cn(
+          'max-w-full shrink-0 truncate font-medium',
+          ctx.status === 'loading' && 'shimmer',
+          ctx.status === 'error' && 'text-destructive',
+        )}
+      >
         {ctx.status === 'loading' ? 'Preparing…' : ctx.title}
       </span>
       {ctx.detail && ctx.status !== 'loading' && <span className="min-w-0 truncate text-muted-foreground">· {ctx.detail}</span>}
@@ -146,9 +152,16 @@ function Attachments(props: { items: AttachedImage[]; note?: string | null; onRe
           {props.items.map((img, i) => (
             <div key={img.id} role="listitem" className="relative">
               {img.url ? (
-                <img src={img.url} alt={`Image ${i + 1} to send`} className="size-14 rounded-lg border border-[var(--glass-edge)] bg-background object-cover shadow-sm" />
+                <img
+                  src={img.url}
+                  alt={`Image ${i + 1} to send`}
+                  className="size-14 rounded-lg border border-[var(--glass-edge)] bg-background object-cover shadow-sm"
+                />
               ) : (
-                <div className="shimmer size-14 rounded-lg border border-[var(--glass-edge)] bg-muted" aria-label={`Preparing image ${i + 1}…`} />
+                <div
+                  className="shimmer size-14 rounded-lg border border-[var(--glass-edge)] bg-muted"
+                  aria-label={`Preparing image ${i + 1}…`}
+                />
               )}
               <button
                 type="button"
@@ -234,7 +247,8 @@ export function Composer(props: {
     return () => clearInterval(id);
   }, [idle, hints.length]);
   const hint = idle && hintAt >= 0 ? hints[hintAt % hints.length] : undefined;
-  useEffect(() => setMenuDismissed(false), [props.value === '']);
+  const empty = props.value === '';
+  useEffect(() => setMenuDismissed(false), [empty]);
 
   const submit = (text: string, clearInput = false) => {
     if (props.disabled || props.busy) return;
@@ -262,7 +276,11 @@ export function Composer(props: {
       }}
     >
       {menu.length > 0 && (
-        <div role="listbox" aria-label="Commands" className="absolute bottom-full left-0 z-20 mb-2 w-full overflow-hidden rounded-xl border bg-popover p-1 shadow-lg backdrop-blur-xl">
+        <div
+          role="listbox"
+          aria-label="Commands"
+          className="absolute bottom-full left-0 z-20 mb-2 w-full overflow-hidden rounded-xl border bg-popover p-1 shadow-lg backdrop-blur-xl"
+        >
           {menu.map((c, i) => {
             const Icon = COMMAND_ICON[c.id];
             return (
@@ -360,7 +378,10 @@ export function Composer(props: {
             className="max-h-[160px] min-h-10 min-w-0 flex-1 resize-none bg-transparent px-2 py-2 text-[15px] leading-6 outline-none placeholder:truncate placeholder:text-muted-foreground disabled:cursor-not-allowed"
           />
           {hint && (
-            <kbd className="mr-1 mb-2.5 self-end font-mono text-[10px] leading-4 tracking-tight text-muted-foreground" title="Press Tab to use this suggestion">
+            <kbd
+              className="mr-1 mb-2.5 self-end font-mono text-[10px] leading-4 tracking-tight text-muted-foreground"
+              title="Press Tab to use this suggestion"
+            >
               ⇥ tab
             </kbd>
           )}

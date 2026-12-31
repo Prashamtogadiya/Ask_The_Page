@@ -1,4 +1,4 @@
-"""Repositories (PROJECT_PLAN.md §25.2).
+"""Repositories.
 
 POST /v1/repos/upload?host=…&path=…&ref=…   body: the repository archive (.tar.gz or .zip), downloaded by the
     extension with the browser's own access → 202 {repo_id, job_id, …}: indexing runs as a background job

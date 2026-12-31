@@ -25,7 +25,7 @@ def main() -> None:
         # uvicorn runs the app in a subprocess here, and uses a SelectorEventLoop for it.
         uvicorn.run("app.main:app", host=HOST, port=PORT, reload=True, reload_dirs=["app"])
         return
-    # graceful shutdown (§25.1): on SIGTERM stop accepting, give answers being streamed up to 30 s to finish, then
+    # graceful shutdown: on SIGTERM stop accepting, give answers being streamed up to 30 s to finish, then
     # the app's shutdown hands running jobs back to the queue and closes the database pools
     config = uvicorn.Config("app.main:app", host=HOST, port=PORT, loop="none", timeout_graceful_shutdown=30)
     server = uvicorn.Server(config)

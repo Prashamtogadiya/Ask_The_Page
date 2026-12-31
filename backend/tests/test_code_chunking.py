@@ -1,4 +1,4 @@
-"""Code chunks that follow the syntax tree (cAST), secrets redacted, files filtered (PROJECT_PLAN.md §25.2).
+"""Code chunks that follow the syntax tree (cAST), secrets redacted, files filtered.
 Deterministic: no model is involved anywhere here."""
 
 import pytest

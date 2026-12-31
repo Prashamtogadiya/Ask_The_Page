@@ -1,6 +1,6 @@
 // Injected on demand into the active tab (chrome.scripting.executeScript, isolated world).
 // Defines window.__askthepageExtract(), which returns the page's main content as Markdown.
-// Fallback chain: Defuddle → Readability + Turndown → document.body.innerText  (PROJECT_PLAN.md §11.2)
+// Fallback chain: Defuddle → Readability + Turndown → document.body.innerText
 import Defuddle from 'defuddle/full'; // "full" bundle: the core bundle has no Markdown conversion
 import { Readability } from '@mozilla/readability';
 import TurndownService from 'turndown';
@@ -56,7 +56,13 @@ function layoutHere(): Layout {
     return share({ w: r.width, h: r.height }, view) >= MIN_SHARE;
   });
   // what's on top in the middle and halfway to each corner (a canvas behind the text, as decoration, isn't)
-  const spots = [[0.5, 0.5], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]] as const;
+  const spots = [
+    [0.5, 0.5],
+    [0.25, 0.25],
+    [0.75, 0.25],
+    [0.25, 0.75],
+    [0.75, 0.75],
+  ] as const;
   const canvases = spots.filter(([x, y]) => document.elementFromPoint(x * view.w, y * view.h) instanceof HTMLCanvasElement);
   return { bigFrame, scrolls: (document.scrollingElement?.scrollHeight ?? 0) > view.h + 50, drawn: canvases.length >= 3 };
 }

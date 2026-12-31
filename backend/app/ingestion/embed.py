@@ -1,12 +1,12 @@
 """Embedding models behind one interface (API only — no local models).
 
-Chain (PROJECT_PLAN.md, decided 2026-12-21): gemini-embedding-001 → gemini-embedding-2 → Jina v5 nano; with the
-user's own keys (§24.3) the chosen model goes first, then the others their keys allow. OpenAI's
+Chain: gemini-embedding-001 → gemini-embedding-2 → Jina v5 nano; with the
+user's own keys the chosen model goes first, then the others their keys allow. OpenAI's
 text-embedding-3-small joins them (`dimensions=768`). All produce 768-dim, L2-normalized vectors, so they share the
 `chunks.embedding vector(768)` column; each page records which model embedded it, and questions use that same model.
 Embedders are built per model *and key* (each key has its own limits).
 
-Verified behaviour (week 2):
+Verified behaviour:
 - Gemini free tier, per model: 100 texts/min, 30,000 tokens/min, 1,000 texts/DAY (every text counts).
 - gemini-embedding-001: uses task_type; returns UNnormalized vectors at 768 dims → normalize.
 - gemini-embedding-2: a plain list of strings is merged into ONE embedding — each text must be its

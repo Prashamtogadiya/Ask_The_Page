@@ -1,12 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  MAX_SELECTION_CHARS,
-  normalizeSelection,
-  readSelectionInPage,
-  sameDocument,
-  selectionPageUrl,
-  wordCount,
-} from '@/lib/selection';
+import { MAX_SELECTION_CHARS, normalizeSelection, readSelectionInPage, sameDocument, selectionPageUrl, wordCount } from '@/lib/selection';
 
 describe('normalizeSelection', () => {
   it('tidies whitespace but keeps paragraphs', () => {

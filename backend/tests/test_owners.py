@@ -1,4 +1,4 @@
-"""Per-user data on a hosted backend (PROJECT_PLAN.md §24.5b): a user can never read, find or delete another
+"""Per-user data on a hosted backend: a user can never read, find or delete another
 user's page, its chunks, its cached answers or its conversation. Self-hosted: everything belongs to "local"."""
 
 import asyncio

@@ -350,7 +350,7 @@ def test_tavily_result_parsing():
 
 
 def test_helper_model_output_never_reaches_the_user(client, auth, fake_llm, web, small_model, monkeypatch):
-    """Regression (week 5): the verifier's JSON was streamed at the end of web answers."""
+    """Regression: the verifier's JSON was streamed at the end of web answers."""
     from langchain_core.language_models import GenericFakeChatModel
     from langchain_core.messages import AIMessage
 

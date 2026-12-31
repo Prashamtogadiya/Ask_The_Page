@@ -1,4 +1,4 @@
-"""Languages the code chunker parses, and what counts as a definition in each (PROJECT_PLAN.md §25.2).
+"""Languages the code chunker parses, and what counts as a definition in each.
 
 Grammars come from the tree-sitter project's own per-language wheels (pinned in pyproject.toml): the compiled
 grammar ships inside the package, so nothing is downloaded at run time. (tree-sitter-language-pack 2.x was tried and

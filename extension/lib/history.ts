@@ -2,7 +2,7 @@
 // extension storage under its page's id, so opening the same page again shows it (the backend keeps the memory the
 // answers build on, under the thread). Never kept: attached images. Gone with "Forget this page", "New chat" (that
 // conversation), and signing out (all of them).
-import type { Msg } from '@/entrypoints/sidepanel/components';
+import type { Msg } from './message';
 
 const PREFIX = 'conversation:';
 export const MAX_CONVERSATIONS = 50; // the ones used last; extension storage holds 10 MB

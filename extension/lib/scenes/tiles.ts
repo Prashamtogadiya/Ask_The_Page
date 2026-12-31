@@ -5,9 +5,9 @@ import { type AnyCanvas, makeCanvas } from './canvas';
 import { MONO, type World } from './engine';
 
 export const CELL = 11; // CSS px per tile (device size = round(CELL * dpr))
-export const LIGHT_GLYPHS = ['t', ';', ':', '%', 'X', 'S', 'x', '+'];
-export const DARK_GLYPHS = ['%', 'S', 'X', '8', '#', '@', '$', '&'];
-export const EDGE_GLYPHS = ['.', ',', "'", ';', '`', '.'];
+const LIGHT_GLYPHS = ['t', ';', ':', '%', 'X', 'S', 'x', '+'];
+const DARK_GLYPHS = ['%', 'S', 'X', '8', '#', '@', '$', '&'];
+const EDGE_GLYPHS = ['.', ',', "'", ';', '`', '.'];
 export type RGB = readonly [number, number, number];
 export type Ramp = readonly RGB[]; // light → dark
 
@@ -25,15 +25,15 @@ export interface Cell {
 }
 
 export const FULL = 9 * 0.92; // samples in a fully covered tile
-export const HOLD = 0.12; // hysteresis: a tile keeps its look until its coverage is this far below the line (a ninth of a tile)
+const HOLD = 0.12; // hysteresis: a tile keeps its look until its coverage is this far below the line (a ninth of a tile)
 
 export const devCell = (w: World) => Math.max(5, Math.round(CELL * w.dpr));
 
 /** Accumulate world-space points (CSS px) into device-pixel grid cells. */
 /** A tile's key in a grid (tile indices from about −8000 to 8000 either way: indices relative to a moving animal
  *  can be negative), and back. */
-export const tileKey = (gx: number, gy: number) => (gy + 8192) * 16384 + (gx + 8192);
-export const keyTile = (key: number) => ({ gx: (key % 16384) - 8192, gy: Math.floor(key / 16384) - 8192 });
+const tileKey = (gx: number, gy: number) => (gy + 8192) * 16384 + (gx + 8192);
+const keyTile = (key: number) => ({ gx: (key % 16384) - 8192, gy: Math.floor(key / 16384) - 8192 });
 
 /** Tiles in device pixels. A grid's origin (ox, oy, device px) is where its tile (0, 0) starts: 0 for things that
  *  stay put (rocks, lily pads), and the animal's own head for a moving animal. Its tiles then travel with it, a
@@ -112,8 +112,8 @@ export interface Look {
   dark?: boolean; // on a dark backdrop: soft edges glow faintly in the animal's colour
 }
 
-export const pickFrom = <T,>(xs: readonly T[], r: number) => xs[Math.min(xs.length - 1, Math.floor(r * xs.length))]!;
-export const lum = (c: RGB) => (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255;
+const pickFrom = <T>(xs: readonly T[], r: number) => xs[Math.min(xs.length - 1, Math.floor(r * xs.length))]!;
+const lum = (c: RGB) => (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255;
 export const rgba = (c: RGB, a: number) => `rgba(${c[0]},${c[1]},${c[2]},${a.toFixed(2)})`;
 
 /** What a tile looks like now, kept from frame to frame: which shade of which ramp, and the colour it shows (r, g, b,
@@ -161,7 +161,12 @@ export function drawCells(ctx: CanvasRenderingContext2D, w: World, grid: CellGri
     if (!held) return rgba(to, alpha);
     const was = past?.tiles.get(key);
     const from = was ? was.now : ([to[0], to[1], to[2], 0] as Held['now']); // a new tile fades in
-    const now: Held['now'] = [from[0] + (to[0] - from[0]) * go, from[1] + (to[1] - from[1]) * go, from[2] + (to[2] - from[2]) * go, from[3] + (alpha - from[3]) * come];
+    const now: Held['now'] = [
+      from[0] + (to[0] - from[0]) * go,
+      from[1] + (to[1] - from[1]) * go,
+      from[2] + (to[2] - from[2]) * go,
+      from[3] + (alpha - from[3]) * come,
+    ];
     held.set(key, { tone, shade, now, ink: 1 });
     return rgba([Math.round(now[0]), Math.round(now[1]), Math.round(now[2])], now[3]);
   };
@@ -225,7 +230,13 @@ export function drawCells(ctx: CanvasRenderingContext2D, w: World, grid: CellGri
     } else if (level === 2) {
       // the soft edge: a pale, see-through tile in the animal's own colour, with a faint character
       const ramp = look.ramps[tone] ?? look.ramps[0]!;
-      ctx.fillStyle = ease(key, tone, was?.tone === tone ? was.shade : -1, ramp[look.dark ? Math.floor(ramp.length / 2) : 0]!, look.dark ? 0.3 : 0.6);
+      ctx.fillStyle = ease(
+        key,
+        tone,
+        was?.tone === tone ? was.shade : -1,
+        ramp[look.dark ? Math.floor(ramp.length / 2) : 0]!,
+        look.dark ? 0.3 : 0.6,
+      );
       ctx.fillRect(x, y, dc - gap, dc - gap);
       ctx.fillStyle = rgba(look.dark ? look.ink.light : look.ink.dark, look.dark ? 0.45 : 0.3);
       ctx.fillText(pickFrom(LIGHT_GLYPHS, r1), cx, cy);
@@ -307,8 +318,7 @@ export function wallPull(w: World, x: number, y: number, cos: number, sin: numbe
 }
 
 export function inTriangle(px: number, py: number, a: number[], b: number[], c: number[]): boolean {
-  const s = (p1: number[], p2: number[], x: number, y: number) =>
-    (x - p2[0]!) * (p1[1]! - p2[1]!) - (p1[0]! - p2[0]!) * (y - p2[1]!);
+  const s = (p1: number[], p2: number[], x: number, y: number) => (x - p2[0]!) * (p1[1]! - p2[1]!) - (p1[0]! - p2[0]!) * (y - p2[1]!);
   const d1 = s(a, b, px, py);
   const d2 = s(b, c, px, py);
   const d3 = s(c, a, px, py);

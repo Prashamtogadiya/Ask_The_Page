@@ -1,4 +1,4 @@
-"""Chat models of every provider behind one function, and one reading of their errors (PROJECT_PLAN.md §24.3).
+"""Chat models of every provider behind one function, and one reading of their errors.
 
 Provider quirks stay here: Groq's reasoning parameters, OpenRouter's base URL, which structured-output method a
 provider handles well. The rest of the agent asks for a role ("answer", "helper", …) and gets a LangChain model.
@@ -23,7 +23,7 @@ PROVIDER_NAMES = {
     "tavily": "Tavily",
 }
 
-# with_structured_output(method=…) per provider (checked 2026-12-28, PROJECT_PLAN.md §24.9). OpenRouter routes to
+# with_structured_output(method=…) per provider (checked 2026-12-28). OpenRouter routes to
 # many model families and structured outputs are per endpoint: tool calling is the most widely supported way to get
 # JSON back. Anthropic: native json_schema works on every current model, while tool calling is not forced on the
 # newest ones.

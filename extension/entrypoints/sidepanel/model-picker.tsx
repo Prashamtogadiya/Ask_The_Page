@@ -107,7 +107,11 @@ function ModelList(props: {
           <CommandSeparator />
           <CommandGroup>
             {/* one way to more models: Settings, where every provider is listed with how to get its key */}
-            <CommandItem value="settings" keywords={['add', 'provider', 'key', 'settings', 'default']} onSelect={() => props.onSettings(null)}>
+            <CommandItem
+              value="settings"
+              keywords={['add', 'provider', 'key', 'settings', 'default']}
+              onSelect={() => props.onSettings(null)}
+            >
               {choices.addable.length ? <Plus className="size-3.5" /> : <Settings2 className="size-3.5" />}
               <span className="flex-1">{choices.addable.length ? 'Add a provider' : 'Models and keys'}</span>
             </CommandItem>
@@ -167,7 +171,11 @@ export function ModelPicker(props: {
           ref={trigger}
           type="button"
           disabled={props.disabled}
-          aria-label={option ? `Model: ${option.model} (${option.providerName}). Change the model for this conversation` : 'No model can answer yet: add a key'}
+          aria-label={
+            option
+              ? `Model: ${option.model} (${option.providerName}). Change the model for this conversation`
+              : 'No model can answer yet: add a key'
+          }
           title={option ? `${option.model} · ${option.providerName}  (Ctrl+/)` : 'Add a key to choose a model'}
           className={cn(
             'flex h-8 max-w-[11rem] min-w-0 shrink items-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors hover:bg-accent',
@@ -176,14 +184,27 @@ export function ModelPicker(props: {
             current.unavailable && 'border-amber-400/60',
           )}
         >
-          {!option ? <KeyRound className="size-3.5 shrink-0" /> : option.value === 'auto' ? <Sparkles className="size-3.5 shrink-0" /> : <Cpu className="size-3.5 shrink-0" />}
+          {!option ? (
+            <KeyRound className="size-3.5 shrink-0" />
+          ) : option.value === 'auto' ? (
+            <Sparkles className="size-3.5 shrink-0" />
+          ) : (
+            <Cpu className="size-3.5 shrink-0" />
+          )}
           <span className="truncate">{label}</span>
           <ChevronDown className="size-3 shrink-0 opacity-60" />
         </button>
       </PopoverTrigger>
       {/* never over the question being typed: above the box, or below it while it sits mid-screen; it shrinks to the
           room there and scrolls */}
-      <PopoverContent side={props.side ?? 'top'} align="end" sideOffset={6} collisionPadding={8} avoidCollisions={false} className={POPOVER_CLASS}>
+      <PopoverContent
+        side={props.side ?? 'top'}
+        align="end"
+        sideOffset={6}
+        collisionPadding={8}
+        avoidCollisions={false}
+        className={POPOVER_CLASS}
+      >
         <ModelList
           choices={choices}
           selected={option?.value ?? null}

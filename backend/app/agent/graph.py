@@ -1,4 +1,4 @@
-"""The AskThePage agent as a LangGraph state machine (PROJECT_PLAN.md §7).
+"""The AskThePage agent as a LangGraph state machine.
 
     START → guard → route ─┬─ chitchat ─────────────→ direct_reply ──────────────┐
                            ├─ page_qa / summarize → retrieve → answer → verify ─┬→ finalize → remember → END
@@ -71,7 +71,7 @@ MAX_WAIT_S = 65.0
 QUICK_WAIT_S = 10.0  # Groq asks to wait longer than this → answer with the fallback model instead
 MAX_SKIP_S = 3600.0
 # While a model has told us to wait, skip it and go straight to the fallback: asking again only to hear
-# "429, retry in 849 s" cost every question a round trip (week 5). Per process, per model and key (each has its
+# "429, retry in 849 s" cost every question a round trip. Per process, per model and key (each has its
 # own quota); only the answer role's waits are remembered.
 _skip_until: dict[str, float] = {}
 
@@ -154,7 +154,7 @@ class AgentState(TypedDict, total=False):
     retry: bool
     citations: list[dict]
     warnings: list[dict]
-    # web search (week 5): offered when the page doesn't answer, run only after the user approves
+    # web search: when the page doesn't answer or the user asks; the user can choose to approve each one
     web_kind: str  # web_search | fetch_link
     web_reason: str  # asked | page_doesnt_say
     web_query: str
@@ -166,8 +166,8 @@ class AgentState(TypedDict, total=False):
     link_url: str
     web_decision: str  # approved | rejected
     web_results: list[dict]  # {id: "w1", title, url, content}
-    flagged: list[str]  # sentences removed by the injection guard (week 6)
-    # long conversations (week 7): a summary of messages[:summarized], kept across turns
+    flagged: list[str]  # sentences removed by the injection guard
+    # long conversations: a summary of messages[:summarized], kept across turns
     memory_summary: str
     summarized: int
 
@@ -233,7 +233,7 @@ def _status(message: str, node: str, wait_s: float | None = None, waiting_for: d
 
 # Only model calls carrying this tag are streamed to the user. Helper models (verifier, router, rewrite)
 # run inside nodes too, and LangGraph streams every model call of a node: without the tag the
-# verifier's JSON leaked into web answers (week 5).
+# verifier's JSON leaked into web answers.
 STREAM_TAG = "askthepage:answer"
 
 
@@ -957,7 +957,7 @@ def _after_verify(state: AgentState) -> str:
 
 
 async def explore(state: AgentState, config: RunnableConfig) -> dict:
-    """A repository only (§25.2): when retrieval may have missed code the answer needs, the helper model can look it
+    """A repository only: when retrieval may have missed code the answer needs, the helper model can look it
     up with read-only tools (find_symbol, read_file, list_dir; at most a few rounds). What it reads becomes extra
     excerpts, cited and linked like the others. Skipped for summaries and when the symbol index already found the
     names the question asks about; any failure just leaves the excerpts as they were."""
@@ -1021,7 +1021,7 @@ async def explore(state: AgentState, config: RunnableConfig) -> dict:
 
 
 async def _chat_lookup(state: AgentState, page) -> dict:
-    """A conversation (Phase C): counts, one person's messages on a day, decisions, topics: the helper model picks
+    """A conversation: counts, one person's messages on a day, decisions, topics: the helper model picks
     up to three lookups (app/chat/lookup.py) whose results join the excerpts. Any failure: answer from the search."""
     if state.get("route") not in ("page_qa", "summarize"):
         return {}

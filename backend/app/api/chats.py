@@ -1,4 +1,4 @@
-"""Chat threads in (PROJECT_PLAN.md §24.7, Phase C): POST /v1/chats/ingest with a conversation the panel read.
+"""Chat threads in: POST /v1/chats/ingest with a conversation the panel read.
 It becomes a page (source_type "chat"): asked about, cited, kept per user and forgotten like any page."""
 
 from typing import Literal

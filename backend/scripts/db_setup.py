@@ -1,7 +1,7 @@
 """Create the database from DATABASE_URL (if missing) and enable pgvector in it.
 
 Run from backend/:   uv run python scripts/db_setup.py
-Safe to re-run. Table creation lives in db/migrations (week 2).
+Safe to re-run. Table creation lives in db/migrations.
 """
 
 import asyncio
@@ -13,7 +13,7 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from app.config import get_settings  # noqa: E402
+from app.config import get_settings
 
 sys.stdout.reconfigure(encoding="utf-8")
 
@@ -51,7 +51,9 @@ async def main() -> int:
             await conn.execute("SELECT default_version FROM pg_available_extensions WHERE name = 'vector'")
         ).fetchone()
         if avail is None:
-            print("❌ pgvector is not installed on this PostgreSQL server yet (build it: PROJECT_PLAN.md §18.1)")
+            print(
+                "❌ pgvector is not installed on this PostgreSQL server yet (see https://github.com/pgvector/pgvector#installation)"
+            )
             return 1
         await conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
         ver = (await (await conn.execute("SELECT extversion FROM pg_extension WHERE extname = 'vector'")).fetchone())[0]

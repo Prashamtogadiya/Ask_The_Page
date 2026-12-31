@@ -249,7 +249,7 @@ def test_declined_link(client, auth, fake_llm, links):
 
 
 def test_hidden_text_never_reaches_the_link_reader():
-    """Red-team finding (week 6): trafilatura kept <div hidden> and 1px text; the browser extractor doesn't."""
+    """Red-team finding: trafilatura kept <div hidden> and 1px text; the browser extractor doesn't."""
     from pathlib import Path
 
     from app.tools.fetch_link import _html_to_markdown

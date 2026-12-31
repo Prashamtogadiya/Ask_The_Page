@@ -1,4 +1,4 @@
-"""Week 6 defenses: spotlighting, the input guard, the output guard, and their wiring in the graph."""
+"""Prompt-injection defenses: spotlighting, the input guard, the output guard, and their wiring in the graph."""
 
 import pytest
 from pydantic import SecretStr

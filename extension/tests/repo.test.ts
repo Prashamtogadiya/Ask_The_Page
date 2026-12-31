@@ -5,11 +5,26 @@ import { archiveUrls, downloadArchive, MAX_ARCHIVE_BYTES, originsFor, RepoDownlo
 describe('which pages are repositories', () => {
   it.each([
     ['https://github.com/acme/demo', { forge: 'github', host: 'github.com', path: 'acme/demo', ref: '', origin: 'https://github.com' }],
-    ['https://github.com/acme/demo/tree/dev/src', { forge: 'github', host: 'github.com', path: 'acme/demo', ref: 'dev', origin: 'https://github.com' }],
-    ['https://github.com/acme/demo/blob/v1.2/README.md#L3', { forge: 'github', host: 'github.com', path: 'acme/demo', ref: 'v1.2', origin: 'https://github.com' }],
-    ['https://github.com/acme/demo/issues/12', { forge: 'github', host: 'github.com', path: 'acme/demo', ref: '', origin: 'https://github.com' }],
-    ['https://gitlab.com/group/sub/proj/-/tree/main', { forge: 'gitlab', host: 'gitlab.com', path: 'group/sub/proj', ref: 'main', origin: 'https://gitlab.com' }],
-    ['https://git.corp.example/team/api/-/blob/release/x.py', { forge: 'gitlab', host: 'git.corp.example', path: 'team/api', ref: 'release', origin: 'https://git.corp.example' }],
+    [
+      'https://github.com/acme/demo/tree/dev/src',
+      { forge: 'github', host: 'github.com', path: 'acme/demo', ref: 'dev', origin: 'https://github.com' },
+    ],
+    [
+      'https://github.com/acme/demo/blob/v1.2/README.md#L3',
+      { forge: 'github', host: 'github.com', path: 'acme/demo', ref: 'v1.2', origin: 'https://github.com' },
+    ],
+    [
+      'https://github.com/acme/demo/issues/12',
+      { forge: 'github', host: 'github.com', path: 'acme/demo', ref: '', origin: 'https://github.com' },
+    ],
+    [
+      'https://gitlab.com/group/sub/proj/-/tree/main',
+      { forge: 'gitlab', host: 'gitlab.com', path: 'group/sub/proj', ref: 'main', origin: 'https://gitlab.com' },
+    ],
+    [
+      'https://git.corp.example/team/api/-/blob/release/x.py',
+      { forge: 'gitlab', host: 'git.corp.example', path: 'team/api', ref: 'release', origin: 'https://git.corp.example' },
+    ],
     ['https://gitlab.com/group/proj', { forge: 'gitlab', host: 'gitlab.com', path: 'group/proj', ref: '', origin: 'https://gitlab.com' }],
   ])('%s', (url, want) => {
     expect(repoFromUrl(url)).toEqual(want);
@@ -30,7 +45,10 @@ describe('which pages are repositories', () => {
 
   it('knows where the archive is and which sites it needs', () => {
     const gh = repoFromUrl('https://github.com/acme/demo/tree/dev')!;
-    expect(archiveUrls(gh)).toEqual(['https://github.com/acme/demo/archive/dev.tar.gz', 'https://github.com/acme/demo/archive/HEAD.tar.gz']);
+    expect(archiveUrls(gh)).toEqual([
+      'https://github.com/acme/demo/archive/dev.tar.gz',
+      'https://github.com/acme/demo/archive/HEAD.tar.gz',
+    ]);
     expect(originsFor(gh)).toEqual(['https://github.com/*', 'https://codeload.github.com/*']);
     const gl = repoFromUrl('https://gitlab.com/g/p/-/tree/main')!;
     expect(archiveUrls(gl)[0]).toBe('https://gitlab.com/g/p/-/archive/main/p-main.tar.gz');

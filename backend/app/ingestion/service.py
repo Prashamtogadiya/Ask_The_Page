@@ -138,7 +138,7 @@ async def _embed_with_fallback(texts: list[str], url: str) -> tuple[list[list[fl
 
 
 async def _scan_chunks(chunks) -> dict:
-    """Injection scan of every chunk (week 6). Stored as {"flagged": {chunk_no: [sentences]}} in page metadata;
+    """Injection scan of every chunk. Stored as {"flagged": {chunk_no: [sentences]}} in page metadata;
     {"error": True} when the scanner was unavailable (questions then fall back to the regex heuristics)."""
     from app.security.scanner import scan_texts
 

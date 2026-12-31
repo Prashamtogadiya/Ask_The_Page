@@ -1,4 +1,4 @@
-"""Answers about a chat that need its records (Phase C, C5): the planner (faked here) picks lookups, they run against
+"""Answers about a chat that need its records: the planner (faked here) picks lookups, they run against
 the messages table and the graph, and their results join the excerpts with working citations."""
 
 import datetime as dt

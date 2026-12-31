@@ -1,4 +1,4 @@
--- 006_jobs_and_leases.sql — production system design (PROJECT_PLAN.md §25.1).
+-- 006_jobs_and_leases.sql — production system design.
 
 -- A durable job queue: work that outlives a request (indexing a repository) survives restarts and crashes.
 -- Workers claim with FOR UPDATE SKIP LOCKED and hold a lease (locked_until) renewed by a heartbeat; a job whose

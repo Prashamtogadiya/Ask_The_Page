@@ -29,6 +29,9 @@ export async function captureChatInTab(
 
 export async function stopChatCapture(tabId: number): Promise<void> {
   await browser.scripting
-    .executeScript({ target: { tabId }, func: () => void ((window as unknown as { __askthepageChatStop?: boolean }).__askthepageChatStop = true) })
+    .executeScript({
+      target: { tabId },
+      func: () => void ((window as unknown as { __askthepageChatStop?: boolean }).__askthepageChatStop = true),
+    })
     .catch(() => undefined);
 }

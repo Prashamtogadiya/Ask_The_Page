@@ -1,4 +1,4 @@
-"""The durable job queue (PROJECT_PLAN.md §25.1): progress, retries, final failures, cancel, a crashed worker's
+"""The durable job queue: progress, retries, final failures, cancel, a crashed worker's
 job taken over, idempotency, the user's keys only ever in memory, and jobs handed back at shutdown."""
 
 import asyncio

@@ -1,4 +1,4 @@
--- 007_repositories.sql — code you can ask about (PROJECT_PLAN.md §25.2).
+-- 007_repositories.sql — code you can ask about.
 -- A repository snapshot (one commit) is a page of source_type 'repo': chat, retrieval, per-user isolation and
 -- "forget" work as for any page. Deleting that page deletes the snapshot (cascade).
 

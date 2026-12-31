@@ -1,4 +1,4 @@
-// Your own AI provider keys and model choices (PROJECT_PLAN.md §24.2, §24.4).
+// Your own AI provider keys and model choices.
 //
 // Where keys live: chrome.storage.local, in this extension only. Web pages can't read it, and content scripts are
 // never given keys. Chrome doesn't encrypt that storage, so keys can be locked with a password:
@@ -14,7 +14,6 @@ export type Role = 'answer' | 'helper' | 'vision' | 'fallback' | 'embed' | 'rera
 
 export const ROLES: Role[] = ['answer', 'helper', 'vision', 'fallback', 'embed', 'rerank', 'web'];
 export const REQUIRED_ROLES: Role[] = ['answer', 'helper'];
-export const CHAT_ROLES: Role[] = ['answer', 'helper', 'vision', 'fallback'];
 
 export interface ProviderInfo {
   id: ProviderId;
@@ -91,7 +90,7 @@ interface KeyStore {
 export const KEYS_KEY = 'providerKeys';
 export const PREFS_KEY = 'providerPrefs';
 export const SESSION_KEY = 'providerVaultKey';
-export const PBKDF2_ITERATIONS = 600_000;
+const PBKDF2_ITERATIONS = 600_000;
 export const MIN_PASSWORD = 8;
 
 const ENC = new TextEncoder();

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { linkCitations, sourcesOf, tidyPartial, webLabel } from '@/entrypoints/sidepanel/components';
+import { linkCitations, sourcesOf, tidyPartial } from '@/lib/citations';
+import { webLabel } from '@/lib/answer-labels';
 
 describe('linkCitations', () => {
   it('links page and web citations in every form the models emit', () => {
@@ -8,7 +9,7 @@ describe('linkCitations', () => {
     );
   });
 
-  it('accepts upper-case ids (seen in the week 5 eval)', () => {
+  it('accepts upper-case ids', () => {
     expect(linkCitations('Use ::highlight() [C5]. See [W2].')).toBe('Use ::highlight() [c5](#cite-5). See [w2](#web-2).');
   });
 
@@ -25,7 +26,12 @@ describe('one passage, one source', () => {
   const cite = (n: number, quote: string, extra = {}) => ({ id: `c${n}`, chunk_no: n, heading_path: 'Chat', quote, ...extra });
 
   it('excerpts that quote the same passage count once, and their markers become one (9 chips for one message, once)', () => {
-    const cites = [cite(8, 'All 4 VMs are  stopped.'), cite(15, 'All 4 VMs are stopped.'), cite(23, 'all 4 VMs are stopped.'), cite(30, 'Reactivated the subscription')];
+    const cites = [
+      cite(8, 'All 4 VMs are  stopped.'),
+      cite(15, 'All 4 VMs are stopped.'),
+      cite(23, 'all 4 VMs are stopped.'),
+      cite(30, 'Reactivated the subscription'),
+    ];
     const { sources, sourceOf } = sourcesOf(cites);
     expect(sources.map((c) => c.id)).toEqual(['c8', 'c30']);
     expect(linkCitations('Down since 12:26 [c8][c15] [c23]. Then on again [c30][c15].', sourceOf)).toBe(
@@ -45,7 +51,8 @@ describe('one passage, one source', () => {
 
 describe('tidyPartial (an answer still being written)', () => {
   it('holds a source marker back until it is whole', () => {
-    for (const end of ['[', ' [', ' [ c', ' [ c7', ' [c7, c', ' 【', ' 【c3†L1', ' \\[c3']) expect(tidyPartial(`It leaves at 22:40${end}`)).toBe('It leaves at 22:40');
+    for (const end of ['[', ' [', ' [ c', ' [ c7', ' [c7, c', ' 【', ' 【c3†L1', ' \\[c3'])
+      expect(tidyPartial(`It leaves at 22:40${end}`)).toBe('It leaves at 22:40');
     expect(tidyPartial('It leaves at 22:40 [ c7 ].')).toBe('It leaves at 22:40 [ c7 ].');
   });
 

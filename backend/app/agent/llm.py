@@ -1,7 +1,7 @@
 """Model factory + small-model helpers (router, follow-up rewrite, answer verifier).
 
 Models are asked for by role ("answer", "helper", "vision", "fallback"); the provider, model and key come from
-the request's credentials (the user's own, PROJECT_PLAN.md §24.2) or this installation's defaults. Tests swap
+the request's credentials (the user's own) or this installation's defaults. Tests swap
 `chat_model_factory` / `fallback_model_factory` (called with a ModelChoice) and the helper functions.
 The helper model often has a small free quota (Groq: 100 requests/day), so helpers are only called when rules
 can't decide.
@@ -49,10 +49,6 @@ def _build(choice: ModelChoice, max_tokens: int | None = None) -> BaseChatModel:
 chat_model_factory: Callable[..., BaseChatModel] = _build
 
 
-def get_chat_model(role: str = "answer") -> BaseChatModel:
-    return chat_model_factory(role_choice(role))
-
-
 # Swappable for tests, like chat_model_factory.
 fallback_model_factory: Callable[..., BaseChatModel] = _build
 
@@ -85,7 +81,7 @@ def get_fallback_model() -> BaseChatModel:
 
 def chunk_text(content) -> str:
     """Text of a streamed chunk. Groq sends a string; Gemini 3 sends a list of content blocks
-    ([{"type": "text", "text": "..."}, ...], verified week 4)."""
+    ([{"type": "text", "text": "..."}, ...])."""
     if isinstance(content, str):
         return content
     if isinstance(content, list):
@@ -107,14 +103,14 @@ def add_usage(total: dict, chunk_usage: dict | None) -> dict:
 
 def _small() -> tuple[BaseChatModel, ModelChoice]:
     # Hidden reasoning tokens count toward max_tokens; with ~3K tokens of excerpts the verifier's JSON
-    # was sometimes cut off at 1,000 (OutputParserException, seen week 3). 2,048 fits Groq's 8K/min.
+    # was sometimes cut off at 1,000 (OutputParserException). 2,048 fits Groq's 8K/min.
     choice = role_choice("helper")
     return chat_model_factory(choice, 2048), choice
 
 
 def salvage(schema: type[BaseModel], text: str) -> BaseModel | None:
     """gpt-oss sometimes echoes the JSON *schema* with the values nested under "properties"
-    ({"properties": {"verdict": "supported", ...}, "type": "object"}), seen week 4. Recover those values."""
+    ({"properties": {"verdict": "supported", ...}, "type": "object"}). Recover those values."""
     try:
         data = json.loads(text)
     except (TypeError, ValueError):
@@ -144,7 +140,7 @@ async def _structured(schema: type[BaseModel], messages: list[BaseMessage], stri
             if err.kind != "bad_request":
                 raise err from e
             # Groq validates the JSON against the schema server-side and sometimes rejects a generation
-            # (intermittent 400, seen week 4); retry once, but never for other bad requests.
+            # (an intermittent 400); retry once, but never for other bad requests.
             if attempt == 1 or ("json_validate_failed" not in str(e) and "failed_generation" not in str(e)):
                 raise err from e
             log.warning("%s rejected the generated JSON; retrying once", choice.provider)

@@ -1,4 +1,4 @@
-"""Week 7: long conversations. Older turns are folded into a running summary (small model, every few turns);
+"""Long conversations. Older turns are folded into a running summary (small model, every few turns);
 prompts get that summary plus the recent turns; nothing is deleted from the conversation."""
 
 import asyncio

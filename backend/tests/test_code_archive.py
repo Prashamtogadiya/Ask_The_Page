@@ -1,4 +1,4 @@
-"""Reading repository archives safely (PROJECT_PLAN.md §25.2): hostile archives can't escape, exhaust memory or
+"""Reading repository archives safely: hostile archives can't escape, exhaust memory or
 leak secrets, and the commit id comes from the archive itself."""
 
 import io

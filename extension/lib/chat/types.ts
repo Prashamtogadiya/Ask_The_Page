@@ -1,4 +1,4 @@
-// Chat threads (PROJECT_PLAN.md §24.7, Phase C): what a reader turns a conversation into.
+// Chat threads: what a reader turns a conversation into.
 
 export type ChatSite = 'whatsapp' | 'slack' | 'telegram' | 'gmail' | 'generic';
 

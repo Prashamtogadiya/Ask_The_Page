@@ -90,8 +90,8 @@ describe('fetchPdf', () => {
   });
 
   it('needs the file-access setting for local PDFs', async () => {
-    (fakeBrowser.extension as unknown as { isAllowedFileSchemeAccess: () => Promise<boolean> }).isAllowedFileSchemeAccess =
-      async () => false;
+    (fakeBrowser.extension as unknown as { isAllowedFileSchemeAccess: () => Promise<boolean> }).isAllowedFileSchemeAccess = async () =>
+      false;
     expect(await codeOf(fetchPdf('file:///C:/docs/a.pdf'))).toBe('file_access');
   });
 });

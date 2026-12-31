@@ -1,4 +1,4 @@
-"""Circuit breakers, concurrency caps, backoff, and the backup model taking over during an outage (§25.1)."""
+"""Circuit breakers, concurrency caps, backoff, and the backup model taking over during an outage."""
 
 import asyncio
 

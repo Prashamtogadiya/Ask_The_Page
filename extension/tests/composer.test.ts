@@ -33,7 +33,12 @@ describe('contextual starters', () => {
       'What does it say about “Training cost”?',
       'What are the key points?',
     ]);
-    expect(starters('page')).toEqual(['Summarize this page', 'What are the key points?', 'Explain it simply', 'Make a table of the main facts']);
+    expect(starters('page')).toEqual([
+      'Summarize this page',
+      'What are the key points?',
+      'Explain it simply',
+      'Make a table of the main facts',
+    ]);
     expect(starters('video')[0]).toBe('Summarize the video');
     expect(starters('pdf', ['Page 1'])[0]).toBe('What is this document about?');
     expect(starters('selection')).toHaveLength(3);

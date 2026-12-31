@@ -1,4 +1,4 @@
-"""Staying up when a provider doesn't (PROJECT_PLAN.md §25.1).
+"""Staying up when a provider doesn't.
 
 - **Circuit breaker per provider.** Repeated outages (5xx, timeouts, connection errors) open it: calls fail at once
   instead of each waiting for a timeout, so answers go to the backup model straight away. After a cool-down one

@@ -1,4 +1,4 @@
-"""Sign-in for the hosted backend (PROJECT_PLAN.md §24.5b). A self-hosted backend doesn't use any of this: it keeps
+"""Sign-in for the hosted backend. A self-hosted backend doesn't use any of this: it keeps
 its shared access token (X-API-Token) and one owner, "local".
 
 1. The extension signs in with Google (OpenID Connect via chrome.identity.launchWebAuthFlow) and sends the Google ID

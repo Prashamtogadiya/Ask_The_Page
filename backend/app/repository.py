@@ -60,13 +60,12 @@ class Repository(Protocol):
         self, page: PageRecord, chunks: list[Chunk], vectors: list[list[float]] | None, embed: tuple[str, int] | None
     ) -> PageRecord: ...
     async def all_chunks(self, page_id: str) -> list[ChunkRecord]: ...
-    async def first_chunk(self, page_id: str) -> ChunkRecord | None: ...
     async def vector_search(self, page_id: str, query_vec: list[float], k: int) -> list[ChunkRecord]: ...
     async def get_usage(self, day: dt.date) -> dict[str, UsageRow]: ...
     async def add_usage(self, day: dt.date, model: str, texts: int, tokens: int) -> None: ...
     async def mark_exhausted(self, day: dt.date, model: str) -> None: ...
     async def delete_page(self, page_id: str) -> bool: ...
-    # chat threads (Phase C): each message of a conversation page, for exact questions
+    # chat threads: each message of a conversation page, for exact questions
     async def insert_chat_messages(self, page_id: str, messages: list) -> None: ...
     async def chat_messages(
         self,
@@ -91,7 +90,7 @@ class Repository(Protocol):
     async def renew_lease(self, name: str, holder: str, ttl_s: float) -> bool: ...
     async def release_lease(self, name: str, holder: str) -> None: ...
     async def count_request(self, key: str, limit: int) -> tuple[bool, float]: ...
-    # repositories (§25.2): all scoped to the current owner
+    # repositories: all scoped to the current owner
     async def create_repo(self, host: str, path: str, ref: str, commit: str, files: list) -> str: ...
     async def get_repo(self, repo_id: str) -> dict | None: ...
     async def find_repo(self, host: str, path: str, commit: str) -> dict | None: ...
@@ -251,17 +250,6 @@ class PgRepository:
             ).fetchall()
         return [ChunkRecord(**r) for r in rows]
 
-    async def first_chunk(self, page_id: str) -> ChunkRecord | None:
-        async with get_pool().connection() as conn:
-            row = await (
-                await conn.execute(
-                    "SELECT chunk_no, heading_path, content, token_count, meta FROM chunks "
-                    f"WHERE page_id = %s AND {_OWNED} ORDER BY chunk_no LIMIT 1",
-                    (page_id, current_owner()),
-                )
-            ).fetchone()
-        return ChunkRecord(**row) if row else None
-
     async def vector_search(self, page_id: str, query_vec: list[float], k: int) -> list[ChunkRecord]:
         async with get_pool().connection() as conn:
             rows = await (
@@ -289,7 +277,7 @@ class PgRepository:
             ).fetchone()
         return row is not None  # chunks and cached answers go with it (ON DELETE CASCADE)
 
-    # ---------------------------------------------------------------- chat threads (Phase C)
+    # ---------------------------------------------------------------- chat threads
     async def insert_chat_messages(self, page_id, messages):
         rows = [
             (
@@ -336,7 +324,7 @@ class PgRepository:
                                m.reply_to_sender, m.reply_to_text, m.mentions, m.attachments, m.chunk_no
                           FROM chat_messages m JOIN pages pg ON pg.id = m.page_id
                          WHERE {" AND ".join(where)}
-                         ORDER BY m.msg_no {order} LIMIT %(lim)s""",  # noqa: S608 (fixed fragments only)
+                         ORDER BY m.msg_no {order} LIMIT %(lim)s""",
                     args,
                 )
             ).fetchall()
@@ -497,7 +485,7 @@ class PgRepository:
             threads = 0
             for table in ("checkpoint_writes", "checkpoint_blobs", "checkpoints"):
                 cur = await conn.execute(
-                    f"DELETE FROM {table} WHERE left(thread_id, length(%s)) = %s",  # noqa: S608 (fixed table names)
+                    f"DELETE FROM {table} WHERE left(thread_id, length(%s)) = %s",
                     (prefix, prefix),
                 )
                 if table == "checkpoints":
@@ -507,7 +495,7 @@ class PgRepository:
             await conn.execute("DELETE FROM users WHERE id = %s", (owner,))
         return {"pages": len(pages), "checkpoints": threads}
 
-    # ---------------------------------------------------------------- repositories (§25.2)
+    # ---------------------------------------------------------------- repositories
     async def create_repo(self, host, path, ref, commit, files):
         import hashlib
 
@@ -704,10 +692,6 @@ class InMemoryRepository:
             for c, _ in self.chunks[page_id]
         ]
 
-    async def first_chunk(self, page_id):
-        chunks = await self.all_chunks(page_id)
-        return chunks[0] if chunks else None
-
     async def vector_search(self, page_id, query_vec, k):
         def cos(a, b):
             return sum(x * y for x, y in zip(a, b, strict=True)) / (
@@ -731,7 +715,7 @@ class InMemoryRepository:
         self.cache = {k: v for k, v in getattr(self, "cache", {}).items() if v[0] != page_id}
         return self.pages.pop(page_id, None) is not None
 
-    # ---------------------------------------------------------------- chat threads (Phase C)
+    # ---------------------------------------------------------------- chat threads
     def _chats(self) -> dict[str, list]:
         if not hasattr(self, "chat_rows"):
             self.chat_rows: dict[str, list] = {}

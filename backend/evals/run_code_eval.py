@@ -1,4 +1,4 @@
-"""Code retrieval eval: AST chunks (cAST) vs line chunks, on this repository (PROJECT_PLAN.md §25.2). No model calls.
+"""Code retrieval eval: AST chunks (cAST) vs line chunks, on this repository. No model calls.
 
 Run from backend/:   uv run python evals/run_code_eval.py [--embed]
 

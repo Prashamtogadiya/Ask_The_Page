@@ -1,4 +1,4 @@
-"""Building a conversation's graph (C4), as a background job after the chat is stored: questions are answered
+"""Building a conversation's graph, as a background job after the chat is stored: questions are answered
 straight away from the chunks; the graph adds structure (who replies to whom, topics, decisions) when it's ready.
 
 Structure needs no model: people, messages, sessions, replies (matched from the quoted text: sites give the

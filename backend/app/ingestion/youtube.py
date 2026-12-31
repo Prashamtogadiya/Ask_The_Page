@@ -1,8 +1,8 @@
 """YouTube transcript → Markdown with timestamped sections (youtube-transcript-api). Nothing is stored here.
 
 Snippets are grouped into ~2-minute sections headed by their start time ("## 3:20"), so a citation's
-section is a timestamp and the panel can seek the video there. Verified week 5 from a home connection
-(transcripts in ~2 s); YouTube may block datacenter IPs, which maps to a "blocked" fallback.
+section is a timestamp and the panel can seek the video there. From a home connection
+a transcript takes ~2 s; YouTube may block datacenter IPs, which maps to a "blocked" fallback.
 """
 
 import logging

@@ -42,7 +42,8 @@ async function ask(panel: Page, question: string) {
   await panel.getByLabel('Ask a question').fill(question);
   await panel.getByLabel('Ask a question').press('Enter');
 }
-const saved = () => worker.evaluate(async () => Object.keys(await chrome.storage.local.get(null)).filter((k) => k.startsWith('conversation:')));
+const saved = () =>
+  worker.evaluate(async () => Object.keys(await chrome.storage.local.get(null)).filter((k) => k.startsWith('conversation:')));
 
 test('closed and opened again: the conversation is there, goes on, and is gone after New chat', async () => {
   const url = `${SITE}?run=${crypto.randomUUID()}`;

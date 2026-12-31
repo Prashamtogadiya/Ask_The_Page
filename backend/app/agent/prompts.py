@@ -44,7 +44,7 @@ SUMMARY_TOKENS = 250  # the summary of older turns, on top of that
 # carry the system prompt's authority.
 RECAP_QUESTION = "Before we go on: what have we covered so far in this conversation?"
 
-# Static, so Groq's prompt caching can reuse it across requests (PROJECT_PLAN.md §4).
+# Static, so Groq's prompt caching can reuse it across requests.
 SYSTEM_PROMPT = """You are AskThePage, an assistant that answers questions about ONE web page.
 
 The page is given as numbered excerpts inside <page_content>, each starting with an id like [c3] \
@@ -150,8 +150,8 @@ def build_messages(
     code: dict | None = None,
     chat: dict | None = None,
 ) -> list[BaseMessage]:
-    """code: the page is a repository snapshot ({"path", "commit"}): answer as about source code (§25.2).
-    chat: the page is a conversation (its metadata["chat"]): answer as about who said what (Phase C)."""
+    """code: the page is a repository snapshot ({"path", "commit"}): answer as about source code.
+    chat: the page is a conversation (its metadata["chat"]): answer as about who said what."""
     extra = (code_rules(code) if code else "") + (chat_rules(chat) if chat else "")
     notes = {
         "rag": "these are the excerpts most relevant to the question, not the whole page",

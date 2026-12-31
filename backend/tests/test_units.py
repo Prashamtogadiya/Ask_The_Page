@@ -176,7 +176,7 @@ async def test_pool_pings_only_idle_connections(monkeypatch):
 
 
 def test_citations_are_case_insensitive():
-    """Regression (week 5 eval): the model wrote [C5]; the citation was lost."""
+    """Regression: the model wrote [C5]; the citation was lost."""
     from app.agent.citations import extract_citations, extract_web_citations, strip_all_citations
     from app.repository import ChunkRecord
 

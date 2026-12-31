@@ -94,7 +94,10 @@ async function readFrames(tabId: number, navigated: boolean, top: ExtractResult)
   const read = await Promise.all(
     pickFrames(docs).picked.map((f) => extractIn(tabId, navigated, f.frameId).catch(() => undefined)), // gone meanwhile
   );
-  return withFrames(top, read.filter((r) => r !== undefined));
+  return withFrames(
+    top,
+    read.filter((r) => r !== undefined),
+  );
 }
 
 /** navigated: the tab's URL has just changed, so its new content may still be on the way (lib/settle.ts). */
@@ -107,7 +110,7 @@ export async function extractFromTab(tabId: number, navigated = false): Promise<
       return await readFrames(tabId, navigated, top);
     } catch (e) {
       if (e instanceof NeedsPermissionError) throw e;
-      console.warn('[AskThePage] reading the page\'s frames failed', e);
+      console.warn("[AskThePage] reading the page's frames failed", e);
       return top;
     }
   } catch (e) {
@@ -123,8 +126,7 @@ async function highlightIn(tabId: number, quote: string, frameId?: number): Prom
   await browser.scripting.executeScript({ target, files: ['/highlight.js'] });
   const [res] = await browser.scripting.executeScript({
     target,
-    func: (q: string) =>
-      (window as unknown as { __askthepageHighlight: (q: string) => unknown }).__askthepageHighlight(q),
+    func: (q: string) => (window as unknown as { __askthepageHighlight: (q: string) => unknown }).__askthepageHighlight(q),
     args: [quote],
   });
   return (res?.result as HighlightResult | undefined) ?? { found: false };

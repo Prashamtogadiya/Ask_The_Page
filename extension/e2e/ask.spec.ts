@@ -103,7 +103,9 @@ test('attach images by upload, paste and drop, and ask about them', async () => 
         const dt = new DataTransfer();
         dt.items.add(new File([bytes], 'snip.png', { type: 'image/png' }));
         if (how === 'paste') {
-          document.querySelector('textarea')!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+          document
+            .querySelector('textarea')!
+            .dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
         } else {
           const main = document.querySelector('main')!;
           for (const type of ['dragenter', 'dragover', 'drop'])

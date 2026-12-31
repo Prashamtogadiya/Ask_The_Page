@@ -19,7 +19,7 @@ export interface FrameInfo {
 }
 
 export const MIN_SHARE = 0.25; // of the window: smaller frames are ads and widgets
-export const MIN_FRAME_CHARS = 200;
+const MIN_FRAME_CHARS = 200;
 const MAX_FRAMES = 3;
 const MAX_CHARS = 300_000;
 const NOTHING = 80; // less prose than this: the page itself says nothing
@@ -62,8 +62,7 @@ export function withFrames(top: ExtractResult, frames: ExtractResult[]): Extract
   if (!inner.length) return top;
   const prose = proseChars(top.markdown);
   // text found by Defuddle is the page's main content; found by a fallback, it may be the menus and buttons
-  const keepTop =
-    top.method === 'defuddle' ? prose >= NOTHING : prose > inner.reduce((n, f) => n + proseChars(f.markdown), 0);
+  const keepTop = top.method === 'defuddle' ? prose >= NOTHING : prose > inner.reduce((n, f) => n + proseChars(f.markdown), 0);
   const parts = inner.map((f) => {
     const title = f.title.trim();
     return title && !top.title.includes(title) ? `## ${title}\n\n${f.markdown.trim()}` : f.markdown.trim();

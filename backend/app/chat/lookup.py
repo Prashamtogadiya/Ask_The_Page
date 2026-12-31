@@ -1,4 +1,4 @@
-"""Looking things up in a conversation's records before answering (C5).
+"""Looking things up in a conversation's records before answering.
 
 Searching the chunks finds what a chat says about something; it can't count, list one person's messages on one
 day, or say what was decided across a month. For those the helper model picks up to three lookups from fixed tools
@@ -293,7 +293,7 @@ async def plan_lookups(question: str, page: PageRecord) -> LookupPlan:
     """The helper model's choice of lookups for this question (replaced in tests)."""
     from app.agent import llm
 
-    return await llm._structured(LookupPlan, plan_messages(question, page))  # noqa: SLF001
+    return await llm._structured(LookupPlan, plan_messages(question, page))
 
 
 async def look_up(question: str, page: PageRecord, known: list[ChunkRecord]) -> tuple[list[ChunkRecord], list[str]]:

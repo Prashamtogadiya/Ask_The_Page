@@ -1,4 +1,4 @@
-// Chat threads, end to end (PROJECT_PLAN.md §24.7, C1): on a chat app's page the panel reads nothing until asked,
+// Chat threads, end to end: on a chat app's page the panel reads nothing until asked,
 // then reads the whole conversation, scrolling up for older messages (the test page loads 30 at a time, like
 // WhatsApp Web does).
 import { type BrowserContext, chromium, expect, type Page, test, type Worker } from '@playwright/test';
@@ -59,7 +59,10 @@ test('a WhatsApp chat: nothing is sent until asked; then all 120 messages are re
   // its knowledge graph is built in the background, and the status line says when it's ready
   await expect(panel.getByText(/graph: 1 topic, 0 decisions/)).toBeVisible({ timeout: 30_000 });
   // suggestions for a conversation rotate in the empty input
-  await expect(panel.getByLabel('Ask a question')).toHaveAttribute('placeholder', /Try: (What was decided|Who sent the most messages|Summarize the last day|What is still open)\?/);
+  await expect(panel.getByLabel('Ask a question')).toHaveAttribute(
+    'placeholder',
+    /Try: (What was decided|Who sent the most messages|Summarize the last day|What is still open)\?/,
+  );
 
   const ask = panel.getByLabel('Ask a question');
   await ask.fill('Who talked about message number 7?');

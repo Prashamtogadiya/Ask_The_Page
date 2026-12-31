@@ -1,4 +1,4 @@
-"""Accounts on a hosted backend (PROJECT_PLAN.md §24.5b).
+"""Accounts on a hosted backend.
 
 POST   /v1/auth/google   Google ID token + accepted terms → a session token   (hosted only; no session needed)
 GET    /v1/me            who am I, and today's free questions and pages

@@ -1,4 +1,4 @@
-"""Chat threads (Phase C, C2 + C3): masking, structured chunking by whole messages, storage of each message, and
+"""Chat threads: masking, structured chunking by whole messages, storage of each message, and
 the exact queries the agent's tools will use."""
 
 import datetime as dt
@@ -22,7 +22,7 @@ UTC = dt.UTC
 T0 = dt.datetime(2026, 12, 20, 14, 0, tzinfo=UTC)
 
 
-# ---------------------------------------------------------------- masking (C6, applied on the way in)
+# ---------------------------------------------------------------- masking (applied on the way in)
 @pytest.mark.parametrize(
     ("text", "want"),
     [

@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS chunks (
   heading_path    text NOT NULL DEFAULT '',
   content         text NOT NULL,
   token_count     int  NOT NULL,
-  flagged         boolean NOT NULL DEFAULT false,  -- injection scan (week 6)
+  flagged         boolean NOT NULL DEFAULT false,  -- injection scan
   injection_score real,
   embedding       vector(768),                   -- NULL for "stuff" pages (no retrieval needed)
   tsv             tsvector GENERATED ALWAYS AS (to_tsvector('english', content)) STORED,
@@ -36,7 +36,7 @@ CREATE INDEX IF NOT EXISTS chunks_page_id_idx ON chunks (page_id);
 CREATE INDEX IF NOT EXISTS chunks_embedding_hnsw ON chunks USING hnsw (embedding vector_cosine_ops);
 CREATE INDEX IF NOT EXISTS chunks_tsv_gin ON chunks USING gin (tsv);
 
-CREATE TABLE IF NOT EXISTS answer_cache (              -- used from week 7
+CREATE TABLE IF NOT EXISTS answer_cache (
   key         text PRIMARY KEY,                       -- hash(content_hash, question, model, prompt_version)
   answer      jsonb NOT NULL,
   created_at  timestamptz NOT NULL DEFAULT now()

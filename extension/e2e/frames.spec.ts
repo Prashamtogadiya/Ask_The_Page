@@ -59,7 +59,10 @@ test('content in a frame from another site is read, without the menu, and cited 
   expect(stored[0]).not.toContain('private chat'); // the menu around it isn't the page, and isn't sent
 
   await ask(panel, 'How much is the Pro plan?');
-  await panel.getByRole('button', { name: /^Source .*show on page$/ }).first().click();
+  await panel
+    .getByRole('button', { name: /^Source .*show on page$/ })
+    .first()
+    .click();
   const inner = page.frames().find((f) => f.url() === 'about:srcdoc')!;
   await expect.poll(() => inner.evaluate(() => CSS.highlights.has('askthepage'))).toBe(true);
   await expect(panel.getByText("Couldn't find that passage")).toHaveCount(0);
@@ -85,8 +88,17 @@ test('web sources open when the search ran by itself, and never take a page sour
           { id: 'c0', chunk_no: 0, heading_path: 'Acme Pricing', quote: 'The Pro plan costs $12 per month' },
         ]) +
         sse('done', {
-          thread_id: 't1', trace_id: null, route: 'page_qa', verdict: 'supported', attempts: 0, latency_ms: 900, retrieve_ms: 1,
-          ttft_ms: 300, tokens: { in: 10, out: 10 }, context: { strategy: 'web', chunks: [], tokens: 0 }, model: 'm',
+          thread_id: 't1',
+          trace_id: null,
+          route: 'page_qa',
+          verdict: 'supported',
+          attempts: 0,
+          latency_ms: 900,
+          retrieve_ms: 1,
+          ttft_ms: 300,
+          tokens: { in: 10, out: 10 },
+          context: { strategy: 'web', chunks: [], tokens: 0 },
+          model: 'm',
         }),
     }),
   );

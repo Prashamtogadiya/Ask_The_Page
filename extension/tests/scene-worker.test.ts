@@ -120,7 +120,13 @@ describe('the background worker', () => {
 
   it('a failure inside is reported, not thrown', () => {
     const { handle, out } = setup();
-    const broken = { width: 0, height: 0, getContext: () => { throw new Error('context lost'); } } as unknown as OffscreenCanvas;
+    const broken = {
+      width: 0,
+      height: 0,
+      getContext: () => {
+        throw new Error('context lost');
+      },
+    } as unknown as OffscreenCanvas;
     handle({ type: 'init', canvas: broken, w: 400, h: 760, dpr: 1, visible: true });
     expect(() => handle(scene())).not.toThrow();
     expect(out).toEqual([{ type: 'error', message: 'context lost' }]);

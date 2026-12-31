@@ -29,18 +29,18 @@ MIGRATIONS = Path(__file__).resolve().parent.parent / "db" / "migrations"
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    validate_settings(settings)  # refuse to start with a broken configuration (§25.1)
+    validate_settings(settings)  # refuse to start with a broken configuration
     await open_pool()
     init_graph(await open_checkpointer())  # conversation memory in Postgres
     graph_db = None
-    if settings.neo4j_uri:  # the knowledge graph of chat threads (Phase C); chats work without it
+    if settings.neo4j_uri:  # the knowledge graph of chat threads; chats work without it
         from app.graph.neo4j_store import Neo4jStore
 
         password = settings.neo4j_password.get_secret_value() if settings.neo4j_password else ""
         graph_db = Neo4jStore(settings.neo4j_uri, settings.neo4j_user, password)
         set_graph_store(graph_db)
         log.info("graph database %s", "ready" if await graph_db.ping() else "unreachable for now (retried per job)")
-    worker = Worker(get_store(), concurrency=settings.job_workers)  # background jobs (§25.1)
+    worker = Worker(get_store(), concurrency=settings.job_workers)  # background jobs
     worker.start()
     scheduler = asyncio.create_task(schedule_loop())
     try:
@@ -68,11 +68,11 @@ def create_app(*, with_db: bool = True) -> FastAPI:
     app.include_router(repos.router)
     app.include_router(chats.router)
 
-    # The user's own provider keys and model choices, for each request only (PROJECT_PLAN.md §24.2). Added before
+    # The user's own provider keys and model choices, for each request only. Added before
     # CORS so CORS wraps it (the last added middleware is the outermost): a 400 for a malformed key header still
     # carries CORS headers the panel can read.
     app.add_middleware(CredentialsMiddleware)
-    # size limits and security headers; then request id, latency and status metrics (§25.1), outside the others so
+    # size limits and security headers; then request id, latency and status metrics, outside the others so
     # their 400s and 413s are counted and carry a request id too
     app.add_middleware(HardeningMiddleware, hsts=settings.deployment == "hosted")
     app.add_middleware(RequestContextMiddleware)

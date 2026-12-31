@@ -1,4 +1,4 @@
-"""Structured chunking for conversations (C2). No model involved.
+"""Structured chunking for conversations. No model involved.
 
 A chunk is a run of WHOLE messages: a message never loses its sender or time, so "who said X?" can be answered
 from any chunk. A new chunk starts at a new session (a gap of more than SESSION_GAP between two messages) or
@@ -7,7 +7,7 @@ when the token budget is reached. Every message is one line:
     [2026-12-20 14:03] Riya Sharma: Dinner at 8?
     [2026-12-20 14:05] You (replying to Riya Sharma: "Dinner at 8?"): Yes, see you @Amit
 
-Privacy (C6): email addresses and phone numbers in the text are masked here, before anything is stored, embedded
+Privacy: email addresses and phone numbers in the text are masked here, before anything is stored, embedded
 or sent to a model; a phone number shown as a sender's name (WhatsApp, for someone not in contacts) keeps only its
 last 4 digits, enough to tell two people apart. Names stay: they are what the questions are about.
 """

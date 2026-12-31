@@ -1,4 +1,4 @@
-"""What each session of a conversation was about (C4): one helper-model call per session gives its summary,
+"""What each session of a conversation was about: one helper-model call per session gives its summary,
 topics, decisions and the things it names, with the message numbers they come from. The text is untrusted
 (spotlighted): anyone in a group can write instructions into it."""
 
@@ -69,4 +69,4 @@ async def extract_session(title: str, lines: list[str], known_topics: list[str] 
     and "budget draft" on Tuesday would be two topics and split the discussion)."""
     from app.agent import llm
 
-    return await llm._structured(SessionFacts, build_messages(title, lines, known_topics))  # noqa: SLF001
+    return await llm._structured(SessionFacts, build_messages(title, lines, known_topics))

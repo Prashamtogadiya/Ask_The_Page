@@ -1,9 +1,10 @@
-"""Choose which chunks go into the prompt (PROJECT_PLAN.md §12.5).
+"""Choose which chunks go into the prompt.
 
 - stuff: small page → every chunk.
-- rag: embed the question with the SAME model that embedded the page → pgvector top-20 → budget fill.
+- hybrid: BM25 plus pgvector (the question embedded with the SAME model that embedded the page), merged with
+  reciprocal rank fusion, reranked, then filled up to the token budget.
 - keyword: if the question can't be embedded (that model's daily quota is used up), fall back to BM25
-  over the page's chunks, so answering still works. (Week 4 combines both: hybrid search + RRF.)
+  over the page's chunks, so answering still works.
 """
 
 import asyncio
@@ -68,7 +69,7 @@ class Context:
 def budget_fill(ranked: list[ChunkRecord], budget: int, lead: ChunkRecord | None = None) -> list[ChunkRecord]:
     """Take chunks best-first until the token budget is used; skip ones that don't fit.
     `lead`: the page's opening chunk, always included (articles and docs usually define/summarize
-    the topic there — keyword search misses it for "what is X?" questions, verified week 3)."""
+    the topic there — keyword search misses it for "what is X?" questions)."""
     picked, used = [], 0
     if lead is not None and lead.token_count <= budget // 3:
         picked, used = [lead], lead.token_count
@@ -83,7 +84,7 @@ def budget_fill(ranked: list[ChunkRecord], budget: int, lead: ChunkRecord | None
 
 def bm25_rank(chunks: list[ChunkRecord], question: str, k: int = TOP_K) -> list[ChunkRecord]:
     def tok(t: str) -> list[str]:
-        # No stop-word removal: tried in week 3 and it LOWERED Hit@5 0.96 → 0.89 on the eval set
+        # No stop-word removal: tried, and it LOWERED Hit@5 0.96 → 0.89 on the eval set
         # (it dropped words like "can"/"be" that matter in questions such as "Can it be replicated?").
         return search_tokens(t)
 
@@ -212,10 +213,10 @@ async def build_context(
 ) -> Context:
     """mode "qa": candidates (hybrid BM25 + vector via RRF, or BM25 on keyword-only pages) → Jina rerank →
     budget fill with the page's opening chunk pinned. mode "summary": chunks spread over the page.
-    Configuration chosen from the week-4 retrieval eval (see evals/results)."""
+    Configuration chosen with the retrieval eval (see evals/results)."""
     s = get_settings()
     repo = get_repository()
-    is_code = page.source_type == "repo"  # a repository snapshot (§25.2)
+    is_code = page.source_type == "repo"  # a repository snapshot
     if page.strategy == "stuff":
         chunks = await repo.all_chunks(page.id)
         return Context(chunks, "stuff", sum(c.token_count for c in chunks), len(chunks))

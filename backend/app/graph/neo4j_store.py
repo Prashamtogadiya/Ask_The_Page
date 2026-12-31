@@ -176,7 +176,7 @@ class Neo4jStore:
 
     async def _delete(self, tx, owner: str, thread: str) -> None:
         for lbl in LABELS:
-            await tx.run(f"MATCH (n:{lbl} {{thread: $t, owner: $o}}) DETACH DELETE n", t=thread, o=owner)  # noqa: S608
+            await tx.run(f"MATCH (n:{lbl} {{thread: $t, owner: $o}}) DETACH DELETE n", t=thread, o=owner)
         await tx.run("MATCH (t:Thread {id: $t, owner: $o}) DETACH DELETE t", t=thread, o=owner)
 
     async def write_thread(self, g: ThreadGraph) -> None:
@@ -297,7 +297,7 @@ class Neo4jStore:
     async def delete_owner(self, owner: str) -> None:
         async with self.driver.session() as s:
             for lbl in (*LABELS, "Thread"):
-                await s.run(f"MATCH (n:{lbl} {{owner: $o}}) DETACH DELETE n", o=owner)  # noqa: S608
+                await s.run(f"MATCH (n:{lbl} {{owner: $o}}) DETACH DELETE n", o=owner)
 
     async def query(self, owner: str, thread: str, name: str, params: dict | None = None) -> list[dict]:
         if name not in QUERIES:

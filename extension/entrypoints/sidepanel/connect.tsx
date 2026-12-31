@@ -1,4 +1,4 @@
-// Connecting the panel to a backend (PROJECT_PLAN.md §24.5b): AskThePage Cloud (sign in with Google: a few free
+// Connecting the panel to a backend: AskThePage Cloud (sign in with Google: a few free
 // questions a day, unlimited with your own keys) or your own backend (self-hosted: its access token). Plus the
 // account section in Settings (free questions left, sign out, delete my data).
 import { ArrowLeft, Cloud, Loader2, LogOut, Server, Trash2 } from 'lucide-react';
@@ -16,9 +16,9 @@ import {
   SignInCancelled,
   signInToCloud,
   signOut,
-  useOwnBackend,
+  connectOwnBackend,
 } from '@/lib/connection';
-import { cn, glass } from '@/lib/utils';
+import { cn } from '@/lib/utils';
 
 const PRIVACY_URL = browser.runtime.getURL('/privacy.html');
 
@@ -29,7 +29,7 @@ function OwnBackendForm({ onConnected }: { onConnected: () => void }) {
       className="flex flex-col gap-2"
       onSubmit={(e) => {
         e.preventDefault();
-        void useOwnBackend(value).then(onConnected);
+        void connectOwnBackend(value).then(onConnected);
       }}
     >
       <p className="text-xs text-muted-foreground">
@@ -83,7 +83,11 @@ function CloudSignIn({ onConnected }: { onConnected: () => void }) {
       </label>
       {info === null && <p className="text-xs text-destructive">AskThePage Cloud can't be reached right now. Try again in a moment.</p>}
       {info && !info.clientId && <p className="text-xs text-destructive">Sign-in isn't set up on the cloud yet.</p>}
-      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      {error && (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
       <Button disabled={!agree || busy || !info?.clientId} onClick={() => void signIn()}>
         {busy ? <Loader2 className="animate-spin" /> : <Cloud />}
         Sign in with Google
@@ -146,7 +150,10 @@ export function AccountSection({ onDisconnected, onSwitch }: { onDisconnected: (
   useEffect(() => {
     void getConnection().then((c) => {
       setMode(c?.mode ?? null);
-      if (c?.mode === 'cloud') void getMe().then((m) => setFree(m.free ?? null)).catch(() => undefined);
+      if (c?.mode === 'cloud')
+        void getMe()
+          .then((m) => setFree(m.free ?? null))
+          .catch(() => undefined);
     });
   }, []);
 
@@ -187,7 +194,8 @@ export function AccountSection({ onDisconnected, onSwitch }: { onDisconnected: (
       {free && (
         <div className="rounded-lg bg-muted/60 p-2.5">
           <p>
-            Free questions today: <span className="font-medium tabular-nums">{Math.max(0, free.questions_per_day - free.questions_used)}</span> of{' '}
+            Free questions today:{' '}
+            <span className="font-medium tabular-nums">{Math.max(0, free.questions_per_day - free.questions_used)}</span> of{' '}
             {free.questions_per_day} left · pages: {Math.max(0, free.pages_per_day - free.pages_used)} of {free.pages_per_day}
           </p>
           <p className="mt-0.5 text-muted-foreground">With your own AI keys (above), questions don't count.</p>

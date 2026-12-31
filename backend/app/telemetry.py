@@ -1,4 +1,4 @@
-"""Logs, request ids and metrics (PROJECT_PLAN.md §25.1).
+"""Logs, request ids and metrics.
 
 - Every request has an id: the client's `X-Request-ID` if it's a sane one, else a new one; it's sent back in the
   response and carried by every log line written while the request is handled (a context variable).
@@ -49,7 +49,6 @@ JOB_DURATION = Histogram(
     ["kind"],
     buckets=(1, 5, 15, 30, 60, 120, 300, 900, 1800),
 )
-JOBS_QUEUED = Gauge("askthepage_jobs_queued", "Jobs waiting to run")
 
 
 def metrics_response() -> tuple[bytes, str]:

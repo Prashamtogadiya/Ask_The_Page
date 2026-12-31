@@ -1,30 +1,45 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import {
+  MessageScroller,
+  MessageScrollerButton,
+  MessageScrollerContent,
+  MessageScrollerItem,
+  MessageScrollerProvider,
+  MessageScrollerViewport,
+} from '@/components/ui/message-scroller';
+import { searched } from '@/lib/answer-labels';
 import {
   ApiError,
+  cancelJob,
   checkPage,
   type Citation,
   deletePage,
-  extractPdf,
-  getYoutubeTranscript,
-  type Estimate,
   getHealth,
-  type Health,
-  cancelJob,
   getJob,
-  uploadRepo,
-  KEY_ERRORS,
   getToken,
   getUsage,
+  type Health,
   ingestChat,
   ingestPage,
   type IngestResult,
-  resumeChat,
-  type ModelUsage,
+  KEY_ERRORS,
   type PageBody,
+  resumeChat,
   sendFeedback,
   streamChat,
   UnauthorizedError,
+  uploadRepo,
 } from '@/lib/api';
+import { captureChatInTab, stopChatCapture } from '@/lib/chat/capture';
+import type { ChatHint } from '@/lib/chat/types';
+import { getConnection, type Mode } from '@/lib/connection';
+import { heldReply, waitingPlaceholder } from '@/lib/held';
+import { loadConversation, pruneConversations, removeConversation, saveConversation } from '@/lib/history';
+import { ImageError, imagesInPaste, MAX_IMAGES, prepareImage } from '@/lib/images';
+import { LITTLE_TEXT, littleText } from '@/lib/little-text';
+import type { Msg } from '@/lib/message';
+import { alternativeTo, answerChoices, answerHeader, conversationModel, shortModel } from '@/lib/models';
 import {
   type ActiveTab,
   classifyUrl,
@@ -35,17 +50,12 @@ import {
   requestPageAccess,
   sha256,
 } from '@/lib/page';
-import { fetchPdf, looksLikePdf, PdfDownloadError, pdfFilename, pdfPageOf } from '@/lib/pdf';
-import { cleanVideoTitle, fmtTime, seekVideo, timeOfSection, youtubeVideoId } from '@/lib/youtube';
-import { ImageError, imagesInPaste, MAX_IMAGES, prepareImage } from '@/lib/images';
-import { type Activity } from '@/lib/scenes/engine';
+import { looksLikePdf, PdfDownloadError, pdfPageOf } from '@/lib/pdf';
+import { type ProviderId, updatePrefs } from '@/lib/providers';
+import { type PageExtra, type PageRead, readPdf, readYoutube, type VideoInfo } from '@/lib/read-page';
+import { downloadArchive, originsFor, RepoDownloadError, repoFromUrl } from '@/lib/repo';
+import type { Activity } from '@/lib/scenes/engine';
 import { originOf, sceneEvent } from '@/lib/scenes/signals';
-import { headingsOf, starters } from '@/lib/starters';
-import { heldReply, waitingPlaceholder } from '@/lib/held';
-import { loadConversation, pruneConversations, removeConversation, saveConversation } from '@/lib/history';
-import { LITTLE_TEXT, type LittleText, littleText } from '@/lib/little-text';
-import { useTheme } from '@/lib/theme';
-import { cn, glass } from '@/lib/utils';
 import {
   normalizeSelection,
   PENDING_KEY,
@@ -55,96 +65,24 @@ import {
   selectionPageUrl,
   wordCount,
 } from '@/lib/selection';
-import { Button } from '@/components/ui/button';
-import {
-  MessageScroller,
-  MessageScrollerButton,
-  MessageScrollerContent,
-  MessageScrollerItem,
-  MessageScrollerProvider,
-  MessageScrollerViewport,
-} from '@/components/ui/message-scroller';
-import {
-  AssistantMessage,
-  Banner,
-  Elapsed,
-  EmptyState,
-  JumpToNewQuestion,
-  Header,
-  IndexCard,
-  MODEL_NAMES,
-  type Msg,
-  searched,
-  Notice,
-  PageButton,
-  type PageTone,
-  type SelectionView,
-  UserMessage,
-  dataFlows,
-  RepoCard,
-  type RepoRun,
-} from './components';
+import { headingsOf, starters } from '@/lib/starters';
+import { useTheme } from '@/lib/theme';
+import { cn, glass } from '@/lib/utils';
+import { fmtTime, seekVideo, timeOfSection, youtubeVideoId } from '@/lib/youtube';
+import { ChatCard, type ChatRun } from './chat-card';
 import { type AttachedImage, Composer, type ComposerContext } from './composer';
-import { ModelPicker, TryAnotherModel } from './model-picker';
-import { ChatCard, type ChatRun, SITE_NAMES } from './chat-card';
-import { captureChatInTab, stopChatCapture } from '@/lib/chat/capture';
-import type { ChatHint, ChatSite } from '@/lib/chat/types';
-import { alternativeTo, answerChoices, answerHeader, conversationModel, shortModel } from '@/lib/models';
-import { canAnswer, SettingsView, SetupCard, UnlockCard, useProviders } from './settings';
 import { ConnectScreen } from './connect';
-import { getConnection, type Mode } from '@/lib/connection';
-import { downloadArchive, originsFor, RepoDownloadError, repoFromUrl } from '@/lib/repo';
-import { type ProviderId, updatePrefs } from '@/lib/providers';
+import { dataFlows } from './data-flows';
+import { Header, PageButton } from './header';
+import { IndexCard } from './index-card';
+import { AssistantMessage, JumpToNewQuestion, UserMessage } from './message';
+import { ModelPicker, TryAnotherModel } from './model-picker';
+import { Banner, EmptyState, Notice } from './notices';
+import type { PageState, SelectionView } from './page-state';
+import { PageStatus, pageStatusText, pageTone } from './page-status';
+import { RepoCard, type RepoRun } from './repo-card';
 import { SceneCanvas } from './scene-canvas';
-
-type PageState =
-  | { kind: 'idle' }
-  | { kind: 'loading'; step: string; startedAt?: number; estSeconds?: number }
-  | { kind: 'restricted'; reason: string }
-  | { kind: 'needs_permission' }
-  | { kind: 'needs_file_access' }
-  | { kind: 'error'; message: string; keyProvider?: ProviderId | null } // keyProvider: a key problem (fix in Settings)
-  | {
-      kind: 'needs_index';
-      body: PageBody;
-      estimate: Estimate;
-      method: string;
-      usage: ModelUsage[] | null;
-      reindex: boolean;
-      extra?: PageExtra;
-    }
-  | {
-      kind: 'ready';
-      pageId: string;
-      url: string;
-      title: string;
-      nTokens: number;
-      nChunks: number;
-      strategy: string;
-      method: string;
-      cached: boolean;
-      embedModel: string | null;
-      keywordOnly: boolean;
-      embeddedChunks: number | null;
-      stale: boolean;
-      pdf?: PdfInfo;
-      video?: VideoInfo;
-      headings: string[]; // the page's section headings, for contextual starter questions
-      repo?: { host: string; path: string; commit: string; files: number; embedded: number }; // a repository's code
-      little?: LittleText; // it could hardly be read (lib/little-text.ts)
-      chat?: ChatHint; // a page that also reads as a conversation (a forum thread): offered as one
-      conversation?: {
-        site: ChatSite;
-        messages: number;
-        people: number;
-        oldestReached: boolean;
-        // its knowledge graph (Phase C): built in the background; questions work meanwhile
-        graph?: { status: 'building' | 'ready' | 'failed'; step?: string; topics?: number; decisions?: number };
-      };
-    }
-  // a chat app's conversation (Phase C): private, so nothing is read until the user asks (ChatCard)
-  | { kind: 'chat'; hint: ChatHint; url: string };
-
+import { canAnswer, SettingsView, SetupCard, UnlockCard, useProviders } from './settings';
 
 /** A question sent before the page could answer it (lib/held.ts): shown in the chat, asked once the page is ready. */
 interface Held {
@@ -160,7 +98,7 @@ let nextId = 1;
 export default function App() {
   const [backendOk, setBackendOk] = useState<boolean | null>(null);
   const [health, setHealth] = useState<Health | null>(null);
-  // a repository's code (§25.2): the indexing run, and the code chat kept while browsing the same repository
+  // a repository's code: the indexing run, and the code chat kept while browsing the same repository
   const [repoRun, setRepoRun] = useState<RepoRun | null>(null);
   const [chatRun, setChatRun] = useState<ChatRun | null>(null);
   const repoAbort = useRef<{ ac: AbortController; jobId?: string } | null>(null);
@@ -346,22 +284,22 @@ export default function App() {
     loadedKey.current = key;
     const seq = ++loadSeq.current; // ignore results from an older tab/URL
     const set = (s: PageState) => seq === loadSeq.current && setPage(s);
-    if (!t) return set({ kind: 'idle' }), null;
+    if (!t) return (set({ kind: 'idle' }), null);
     // browsing files of the repository whose code you're asking about: stay on the code (re-read: leave it)
     const inRepo = repoFromUrl(t.url);
     if (force) stickyRepo.current = null;
     const sticky = stickyRepo.current;
     if (inRepo && sticky && sticky.host === inRepo.host && sticky.path === inRepo.path) {
-      return set(sticky.state), sticky.state.pageId;
+      return (set(sticky.state), sticky.state.pageId);
     }
     setRepoRun(null);
 
     const kind = classifyUrl(t.url);
-    if (kind === 'restricted') return set({ kind: 'restricted', reason: "Chrome doesn't allow extensions to read this page." }), null;
+    if (kind === 'restricted') return (set({ kind: 'restricted', reason: "Chrome doesn't allow extensions to read this page." }), null);
 
     try {
       if (t.url.toLowerCase().startsWith('file:') && !(await browser.extension.isAllowedFileSchemeAccess())) {
-        return set({ kind: 'needs_file_access' }), null;
+        return (set({ kind: 'needs_file_access' }), null);
       }
       let read: PageRead | null = null;
       let videoFallback: VideoInfo['fallback'];
@@ -371,7 +309,7 @@ export default function App() {
         } catch (e) {
           // no captions / YouTube blocked the request: answer from the page text (title, description)
           if (e instanceof ApiError && (e.code === 'no_transcript' || e.code === 'blocked')) videoFallback = e.code;
-          else if (e instanceof ApiError && e.code) throw new Error(e.message);
+          else if (e instanceof ApiError && e.code) throw new Error(e.message, { cause: e });
           else throw e;
         }
       }
@@ -390,7 +328,7 @@ export default function App() {
           // a chat app's conversation: private, so stop here and let the user decide (nothing was sent)
           if (ex.chat && ex.chat.site !== 'generic') {
             setChatRun(null);
-            return set({ kind: 'chat', hint: ex.chat, url: ex.url }), null;
+            return (set({ kind: 'chat', hint: ex.chat, url: ex.url }), null);
           }
           if (ex.markdown.trim()) {
             const body: PageBody = {
@@ -416,7 +354,7 @@ export default function App() {
         }
         if (!read) {
           if (kind === 'pdf' || !(await looksLikePdf(t.url))) {
-            return set({ kind: 'error', message: 'No readable text found on this page.' }), null;
+            return (set({ kind: 'error', message: 'No readable text found on this page.' }), null);
           }
           read = await readPdf(t, (step) => set({ kind: 'loading', step }));
         }
@@ -425,11 +363,11 @@ export default function App() {
       const extra: PageExtra = { ...read.extra, headings: headingsOf(body.markdown).slice(0, 6) };
       set({ kind: 'loading', step: 'Checking…' });
       const chk = await checkPage(body, reindex);
-      if (chk.indexed) return set(readyState(chk.indexed, body.url, body.title, method, extra)), chk.indexed.page_id;
+      if (chk.indexed) return (set(readyState(chk.indexed, body.url, body.title, method, extra)), chk.indexed.page_id);
       if (chk.auto_index) {
         set({ kind: 'loading', step: 'Preparing…' });
         const res = await ingestPage(body);
-        return set(readyState(res, body.url, body.title, method, extra)), res.page_id;
+        return (set(readyState(res, body.url, body.title, method, extra)), res.page_id);
       }
       const usage = await getUsage().catch(() => null);
       set({ kind: 'needs_index', body, estimate: chk.estimate!, method, usage, reindex, extra });
@@ -460,7 +398,7 @@ export default function App() {
     }
   };
 
-  // ---------- a conversation (Phase C): read it, scrolling up for older messages
+  // ---------- a conversation: read it, scrolling up for older messages
   const readChat = async () => {
     if (!tab) return;
     const tabId = tab.id;
@@ -503,7 +441,9 @@ export default function App() {
   /** The chat's graph job, followed until it's done (every 3 s, at most 15 minutes), shown in the status line. */
   const followGraph = async (jobId: string, pageId: string) => {
     const setGraph = (graph: NonNullable<NonNullable<Extract<PageState, { kind: 'ready' }>['conversation']>['graph']>) =>
-      setPage((p) => (p.kind === 'ready' && p.pageId === pageId && p.conversation ? { ...p, conversation: { ...p.conversation, graph } } : p));
+      setPage((p) =>
+        p.kind === 'ready' && p.pageId === pageId && p.conversation ? { ...p, conversation: { ...p.conversation, graph } } : p,
+      );
     const until = Date.now() + 15 * 60_000;
     while (Date.now() < until) {
       await new Promise((r) => setTimeout(r, 3000));
@@ -528,7 +468,7 @@ export default function App() {
     setPage({ kind: 'chat', hint, url: page.url });
   };
 
-  // ---------- a repository's code (§25.2)
+  // ---------- a repository's code
   const askAboutCode = async () => {
     const target = tab ? repoFromUrl(tab.url) : null;
     if (!target) return;
@@ -635,7 +575,10 @@ export default function App() {
     };
     // Switching to a page that's already open: nothing more is coming, so only long enough to pass over tabs quickly.
     const onActivated = async ({ tabId }: { tabId: number }) => {
-      const open = await browser.tabs.get(tabId).then((t) => t.status === 'complete', () => false);
+      const open = await browser.tabs.get(tabId).then(
+        (t) => t.status === 'complete',
+        () => false,
+      );
       settled(!open, open ? 150 : 600);
     };
     // onUpdated fires for EVERY tab (background tabs too) — only react to the active one.
@@ -699,7 +642,6 @@ export default function App() {
     };
     browser.storage.onChanged.addListener(onChanged);
     return () => browser.storage.onChanged.removeListener(onChanged);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasToken]);
 
   // A selection belongs to one tab and document: switching tabs or navigating ends it.
@@ -740,7 +682,7 @@ export default function App() {
   const switchFor = (m: Msg) => {
     if (!choices || m.id !== lastAnswerId || m.web) return undefined;
     const waiting = m.streaming && busy ? m.statusWaitingFor : undefined;
-    const failed = !busy && m.error ? m.errorCode ?? '' : '';
+    const failed = !busy && m.error ? (m.errorCode ?? '') : '';
     if (!waiting && !['rate_limited', 'provider_unavailable', 'model_not_found'].includes(failed)) return undefined;
     const role = waiting ? waiting.role : m.errorRole;
     if (role && role !== 'answer' && role !== 'fallback') return undefined; // another job's limit: another model won't help
@@ -781,8 +723,7 @@ export default function App() {
     !rerankModel &&
     health.installation_roles?.rerank !== true &&
     !(providers.prefs.dismissed ?? []).includes('rerank-tip');
-  const dismissRerankTip = () =>
-    void updatePrefs((p) => ({ ...p, dismissed: [...new Set([...(p.dismissed ?? []), 'rerank-tip'])] })); // the storage listener re-reads it
+  const dismissRerankTip = () => void updatePrefs((p) => ({ ...p, dismissed: [...new Set([...(p.dismissed ?? []), 'rerank-tip'])] })); // the storage listener re-reads it
 
   /** Retry a failed answer, or regenerate the last one: drop the question/answer pair and ask again. */
   const retry = (failed: Msg, regenerate = false, model?: string) => {
@@ -840,7 +781,8 @@ export default function App() {
     if (!canType) return; // nothing to ask about (the input is disabled too)
     setImageNote(null);
     if (!files.length) return;
-    if (providers.models.vision === 'off') return setImageNote('Images are off in Settings (Models → Images): turn them on to ask about pictures.');
+    if (providers.models.vision === 'off')
+      return setImageNote('Images are off in Settings (Models → Images): turn them on to ask about pictures.');
     const room = MAX_IMAGES - imagesRef.current.length;
     if (room <= 0) return setImageNote(`Up to ${MAX_IMAGES} images per question.`);
     const take = files.slice(0, room);
@@ -1085,8 +1027,7 @@ export default function App() {
       await resumeChat(
         { page_id: key, thread_id: appr.threadId, action, ...(appr.kind === 'web_search' ? { query } : {}) },
         {
-          onStatus: (s, waitS) =>
-            onWeb((m) => ({ ...m, status: s, statusUntil: waitS ? Date.now() + waitS * 1000 : undefined })),
+          onStatus: (s, waitS) => onWeb((m) => ({ ...m, status: s, statusUntil: waitS ? Date.now() + waitS * 1000 : undefined })),
           onToken: (t) => onWeb((m) => ({ ...m, text: m.text + t, status: undefined, statusUntil: undefined })),
           onCitations: (c) => onWeb((m) => ({ ...m, citations: c })),
           onWarning: (w) => onWeb((m) => ({ ...m, warnings: [...(m.warnings ?? []), w] })),
@@ -1144,8 +1085,7 @@ export default function App() {
     const setNote = (note: string | undefined) =>
       setChats((c) => ({ ...c, [chatKey]: (c[chatKey] ?? []).map((m) => (m.id === msg.id ? { ...m, note } : m)) }));
     const pdfPage = !selectionId && page.kind === 'ready' && page.pdf ? pdfPageOf(cite.heading_path) : null;
-    const videoAt =
-      !selectionId && page.kind === 'ready' && page.video && !page.video.fallback ? timeOfSection(cite.heading_path) : null;
+    const videoAt = !selectionId && page.kind === 'ready' && page.video && !page.video.fallback ? timeOfSection(cite.heading_path) : null;
     if (videoAt !== null) {
       try {
         const ok = await seekVideo(tab.id, videoAt);
@@ -1158,7 +1098,7 @@ export default function App() {
     }
     if (pdfPage !== null) {
       // Chrome's PDF viewer can't be scripted or highlighted, and it reads #page=N only when it loads
-      // (changing the fragment alone doesn't move it: tested week 5). So set the page, then reload;
+      // (changing the fragment alone doesn't move it). So set the page, then reload;
       // the PDF comes from the cache.
       try {
         const current = (await browser.tabs.get(tab.id)).url ?? tab.url;
@@ -1417,155 +1357,148 @@ export default function App() {
         </Banner>
       )}
 
-
-
       {/* Message Scroller (shadcn AI Elements): follows a streaming answer, stops following when the user
           scrolls up, and shows a jump-to-latest button. No scroll anchors: pinning the question to the top
-          stopped following long answers (week 4 test). */}
+          stopped following long answers. */}
       <MessageScrollerProvider autoScroll key={chatKey ?? 'none'}>
         <MessageScroller className="flex-1">
           <MessageScrollerViewport aria-label="Conversation">
             <MessageScrollerContent className="scene-text reading-column-padded gap-5 px-4 py-4">
-        {needsKeys &&
-          (providers.lock === 'locked' ? <UnlockCard /> : <SetupCard state={providers} onOpenSettings={() => openSettings()} />)}
-        {!chatKey && heldMessages}
-        {!selection && page.kind === 'needs_permission' && (
-          <Notice
-            title="Allow AskThePage to read pages"
-            description="Chrome asks once. Pages are still only sent when you click."
-            action={
-              <Button size="sm" onClick={async () => (await requestPageAccess()) && void loadPage(tab, true)}>
-                Allow reading pages
-              </Button>
-            }
-          />
-        )}
-        {!selection && page.kind === 'needs_file_access' && (
-          <Notice
-            title="Allow access to local files"
-            description="To read files opened from your computer (file://), Chrome needs one setting: on the extension's details page, turn on “Allow access to file URLs”, then come back and press Try again."
-            action={
-              <div className="flex gap-2">
-                <Button
-                  size="sm"
-                  onClick={() => void browser.tabs.create({ url: `chrome://extensions/?id=${browser.runtime.id}` })}
-                >
-                  Open extension settings
-                </Button>
-                <Button size="sm" variant="outline" onClick={refresh}>
-                  Try again
-                </Button>
-              </div>
-            }
-          />
-        )}
-        {!needsKeys && !selection && repoTarget && !(page.kind === 'ready' && page.repo) && (
-          <RepoCard
-            path={repoTarget.path}
-            host={repoTarget.host}
-            refName={repoTarget.ref}
-            run={repoRun}
-            onIndex={() => void askAboutCode()}
-            onCancel={repoRun?.busy ? cancelRepo : undefined}
-          />
-        )}
-        {!selection && page.kind === 'chat' && (
-          <ChatCard hint={page.hint} run={chatRun} onRead={() => void readChat()} onCancel={chatRun?.busy ? cancelChat : undefined} />
-        )}
-        {!selection && page.kind === 'ready' && page.chat && !page.repo && (
-          <Banner>
-            <span className="flex-1">
-              This page looks like a conversation ({page.chat.visible} messages). Read it as one to ask who said what.
-            </span>
-            <Button variant="outline" size="xs" onClick={() => page.chat && readAsChat(page.chat)}>
-              Read as a conversation
-            </Button>
-          </Banner>
-        )}
-        {!needsKeys && !selection && page.kind === 'needs_index' && (
-          <IndexCard
-            onSettings={() => openSettings('gemini')}
-            body={page.body}
-            estimate={page.estimate}
-            usage={page.usage}
-            reindex={page.reindex}
-            little={page.extra?.little}
-            onReadAgain={refresh}
-            onIndex={(embed) => void indexPage(embed)}
-          />
-        )}
-        {!selection && page.kind === 'error' && (
-          <Notice
-            title="Couldn't read this page"
-            description={page.message}
-            destructive
-            action={
-              <div className="flex gap-2">
-                {page.keyProvider !== undefined && (
-                  <Button size="sm" onClick={() => openSettings(page.keyProvider ?? null)}>
-                    Fix in Settings
+              {needsKeys &&
+                (providers.lock === 'locked' ? <UnlockCard /> : <SetupCard state={providers} onOpenSettings={() => openSettings()} />)}
+              {!chatKey && heldMessages}
+              {!selection && page.kind === 'needs_permission' && (
+                <Notice
+                  title="Allow AskThePage to read pages"
+                  description="Chrome asks once. Pages are still only sent when you click."
+                  action={
+                    <Button size="sm" onClick={async () => (await requestPageAccess()) && void loadPage(tab, true)}>
+                      Allow reading pages
+                    </Button>
+                  }
+                />
+              )}
+              {!selection && page.kind === 'needs_file_access' && (
+                <Notice
+                  title="Allow access to local files"
+                  description="To read files opened from your computer (file://), Chrome needs one setting: on the extension's details page, turn on “Allow access to file URLs”, then come back and press Try again."
+                  action={
+                    <div className="flex gap-2">
+                      <Button size="sm" onClick={() => void browser.tabs.create({ url: `chrome://extensions/?id=${browser.runtime.id}` })}>
+                        Open extension settings
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={refresh}>
+                        Try again
+                      </Button>
+                    </div>
+                  }
+                />
+              )}
+              {!needsKeys && !selection && repoTarget && !(page.kind === 'ready' && page.repo) && (
+                <RepoCard
+                  path={repoTarget.path}
+                  host={repoTarget.host}
+                  refName={repoTarget.ref}
+                  run={repoRun}
+                  onIndex={() => void askAboutCode()}
+                  onCancel={repoRun?.busy ? cancelRepo : undefined}
+                />
+              )}
+              {!selection && page.kind === 'chat' && (
+                <ChatCard hint={page.hint} run={chatRun} onRead={() => void readChat()} onCancel={chatRun?.busy ? cancelChat : undefined} />
+              )}
+              {!selection && page.kind === 'ready' && page.chat && !page.repo && (
+                <Banner>
+                  <span className="flex-1">
+                    This page looks like a conversation ({page.chat.visible} messages). Read it as one to ask who said what.
+                  </span>
+                  <Button variant="outline" size="xs" onClick={() => page.chat && readAsChat(page.chat)}>
+                    Read as a conversation
                   </Button>
-                )}
-                <Button size="sm" variant="outline" onClick={refresh}>
-                  Try again
-                </Button>
-              </div>
-            }
-          />
-        )}
+                </Banner>
+              )}
+              {!needsKeys && !selection && page.kind === 'needs_index' && (
+                <IndexCard
+                  onSettings={() => openSettings('gemini')}
+                  body={page.body}
+                  estimate={page.estimate}
+                  usage={page.usage}
+                  reindex={page.reindex}
+                  little={page.extra?.little}
+                  onReadAgain={refresh}
+                  onIndex={(embed) => void indexPage(embed)}
+                />
+              )}
+              {!selection && page.kind === 'error' && (
+                <Notice
+                  title="Couldn't read this page"
+                  description={page.message}
+                  destructive
+                  action={
+                    <div className="flex gap-2">
+                      {page.keyProvider !== undefined && (
+                        <Button size="sm" onClick={() => openSettings(page.keyProvider ?? null)}>
+                          Fix in Settings
+                        </Button>
+                      )}
+                      <Button size="sm" variant="outline" onClick={refresh}>
+                        Try again
+                      </Button>
+                    </div>
+                  }
+                />
+              )}
 
-        {/* animated themes keep the empty panel for the art: the suggestions live in the input instead */}
-        {!needsKeys && chatKey && messages.length === 0 && theme === 'plain' && (
-          <EmptyState
-            className={centered ? 'mt-auto mb-1' : undefined}
-            suggestions={suggestions}
-            title={selectionId ? 'Ask about the selected text' : undefined}
-            disabled={busy}
-            onPick={send}
-          />
-        )}
+              {/* animated themes keep the empty panel for the art: the suggestions live in the input instead */}
+              {!needsKeys && chatKey && messages.length === 0 && theme === 'plain' && (
+                <EmptyState
+                  className={centered ? 'mt-auto mb-1' : undefined}
+                  suggestions={suggestions}
+                  title={selectionId ? 'Ask about the selected text' : undefined}
+                  disabled={busy}
+                  onPick={send}
+                />
+              )}
 
-        {messages.map((m) => (
-          <MessageScrollerItem key={m.id} messageId={String(m.id)}>
-            {m.role === 'user' ? (
-              <UserMessage text={m.text} images={m.images} />
-            ) : (
-              <AssistantMessage
-                msg={m}
-                onCite={(c) => void showCitation(m, c)}
-                onFeedback={(v) => void giveFeedback(m, v)}
-                onRetry={(m.error || m.stopped) && !busy && !m.web ? () => retry(m) : undefined}
-                onEdit={m.stopped && !busy ? () => editQuestion(m) : undefined}
-                onRegenerate={
-                  !busy && m.done && !m.web && !m.error && m.id === lastAnswerId ? () => retry(m, true) : undefined
-                }
-                onDecide={!busy && m.approval?.status === 'pending' ? (a, q) => void decide(m, a, q) : undefined}
-                pageUrl={page.kind === 'ready' ? page.url : tab?.url}
-                onSettings={() => openSettings((m.errorProvider as ProviderId | undefined) ?? null)}
-                onOpenSettings={openSettings}
-                switchTo={switchFor(m)}
-                tryAnother={
-                  choices && !busy && m.done && !m.web && !m.error && m.id === lastAnswerId ? (
-                    <TryAnotherModel
-                      choices={choices}
-                      current={convModel?.option?.value ?? null}
-                      answeredWith={m.done.model}
-                      onPick={(value) => retry(m, true, value)}
-                      onSettings={openSettings}
+              {messages.map((m) => (
+                <MessageScrollerItem key={m.id} messageId={String(m.id)}>
+                  {m.role === 'user' ? (
+                    <UserMessage text={m.text} images={m.images} />
+                  ) : (
+                    <AssistantMessage
+                      msg={m}
+                      onCite={(c) => void showCitation(m, c)}
+                      onFeedback={(v) => void giveFeedback(m, v)}
+                      onRetry={(m.error || m.stopped) && !busy && !m.web ? () => retry(m) : undefined}
+                      onEdit={m.stopped && !busy ? () => editQuestion(m) : undefined}
+                      onRegenerate={!busy && m.done && !m.web && !m.error && m.id === lastAnswerId ? () => retry(m, true) : undefined}
+                      onDecide={!busy && m.approval?.status === 'pending' ? (a, q) => void decide(m, a, q) : undefined}
+                      pageUrl={page.kind === 'ready' ? page.url : tab?.url}
+                      onSettings={() => openSettings((m.errorProvider as ProviderId | undefined) ?? null)}
+                      onOpenSettings={openSettings}
+                      switchTo={switchFor(m)}
+                      tryAnother={
+                        choices && !busy && m.done && !m.web && !m.error && m.id === lastAnswerId ? (
+                          <TryAnotherModel
+                            choices={choices}
+                            current={convModel?.option?.value ?? null}
+                            answeredWith={m.done.model}
+                            onPick={(value) => retry(m, true, value)}
+                            onSettings={openSettings}
+                          />
+                        ) : undefined
+                      }
+                      rerankTip={
+                        rerankTipDue && m.id === lastAnswerId && !m.error && !m.web && searched(m.done?.context.strategy)
+                          ? { onAdd: () => openSettings('jina'), onDismiss: dismissRerankTip }
+                          : undefined
+                      }
                     />
-                  ) : undefined
-                }
-                rerankTip={
-                  rerankTipDue && m.id === lastAnswerId && !m.error && !m.web && searched(m.done?.context.strategy)
-                    ? { onAdd: () => openSettings('jina'), onDismiss: dismissRerankTip }
-                    : undefined
-                }
-              />
-            )}
-          </MessageScrollerItem>
-        ))}
-        {chatKey && heldMessages}
-        <JumpToNewQuestion id={lastQuestionId} />
+                  )}
+                </MessageScrollerItem>
+              ))}
+              {chatKey && heldMessages}
+              <JumpToNewQuestion id={lastQuestionId} />
             </MessageScrollerContent>
           </MessageScrollerViewport>
           <MessageScrollerButton className={cn(glass, 'rounded-full hover:bg-muted')} />
@@ -1611,7 +1544,15 @@ export default function App() {
         onPasteLong={(text) => {
           const n = tab ? normalizeSelection(text) : null;
           if (!tab || !n) return;
-          void sendSelection({ tabId: tab.id, url: tab.url, title: 'Pasted text', text: n.text, truncated: n.truncated, at: Date.now(), pasted: true });
+          void sendSelection({
+            tabId: tab.id,
+            url: tab.url,
+            title: 'Pasted text',
+            text: n.text,
+            truncated: n.truncated,
+            at: Date.now(),
+            pasted: true,
+          });
         }}
         placeholder={
           needsKeys
@@ -1619,18 +1560,18 @@ export default function App() {
               ? 'Unlock your keys to ask…'
               : 'Add an AI provider key to start…'
             : selection?.status === 'loading'
-            ? 'Preparing the text…'
-            : images.length && canType
-              ? images.length > 1
-                ? 'Ask about these images, or just send…'
-                : 'Ask about this image, or just send…'
-            : selectionId
-              ? selection?.pasted
-                ? 'Ask about the pasted text…'
-                : 'Ask about the selected text…'
-              : page.kind === 'ready'
-                ? `Ask about “${page.title.length > 40 ? `${page.title.slice(0, 38)}…` : page.title || 'this page'}”…`
-                : waitingPlaceholder(page)
+              ? 'Preparing the text…'
+              : images.length && canType
+                ? images.length > 1
+                  ? 'Ask about these images, or just send…'
+                  : 'Ask about this image, or just send…'
+                : selectionId
+                  ? selection?.pasted
+                    ? 'Ask about the pasted text…'
+                    : 'Ask about the selected text…'
+                  : page.kind === 'ready'
+                    ? `Ask about “${page.title.length > 40 ? `${page.title.slice(0, 38)}…` : page.title || 'this page'}”…`
+                    : waitingPlaceholder(page)
         }
       />
       {/* the space under the input while there's no chat, none once it starts. Animated themes: the input lands near
@@ -1660,176 +1601,4 @@ export default function App() {
       )}
     </main>
   );
-}
-
-/** How the page stands, as the page button's dot: ready, working on it, waiting for you, or failed. */
-function pageTone(page: PageState): PageTone {
-  switch (page.kind) {
-    case 'ready':
-      return 'ready';
-    case 'loading':
-      return 'busy';
-    case 'error':
-      return 'error';
-    case 'idle':
-      return 'none';
-    default:
-      return 'attention'; // a choice or a permission is needed, or the page can't be read here
-  }
-}
-
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
-/** The page's status in words (for screen readers; the button shows PageStatus). */
-function pageStatusText(page: PageState): string {
-  switch (page.kind) {
-    case 'idle':
-      return 'No page';
-    case 'loading':
-      return page.step;
-    case 'restricted':
-      return page.reason;
-    case 'needs_permission':
-      return 'Permission needed';
-    case 'needs_file_access':
-      return 'Local file: one setting needed';
-    case 'needs_index':
-      return 'Not sent yet: choose below';
-    case 'chat':
-      return 'A private conversation: not read yet';
-    case 'error':
-      return "Couldn't read this page";
-    case 'ready':
-      return page.repo
-        ? `Code ready, ${page.repo.files.toLocaleString()} files`
-        : page.conversation
-          ? `Chat ready, ${page.conversation.messages.toLocaleString()} messages`
-          : `Ready, ${page.nTokens.toLocaleString()} tokens`;
-  }
-}
-
-function PageStatus({ page }: { page: PageState }) {
-  switch (page.kind) {
-    case 'idle':
-      return <span>No page</span>;
-    case 'loading':
-      return <Elapsed label={page.step} startedAt={page.startedAt} estSeconds={page.estSeconds} />;
-    case 'restricted':
-      return <span>{page.reason}</span>;
-    case 'needs_permission':
-      return <span>Permission needed</span>;
-    case 'needs_file_access':
-      return <span>Local file: one setting needed</span>;
-    case 'needs_index':
-      return <span>Not sent yet: choose below</span>;
-    case 'chat':
-      return <span>{SITE_NAMES[page.hint.site]} · not read until you ask</span>;
-    case 'error':
-      return <span className="text-destructive">Couldn't read this page</span>;
-    case 'ready': {
-      if (page.conversation) {
-        const c = page.conversation;
-        return (
-          <span>
-            <span className="font-medium text-success">{SITE_NAMES[c.site]}</span> · {c.messages.toLocaleString()} messages ·{' '}
-            {c.people} {c.people === 1 ? 'person' : 'people'}
-            {c.oldestReached ? '' : ' · newest only'} · {page.keywordOnly ? 'keyword search' : page.strategy === 'stuff' ? 'whole chat' : 'semantic search'}
-            {c.graph?.status === 'building' && ` · building the graph${c.graph.step ? ` (${c.graph.step} sessions)` : ''}…`}
-            {c.graph?.status === 'ready' && ` · graph: ${plural(c.graph.topics ?? 0, 'topic')}, ${plural(c.graph.decisions ?? 0, 'decision')}`}
-            {c.graph?.status === 'failed' && ' · graph unavailable'}
-          </span>
-        );
-      }
-      if (page.repo)
-        return (
-          <span>
-            <span className="font-medium text-success">Code</span> · {page.repo.files.toLocaleString()} files · commit{' '}
-            {page.repo.commit.slice(0, 7)} · {page.keywordOnly ? 'keyword + symbol search' : 'semantic + symbol search'}
-          </span>
-        );
-      const v = page.video;
-      const pdf = page.pdf
-        ? `PDF · ${page.pdf.pages.toLocaleString()} page${page.pdf.pages === 1 ? '' : 's'} · `
-        : v && !v.fallback
-          ? `Video · ${fmtTime(v.durationS ?? 0)} · ${v.language} captions${v.generated ? ' (auto)' : ''} · `
-          : v
-            ? 'Video · no captions · '
-            : '';
-      const mode =
-        page.strategy === 'stuff'
-          ? 'whole page'
-          : page.keywordOnly || !page.embedModel
-            ? 'keyword search'
-            : `semantic search · ${MODEL_NAMES[page.embedModel] ?? page.embedModel}`;
-      return (
-        <span>
-          <span className="font-medium text-success">Ready</span> · {pdf}
-          {page.nTokens.toLocaleString()} tokens · {mode}
-        </span>
-      );
-    }
-  }
-}
-
-type PdfInfo = { pages: number; pagesRead: number; pagesWithText: number; truncated: boolean };
-/** fallback: no transcript was available, so the page's own text (title, description) is used. */
-type VideoInfo = { durationS?: number; language?: string; generated?: boolean; fallback?: 'no_transcript' | 'blocked' };
-type PageExtra = { pdf?: PdfInfo; video?: VideoInfo; headings?: string[]; chat?: ChatHint; little?: LittleText };
-type PageRead = { body: PageBody; method: string; extra?: PageExtra };
-
-/** Transcript via the backend; the title comes from YouTube (oEmbed), the tab title can lag behind. */
-async function readYoutube(t: ActiveTab, step: (s: string) => void): Promise<PageRead> {
-  step('Getting the video transcript…');
-  const tr = await getYoutubeTranscript(t.url, [navigator.language]);
-  const body: PageBody = {
-    url: tr.canonical_url,
-    title: tr.title || cleanVideoTitle(t.title) || 'YouTube video',
-    markdown: tr.markdown,
-    content_hash: await sha256(tr.markdown),
-    source_type: 'youtube',
-    metadata: {
-      method: 'youtube-transcript',
-      video_id: tr.video_id,
-      channel: tr.channel,
-      language: tr.language_code,
-      is_generated: tr.is_generated,
-      duration_s: tr.duration_s,
-    },
-  };
-  return {
-    body,
-    method: 'youtube',
-    extra: { video: { durationS: tr.duration_s, language: tr.language, generated: tr.is_generated } },
-  };
-}
-
-/** Download the PDF in the panel and have the backend turn it into Markdown (nothing stored yet). */
-async function readPdf(t: ActiveTab, step: (s: string) => void): Promise<PageRead> {
-  step('Downloading the PDF…');
-  const bytes = await fetchPdf(t.url);
-  step('Reading the PDF…');
-  let pdf;
-  try {
-    pdf = await extractPdf(bytes, pdfFilename(t.url));
-  } catch (e) {
-    if (e instanceof ApiError && e.code) throw new Error(e.message); // already a clear, user-facing message
-    throw e;
-  }
-  const url = t.url.split('#')[0] ?? t.url;
-  const body: PageBody = {
-    url,
-    title: pdf.title || t.title,
-    markdown: pdf.markdown,
-    content_hash: await sha256(pdf.markdown),
-    source_type: 'pdf',
-    metadata: {
-      method: 'pypdf',
-      n_pages: pdf.n_pages,
-      pages_read: pdf.pages_read,
-      pages_with_text: pdf.pages_with_text,
-      truncated: pdf.truncated,
-    },
-  };
-  const info = { pages: pdf.n_pages, pagesRead: pdf.pages_read, pagesWithText: pdf.pages_with_text, truncated: pdf.truncated };
-  return { body, method: 'pdf', extra: { pdf: info } };
 }

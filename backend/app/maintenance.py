@@ -1,4 +1,4 @@
-"""Retention: old rows nobody needs go away (PROJECT_PLAN.md §25.1). Runs as a job, queued once an hour by
+"""Retention: old rows nobody needs go away. Runs as a job, queued once an hour by
 `schedule_loop` (an idempotency key per hour, so several instances still queue it once).
 
 Kept: usage counts 35 days, request windows 1 day, finished jobs 14 days; cached answers past their lifetime and

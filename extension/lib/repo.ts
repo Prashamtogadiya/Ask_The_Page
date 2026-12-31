@@ -1,4 +1,4 @@
-// Ask about a repository's code (PROJECT_PLAN.md §25.2): GitHub and GitLab (also self-managed) repository pages.
+// Ask about a repository's code: GitHub and GitLab (also self-managed) repository pages.
 //
 // The archive is downloaded HERE, by the extension, with the browser's own access: public repositories, and private
 // ones the user can open, with no token. Chrome asks once per site for permission to read it. The archive is then

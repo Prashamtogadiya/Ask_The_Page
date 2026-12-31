@@ -1,7 +1,8 @@
 // Contextual starter questions, built from the page itself (no model call): its type and section headings.
 // Shape of AI, "Suggestions": contextual suggestions "shift based on the page… a user is viewing".
 
-const SKIP = /^(contents|table of contents|references|see also|external links|notes|further reading|bibliography|sources|footnotes|citations|navigation|related|comments|share|page \d+|\d+:\d{2}(:\d{2})?)$/i;
+const SKIP =
+  /^(contents|table of contents|references|see also|external links|notes|further reading|bibliography|sources|footnotes|citations|navigation|related|comments|share|page \d+|\d+:\d{2}(:\d{2})?)$/i;
 
 /** Section headings (##/###) worth asking about: readable length, no boilerplate sections. */
 export function headingsOf(markdown: string): string[] {

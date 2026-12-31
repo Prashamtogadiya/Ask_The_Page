@@ -20,7 +20,11 @@ describe('clock times', () => {
 describe('WhatsApp stamps', () => {
   it('splits the pre-plain text', () => {
     expect(splitWhatsAppStamp('[14:03, 20/12/2026] Riya Sharma: ')).toEqual({ clock: '14:03', date: '20/12/2026', sender: 'Riya Sharma' });
-    expect(splitWhatsAppStamp('[2:03 pm, 12/20/2026] +91 98765 43210: ')).toEqual({ clock: '2:03 pm', date: '12/20/2026', sender: '+91 98765 43210' });
+    expect(splitWhatsAppStamp('[2:03 pm, 12/20/2026] +91 98765 43210: ')).toEqual({
+      clock: '2:03 pm',
+      date: '12/20/2026',
+      sender: '+91 98765 43210',
+    });
     expect(splitWhatsAppStamp('Riya: hi')).toBeNull();
   });
   it('a day above 12 anywhere in the conversation decides the order; else the locale', () => {

@@ -69,7 +69,9 @@ describe('themes', () => {
     let overlapping = 0;
     for (const seed of [1, 2, 3]) {
       const w = { w: 400, h: 760, t: 0, rand: seeded(seed), dpr: 1, calm: 0 };
-      const sh = koiPond().populate(w).filter((a) => 'spine' in a && !!(a as { pod?: unknown }).pod) as unknown as S[];
+      const sh = koiPond()
+        .populate(w)
+        .filter((a) => 'spine' in a && !!(a as { pod?: unknown }).pod) as unknown as S[];
       expect(sh).toHaveLength(3);
       const inside = (p: { x: number; y: number }) => p.x > 0 && p.x < w.w && p.y > 0 && p.y < w.h;
       for (let f = 0; f < 20 * 120; f++) {
@@ -96,7 +98,9 @@ describe('themes', () => {
     // six runs: with three, one unlucky run can carry the average (11% once, against 3.6% over eight long runs)
     for (const seed of [1, 2, 3, 4, 5, 6]) {
       const w = { w: 420, h: 800, t: 0, rand: seeded(seed), dpr: 1, calm: 1, text: { x: 16, y: 118, w: 388, h: 250 } };
-      const sh = koiPond().populate(w).filter((a) => 'spine' in a && !!(a as { pod?: unknown }).pod) as unknown as S[];
+      const sh = koiPond()
+        .populate(w)
+        .filter((a) => 'spine' in a && !!(a as { pod?: unknown }).pod) as unknown as S[];
       const inside = (p: { x: number; y: number }) => p.x > 0 && p.x < w.w && p.y > 0 && p.y < w.h;
       for (let f = 0; f < 30 * 90; f++) {
         w.t += 1 / 30;
@@ -124,7 +128,11 @@ describe('themes', () => {
     expect(lengths).toEqual([...lengths].sort((a, b) => a - b)); // drawn smallest first
     // put the smallest right on top of the biggest: it eases into the deeper look, and back out once apart
     const small = pod[0] as unknown as { place: (w: unknown, p: unknown) => void; update: (d: number, w: unknown) => void; depth: number };
-    const big = pod[pod.length - 1] as unknown as { place: (w: unknown, p: unknown) => void; update: (d: number, w: unknown) => void; depth: number };
+    const big = pod[pod.length - 1] as unknown as {
+      place: (w: unknown, p: unknown) => void;
+      update: (d: number, w: unknown) => void;
+      depth: number;
+    };
     // the two middling ones well out of the way, low in the panel
     (pod[1] as unknown as { place: (w: unknown, p: unknown) => void }).place(w, { x: 400, y: 620, angle: 0 });
     (pod[2] as unknown as { place: (w: unknown, p: unknown) => void }).place(w, { x: 400, y: 760, angle: 0 });
@@ -204,7 +212,8 @@ describe('themes', () => {
       get: (_t, k) => {
         if (k === 'fillRect')
           return (x: number, y: number, size: number) => {
-            if (size === dc - 1) frame.set(`${Math.round((x - ox) / dc)},${Math.round((y - oy) / dc)}`, style.endsWith('0.95)') ? 'solid' : 'pale');
+            if (size === dc - 1)
+              frame.set(`${Math.round((x - ox) / dc)},${Math.round((y - oy) / dc)}`, style.endsWith('0.95)') ? 'solid' : 'pale');
           };
         if (k === 'fillText')
           return (ch: string, x: number, y: number) => {
@@ -273,7 +282,7 @@ describe('themes', () => {
     }
   });
 
-  it('while you read, an animal\'s tiles hold their shade and fade to a new one: nothing beside the text flickers', () => {
+  it("while you read, an animal's tiles hold their shade and fade to a new one: nothing beside the text flickers", () => {
     // A tile that sat between two shades tipped back and forth as the body bent: for the koi over 700 visible jumps a
     // second, right beside the text (2026-12-29).
     const light = (c: string) => {
@@ -361,18 +370,20 @@ describe('the accent colours', () => {
   const css = readFileSync('assets/globals.css', 'utf8').replaceAll('\r\n', '\n');
   const block = (sel: string) => css.slice(css.indexOf(`${sel} {`)).split('\n}')[0]!;
 
-  it('every animated theme has an accent of its own (Sharks showed Plain\'s bright blue on sand)', () => {
+  it("every animated theme has an accent of its own (Sharks showed Plain's bright blue on sand)", () => {
     for (const t of THEMES.filter((x) => x.scene)) {
-      const own = block(`[data-theme="${t.id}"]`);
+      const own = block(`[data-theme='${t.id}']`);
       for (const v of ['--brand', '--brand-soft', '--brand-foreground', '--flow']) expect(own, `${t.id} ${v}`).toContain(`${v}:`);
     }
   });
 
   it('Sharks: the accent reads on its paper, and its own text on it (WCAG AA)', () => {
-    const own = block('[data-theme="sharks"]');
+    const own = block("[data-theme='sharks']");
     const hex = (v: string) => new RegExp(`${v}: (#[0-9a-f]{6});`).exec(own)![1]!;
     const lum = (h: string) => {
-      const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+      const [r, g, b] = [1, 3, 5]
+        .map((i) => parseInt(h.slice(i, i + 2), 16) / 255)
+        .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
       return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
     };
     const ratio = (a: string, b: string) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);

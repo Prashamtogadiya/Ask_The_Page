@@ -1,4 +1,4 @@
-"""Secrets in code never leave the backend (PROJECT_PLAN.md §25.2).
+"""Secrets in code never leave the backend.
 
 Before a file is chunked, values that look like credentials are replaced with `[REDACTED]`: they're never embedded,
 never stored in chunks, never sent to a model. Files that are secrets by nature (.env, private keys, keystores) are

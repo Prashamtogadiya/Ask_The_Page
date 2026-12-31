@@ -1,4 +1,4 @@
--- 009_chats.sql — chat threads (PROJECT_PLAN.md §24.7, Phase C). A conversation read from WhatsApp Web, Slack,
+-- 009_chats.sql — chat threads. A conversation read from WhatsApp Web, Slack,
 -- Telegram Web, Gmail or a chat-like page is a page of source_type 'chat' (chunked by whole messages, searched and
 -- cited like any page), and each of its messages is also a row here: exact questions ("how many messages did Riya
 -- send?", "what did Amit say on Monday?") are answered from these rows, not guessed by a model.

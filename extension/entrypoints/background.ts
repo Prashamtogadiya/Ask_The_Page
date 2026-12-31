@@ -11,9 +11,7 @@ export default defineBackground(() => {
   browser.runtime.onInstalled.addListener(() => {
     void browser.contextMenus
       .removeAll()
-      .then(() =>
-        browser.contextMenus.create({ id: MENU_ID, title: 'Ask AskThePage about “%s”', contexts: ['selection'] }),
-      )
+      .then(() => browser.contextMenus.create({ id: MENU_ID, title: 'Ask AskThePage about “%s”', contexts: ['selection'] }))
       .catch((err: unknown) => console.error('context menu setup failed', err));
   });
 

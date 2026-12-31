@@ -1,0 +1,13 @@
+# generated
+.output
+.wxt
+test-results
+playwright-report
+components/ui
+pnpm-lock.yaml
+
+# third-party code, kept close to the original (see its LICENSE)
+lib/scenes/ocean
+
+# pages the tests read, and documents where white space matters
+*.html

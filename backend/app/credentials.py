@@ -1,4 +1,4 @@
-"""The user's own provider keys and model choices, for one request only (PROJECT_PLAN.md §24.2).
+"""The user's own provider keys and model choices, for one request only.
 
 The side panel sends, with each request that needs them:
     X-Provider-Key-<Provider>: <key>            e.g. X-Provider-Key-Groq: gsk_…

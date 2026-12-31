@@ -1,5 +1,5 @@
 # ruff: noqa: E501  (one question, one line: easier to read than wrapped)
-"""Chat-thread eval (PROJECT_PLAN.md §24.7, C7): does structure help on questions about a conversation?
+"""Chat-thread eval: does structure help on questions about a conversation?
 
 Run from backend/:   uv run python evals/run_chat_eval.py [--limit N] [--model provider:model]
 
@@ -9,9 +9,9 @@ on a given day, when a subject first came up; counts follow from the data. Three
 
   plain        the page text the extension would read from WhatsApp Web without chat support: a sender's name once
                per run of messages, times on their own lines, days only as date chips; chunked as a page
-  structured   the conversation chunked by whole messages (C2): every line "[date time] Sender: text"
-  +records     structured, plus the lookups (C5): messages by person / day / phrase, counts, and the graph
-               (decisions, topics) built by the helper model (C4)
+  structured   the conversation chunked by whole messages: every line "[date time] Sender: text"
+  +records     structured, plus the lookups: messages by person / day / phrase, counts, and the graph
+               (decisions, topics) built by the helper model
 
 Scored without a judge: an answer is right when it contains the gold name / number / date (any spelling listed).
 Answers: Gemini 3.5 Flash-Lite for answering and the helper (Groq's free tier stays for the app); embeddings:

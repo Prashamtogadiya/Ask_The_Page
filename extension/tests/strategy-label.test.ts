@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DoneInfo } from '@/lib/api';
-import { _modelLabelForTests as modelLabel, _strategyLabelForTests as label } from '@/entrypoints/sidepanel/components';
+import { modelLabel, strategyLabel as label } from '@/lib/answer-labels';
 
 const done = (strategy: string, chunks = 7): DoneInfo =>
   ({ context: { strategy, chunks: Array.from({ length: chunks }, (_, i) => i), tokens: 0 }, route: 'page_qa' }) as unknown as DoneInfo;

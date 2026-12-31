@@ -1,4 +1,4 @@
-"""Indexing a repository snapshot, as a background job (PROJECT_PLAN.md §25.2).
+"""Indexing a repository snapshot, as a background job.
 
 1. Chunk every file: code along its syntax tree (cAST), docs and config by lines. No model is involved.
 2. Every definition goes into the symbol index (exact-name lookups).

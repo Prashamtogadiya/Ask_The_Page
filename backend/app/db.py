@@ -24,7 +24,7 @@ _saver_pool: AsyncConnectionPool | None = None
 
 # Neon suspends the database after 5 idle minutes and kills open connections ("AdminShutdown").
 # max_idle doesn't help: the pool never closes its last (min_size) connection. Pinging on every
-# checkout costs ~125 ms per query (measured week 3), so ping only connections idle for a while.
+# checkout costs ~125 ms per query (measured), so ping only connections idle for a while.
 IDLE_PING_SECONDS = 60
 _returned_at: WeakKeyDictionary[AsyncConnection, float] = WeakKeyDictionary()
 

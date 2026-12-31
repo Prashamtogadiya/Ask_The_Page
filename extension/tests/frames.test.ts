@@ -3,7 +3,8 @@ import type { ExtractResult } from '@/entrypoints/extract';
 import { type FrameInfo, mayHoldFrames, pickFrames, proseChars, withFrames } from '@/lib/frames';
 import { extractFromTab, highlightInTab, NeedsPermissionError } from '@/lib/page';
 
-const MENU = '# Navigation\n\n- [New](https://claude.ai/new)\n- [Projects](https://claude.ai/projects)\n- [My chat [draft]](https://claude.ai/chat/1)';
+const MENU =
+  '# Navigation\n\n- [New](https://claude.ai/new)\n- [Projects](https://claude.ai/projects)\n- [My chat [draft]](https://claude.ai/chat/1)';
 const ARTIFACT = 'GraphRAG joins vector search with a knowledge graph in Neo4j. '.repeat(20).trim();
 const ARTICLE = 'An article with plenty of text of its own to read. '.repeat(30).trim();
 
@@ -41,7 +42,14 @@ describe('which pages and frames', () => {
   });
 
   it('takes big frames with text, most text first; not ads, hidden or tall narrow ones', () => {
-    const all = [PAGE, frame(1, 300, 250, 900), frame(2, 0, 0, 5000), frame(3, 160, 9000, 5000), frame(4, 700, 700, 300), frame(5, 700, 700, 4000)];
+    const all = [
+      PAGE,
+      frame(1, 300, 250, 900),
+      frame(2, 0, 0, 5000),
+      frame(3, 160, 9000, 5000),
+      frame(4, 700, 700, 300),
+      frame(5, 700, 700, 4000),
+    ];
     expect(pickFrames(all).picked.map((f) => f.frameId)).toEqual([5, 4]);
   });
 
@@ -86,23 +94,25 @@ describe('putting it together', () => {
 /** A tab, by frame: what each one's extractor and highlighter return. */
 function tab(frames: Record<number, { info: FrameInfo; read?: ExtractResult; has?: string }>, probes?: FrameInfo[][]) {
   const calls: string[] = [];
-  const exec = vi.fn(async (inj: { target: { frameIds?: number[]; allFrames?: boolean }; files?: string[]; func?: () => void; args?: unknown[] }) => {
-    if (inj.files) return [];
-    if (inj.target.allFrames) {
-      calls.push('probe');
-      const now = probes?.length ? probes.shift()! : Object.values(frames).map((f) => f.info);
-      return now.map(({ frameId, ...result }) => ({ frameId, result }));
-    }
-    const id = inj.target.frameIds?.[0] ?? 0;
-    const f = frames[id];
-    if (!f) throw new Error(`No frame with id ${id}`);
-    if (typeof inj.args?.[0] === 'string') {
-      calls.push(`mark ${id} ${inj.args[0] || '-'}`);
-      return [{ frameId: id, result: { found: !!inj.args[0] && f.has === inj.args[0] } }];
-    }
-    calls.push(`read ${id}`);
-    return [{ frameId: id, result: f.read }];
-  });
+  const exec = vi.fn(
+    async (inj: { target: { frameIds?: number[]; allFrames?: boolean }; files?: string[]; func?: () => void; args?: unknown[] }) => {
+      if (inj.files) return [];
+      if (inj.target.allFrames) {
+        calls.push('probe');
+        const now = probes?.length ? probes.shift()! : Object.values(frames).map((f) => f.info);
+        return now.map(({ frameId, ...result }) => ({ frameId, result }));
+      }
+      const id = inj.target.frameIds?.[0] ?? 0;
+      const f = frames[id];
+      if (!f) throw new Error(`No frame with id ${id}`);
+      if (typeof inj.args?.[0] === 'string') {
+        calls.push(`mark ${id} ${inj.args[0] || '-'}`);
+        return [{ frameId: id, result: { found: !!inj.args[0] && f.has === inj.args[0] } }];
+      }
+      calls.push(`read ${id}`);
+      return [{ frameId: id, result: f.read }];
+    },
+  );
   vi.spyOn(browser.scripting, 'executeScript').mockImplementation(exec as never);
   return calls;
 }
@@ -153,6 +163,15 @@ describe('reading a tab', () => {
     expect((await highlightInTab(1, 'in the frame')).found).toBe(true);
     expect((await highlightInTab(1, 'on the page')).found).toBe(true);
     expect((await highlightInTab(1, 'nowhere')).found).toBe(false);
-    expect(calls).toEqual(['mark 0 in the frame', 'probe', 'mark 4 in the frame', 'mark 4 -', 'mark 0 on the page', 'mark 0 nowhere', 'probe', 'mark 4 nowhere']);
+    expect(calls).toEqual([
+      'mark 0 in the frame',
+      'probe',
+      'mark 4 in the frame',
+      'mark 4 -',
+      'mark 0 on the page',
+      'mark 0 nowhere',
+      'probe',
+      'mark 4 nowhere',
+    ]);
   });
 });

@@ -1,6 +1,6 @@
 """Read a web page the user linked in their question. Runs only after the user approves the URL.
 
-SSRF protection (PROJECT_PLAN.md §13, item 7). The backend runs on the user's own machine, so a link
+SSRF protection. The backend runs on the user's own machine, so a link
 to http://localhost:…, the router at 192.168.1.1 or a cloud metadata address must never be fetched:
   * only http(s), no user:password@ in the URL;
   * every address the host name resolves to must be public (ipaddress.is_global and not multicast);
@@ -151,7 +151,7 @@ async def _download(client: httpx.AsyncClient, url: str) -> tuple[str, str, byte
 
 
 # Text a person can't see is a classic injection hiding place. The browser extractor never sees it
-# (it reads rendered text), but trafilatura parses raw HTML: it kept <div hidden> and 1px text (week 6).
+# (it reads rendered text), but trafilatura parses raw HTML: it kept <div hidden> and 1px text.
 _INVISIBLE_STYLE = re.compile(
     r"display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?\s*(?:;|$)|font-size\s*:\s*(?:0|0?\.\d+|1)(?:px|pt|em|rem)?\s*(?:;|$)",
     re.I,

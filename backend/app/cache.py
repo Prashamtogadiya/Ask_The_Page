@@ -1,4 +1,4 @@
-"""A small bounded cache: least-recently-used eviction plus a time-to-live (PROJECT_PLAN.md §25.1).
+"""A small bounded cache: least-recently-used eviction plus a time-to-live.
 
 In-memory caches that grow with users (an embedder per key, key-check results, Prompt Guard scores) must be
 bounded on a hosted backend, or memory grows with every new key. Single-threaded asyncio: no locking needed.

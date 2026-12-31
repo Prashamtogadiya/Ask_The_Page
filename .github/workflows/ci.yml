@@ -35,7 +35,7 @@ jobs:
       - name: Lint
         run: uv run ruff check .
       - name: Format
-        run: uv run ruff format --check app tests
+        run: uv run ruff format --check .
       - name: Tests
         run: uv run pytest -q
 
@@ -57,6 +57,10 @@ jobs:
           cache-dependency-path: extension/pnpm-lock.yaml
       - name: Install
         run: pnpm install --frozen-lockfile
+      - name: Lint
+        run: pnpm lint
+      - name: Format
+        run: pnpm format:check
       - name: Type check
         run: pnpm compile
       - name: Tests

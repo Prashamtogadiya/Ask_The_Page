@@ -13,13 +13,6 @@ export function glyphMode(ctx: CanvasRenderingContext2D, w: World, weight = 500)
   return dc;
 }
 
-/** A character in the tile under (x, y) CSS px. */
-export function glyphAt(ctx: CanvasRenderingContext2D, w: World, dc: number, x: number, y: number, ch: string): void {
-  const gx = Math.floor((x * w.dpr) / dc);
-  const gy = Math.floor((y * w.dpr) / dc);
-  ctx.fillText(ch, gx * dc + Math.floor(dc / 2), gy * dc + Math.floor(dc / 2) + 1);
-}
-
 /** A soft round glow (light in water): brightest in the middle, gone at r. */
 export function glow(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, c: RGB, a: number): void {
   if (a <= 0.003 || r <= 0) return;
@@ -33,7 +26,7 @@ export function glow(ctx: CanvasRenderingContext2D, x: number, y: number, r: num
 
 // ================================================================ ripples (a question sent, an answer done)
 export const RIPPLE_LIFE = 2.6; // seconds
-export const RIPPLE_SPEED = 170; // px/s
+const RIPPLE_SPEED = 170; // px/s
 /** How far a ripple has spread `age` seconds after its event (the jellies and fish use the same front). */
 export const rippleRadius = (age: number) => 24 + RIPPLE_SPEED * age;
 

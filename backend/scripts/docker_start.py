@@ -1,4 +1,4 @@
-"""Start the backend inside Docker (PROJECT_PLAN.md §24.5): wait for Postgres, apply migrations, make sure this
+"""Start the backend inside Docker: wait for Postgres, apply migrations, make sure this
 installation has an API token, then serve.
 
 The API token: if API_TOKEN isn't set, one is generated on the first start and kept in the data volume

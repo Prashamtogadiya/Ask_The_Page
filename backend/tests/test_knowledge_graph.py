@@ -1,4 +1,4 @@
-"""The knowledge graph of a conversation (Phase C, C4): structure from the data, meaning from the helper model
+"""The knowledge graph of a conversation: structure from the data, meaning from the helper model
 (faked here: deterministic), communities of topics, isolation between users, and forgetting.
 
 Runs on the in-memory graph; with NEO4J_TEST_URI set (e.g. bolt://127.0.0.1:7687, the compose service, password in

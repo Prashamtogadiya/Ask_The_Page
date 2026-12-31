@@ -1,4 +1,4 @@
-# AskThePage, self-hosted (PROJECT_PLAN.md §24.5): the backend and its database on your own computer.
+# AskThePage, self-hosted: the backend and its database on your own computer.
 #
 #     docker compose up -d                 # start (the first time builds the image: a few minutes)
 #     docker compose logs backend          # the first start prints the access token to paste in the extension
@@ -6,7 +6,7 @@
 #
 # Your AI provider keys go in the extension (recommended). backend/.env is optional: keys there are this
 # installation's own defaults. The backend is reachable from this computer only (127.0.0.1); the database isn't
-# published at all. Neo4j (the graph of chat threads, Phase C) is on this computer only too: its browser at
+# published at all. Neo4j (the graph of chat threads) is on this computer only too: its browser at
 # http://127.0.0.1:7474 (user neo4j, password NEO4J_PASSWORD) shows the graph.
 name: askthepage
 
@@ -27,7 +27,7 @@ services:
       timeout: 5s
       retries: 20
 
-  # the knowledge graph of conversations (PROJECT_PLAN.md §24.7, C4): people, messages, topics, decisions
+  # the knowledge graph of conversations: people, messages, topics, decisions
   neo4j:
     image: neo4j:2026.11.0-community
     restart: unless-stopped

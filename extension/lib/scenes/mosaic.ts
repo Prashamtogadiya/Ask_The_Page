@@ -37,7 +37,6 @@ import {
   type Shape,
 } from './tiles';
 
-
 // ================================================================ swimmers (koi, whale)
 interface SwimmerSpec {
   length: number; // body length L (CSS px)
@@ -100,7 +99,8 @@ class Baked {
       }
     }
     this.width = new Float64Array(n);
-    for (let k = 0; k < n; k++) for (let j = Math.max(0, k - 4); j <= Math.min(n - 1, k + 4); j++) this.width[k] = Math.max(this.width[k]!, raw[j]!);
+    for (let k = 0; k < n; k++)
+      for (let j = Math.max(0, k - 4); j <= Math.min(n - 1, k + 4); j++) this.width[k] = Math.max(this.width[k]!, raw[j]!);
   }
   /** The table cell at (x along, y across), or -1 outside the shape. */
   at(x: number, y: number): number {
@@ -117,7 +117,7 @@ class Baked {
  *  scores it: clear of the others a few seconds ahead (its head into their bodies, and their heads into its body;
  *  each body where it will be then, following its own path), inside the panel (a head may poke out by `margin`),
  *  close to its goal, a gentle turn, an even pace. It takes the best. Tuned by simulation (see tests/themes.test.ts). */
-export const STEER = {
+const STEER = {
   candidates: 8, // per side, 15° apart (17 in all)
   ahead: [0.2, 0.45, 0.75, 1.1], // edge checks: path points, in own body lengths (along the arc it can actually swim)
   beyond: [3.5, 5], // further edge checks (× the tightest turn radius): a way back in past the end of a turn
@@ -146,7 +146,6 @@ export const STEER = {
 };
 // Tuned on the earlier mosaic sharks (four in a 400×760 panel): bodies touching 0.8% of the time, in view 99%, never
 // wholly off the page. Koi 0.05%, whales 0.5% (4 seeds). The sharks theme is now ascii-sharks (lib/scenes/ocean).
-
 
 interface Bubble {
   x: number;
@@ -306,7 +305,13 @@ class Swimmer implements Actor {
         for (let i = 0; i < n; i++) {
           // a row of bubbles just ahead of the head, appearing one after another
           const d = 14 + i * CELL;
-          this.bubbles.push({ x: this.x + ahead.x * d, y: this.y + ahead.y * d - 6, age: -i * 0.12, life: between(w.rand, 1.6, 2.4), ch: 'o' });
+          this.bubbles.push({
+            x: this.x + ahead.x * d,
+            y: this.y + ahead.y * d - 6,
+            age: -i * 0.12,
+            life: between(w.rand, 1.6, 2.4),
+            ch: 'o',
+          });
         }
       }
       for (const b of this.bubbles) {
@@ -336,7 +341,8 @@ class Swimmer implements Actor {
     for (const o of this.pod ?? []) {
       if (o === this || o.length <= this.length) continue;
       const reach = (this.halfWidth + o.halfWidth) * 1.1;
-      for (const p of this.spine) for (const q of o.spine) if (Math.abs(p.x - q.x) < reach && Math.hypot(p.x - q.x, p.y - q.y) < reach) return true;
+      for (const p of this.spine)
+        for (const q of o.spine) if (Math.abs(p.x - q.x) < reach && Math.hypot(p.x - q.x, p.y - q.y) < reach) return true;
     }
     return false;
   }
@@ -370,7 +376,10 @@ class Swimmer implements Actor {
       const i0 = Math.floor(f);
       const i1 = Math.min(n - 1, i0 + 1);
       const k = f - i0;
-      return [this.spine[i0]!.x + (this.spine[i1]!.x - this.spine[i0]!.x) * k, this.spine[i0]!.y + (this.spine[i1]!.y - this.spine[i0]!.y) * k];
+      return [
+        this.spine[i0]!.x + (this.spine[i1]!.x - this.spine[i0]!.x) * k,
+        this.spine[i0]!.y + (this.spine[i1]!.y - this.spine[i0]!.y) * k,
+      ];
     });
   }
 
@@ -704,7 +713,8 @@ class Swimmer implements Actor {
       // the tile's middle first, from the spine point that reached it; then its samples, from there
       place(X0 + (gx + 0.5) * tile, Y0 + (gy + 0.5) * tile, Math.min(n - 2, nearK[i]!));
       // a tile wholly to the side of the shape there: nothing to test (the reach is the most within ±12 px along)
-      if (Math.abs(res[1]!) - tile * 0.75 > width[Math.max(0, Math.min(width.length - 1, Math.round(res[0]! / 3)))]! * Math.abs(side)) continue;
+      if (Math.abs(res[1]!) - tile * 0.75 > width[Math.max(0, Math.min(width.length - 1, Math.round(res[0]! / 3)))]! * Math.abs(side))
+        continue;
       // the dither belongs to the tile, not the body: a tile's look then changes only when the shading or outline
       // under it does. (A body-attached texture, resampled onto the tiles as the body slides, changes about a
       // third of the tiles every frame: characters seem to vanish and reappear all over a swimming animal.)
@@ -744,7 +754,7 @@ class Swimmer implements Actor {
   draw(ctx: CanvasRenderingContext2D, w: World) {
     const t = this.tiles(w);
     if (!t) return;
-    const { frames, grid } = t;
+    const { grid } = t;
     ctx.save();
     if (this.under > 0.01) ctx.globalAlpha *= 1 - 0.55 * this.under; // beneath a bigger one: deeper, dimmer
     drawCells(ctx, w, grid, this.spec.look, this.still ? undefined : this.shown);
@@ -805,7 +815,13 @@ const KOI_LOOK: Look = {
 function koiShape(L: number, rand: () => number): Shape {
   const W = L * 0.15;
   const half = (u: number) =>
-    u < 0.12 ? W * 0.75 * Math.sqrt(u / 0.12) : u < 0.4 ? W * (0.75 + 0.25 * ((u - 0.12) / 0.28)) : u < 0.82 ? W * (1 - 0.78 * ((u - 0.4) / 0.42)) : W * 0.22;
+    u < 0.12
+      ? W * 0.75 * Math.sqrt(u / 0.12)
+      : u < 0.4
+        ? W * (0.75 + 0.25 * ((u - 0.12) / 0.28))
+        : u < 0.82
+          ? W * (1 - 0.78 * ((u - 0.4) / 0.42))
+          : W * 0.22;
   // each koi gets its own orange patches and black spots (in body coordinates)
   const patches = Array.from({ length: 3 + Math.floor(rand() * 3) }, () => ({
     x: between(rand, 0.05, 0.75) * L,
@@ -950,10 +966,26 @@ function whaleShape(L: number): Shape {
           ? W * (1 - 0.88 * Math.pow((u - 0.32) / 0.56, 1.05))
           : W * 0.12;
   const fins = [
-    [[L * 0.24, down(0.24)], [L * 0.31, down(0.31)], [L * 0.58, down(0.4) + W * 1.7]], // long white pectoral
-    [[L * 0.62, up(0.62)], [L * 0.7, up(0.7)], [L * 0.68, up(0.68) - W * 0.35]], // small dorsal hump
-    [[L * 0.88, 0], [L * 0.95, 0], [L * 1.08, -W * 1.2]], // flukes
-    [[L * 0.88, 0], [L * 0.95, 0], [L * 1.08, W * 1.2]],
+    [
+      [L * 0.24, down(0.24)],
+      [L * 0.31, down(0.31)],
+      [L * 0.58, down(0.4) + W * 1.7],
+    ], // long white pectoral
+    [
+      [L * 0.62, up(0.62)],
+      [L * 0.7, up(0.7)],
+      [L * 0.68, up(0.68) - W * 0.35],
+    ], // small dorsal hump
+    [
+      [L * 0.88, 0],
+      [L * 0.95, 0],
+      [L * 1.08, -W * 1.2],
+    ], // flukes
+    [
+      [L * 0.88, 0],
+      [L * 0.95, 0],
+      [L * 1.08, W * 1.2],
+    ],
   ];
   return (x, y) => {
     const u = x / L;
@@ -1060,8 +1092,10 @@ class Boids implements Actor {
     for (const f of this.fish) {
       // toward the goal, along with the school, toward its middle
       const gl = Math.hypot(this.goal.x - f.x, this.goal.y - f.y) || 1;
-      let dx = ((this.goal.x - f.x) / gl) * s * 0.55 * (1 - 0.7 * mill) + (ax / al) * s * 0.45 * (1 - mill) + (cx - f.x) * 0.3 * (1 + 2 * mill);
-      let dy = ((this.goal.y - f.y) / gl) * s * 0.55 * (1 - 0.7 * mill) + (ay / al) * s * 0.45 * (1 - mill) + (cy - f.y) * 0.3 * (1 + 2 * mill);
+      let dx =
+        ((this.goal.x - f.x) / gl) * s * 0.55 * (1 - 0.7 * mill) + (ax / al) * s * 0.45 * (1 - mill) + (cx - f.x) * 0.3 * (1 + 2 * mill);
+      let dy =
+        ((this.goal.y - f.y) / gl) * s * 0.55 * (1 - 0.7 * mill) + (ay / al) * s * 0.45 * (1 - mill) + (cy - f.y) * 0.3 * (1 + 2 * mill);
       if (mill > 0.02) {
         const rx = f.x - cx;
         const ry = f.y - cy;
@@ -1209,16 +1243,6 @@ function pod(w: World, members: Swimmer[]) {
   return { members: drawn, bodies: () => members.flatMap((m) => m.spine) };
 }
 
-/** n different items from xs (a shuffled prefix). */
-function distinct<T>(rand: () => number, xs: readonly T[], n: number): T[] {
-  const a = [...xs];
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(rand() * (i + 1));
-    [a[i], a[j]] = [a[j]!, a[i]!];
-  }
-  return a.slice(0, n);
-}
-
 export function koiPond(): Scene {
   return {
     alpha: 1,
@@ -1226,7 +1250,10 @@ export function koiPond(): Scene {
     populate(w) {
       const actors: Actor[] = [new LilyPads(w)];
       for (let i = 0; i < Math.round((w.w * w.h) / 14000); i++) actors.push(new Drift(w, 'rgba(40,80,60,0.45)', false));
-      const p = pod(w, [1, 0.85, 0.72].map((s) => koi(w, s)));
+      const p = pod(
+        w,
+        [1, 0.85, 0.72].map((s) => koi(w, s)),
+      );
       actors.push(
         new Boids(w, {
           count: 22,
@@ -1244,8 +1271,12 @@ export function koiPond(): Scene {
 }
 
 /** A still jelly (preview tool, tests). */
-export const jelly = (w: World, pose: { x: number; y: number; heading: number; size?: number }, kind: JellyKind = 'nettle', palette: JellyPalette = 'amber') =>
-  new Jelly(w, kind, palette, 1, pose);
+export const jelly = (
+  w: World,
+  pose: { x: number; y: number; heading: number; size?: number },
+  kind: JellyKind = 'nettle',
+  palette: JellyPalette = 'amber',
+) => new Jelly(w, kind, palette, 1, pose);
 
 /** Deep water at night: light rays from far above, marine snow at three depths, three small far jellies, and four
  *  of different kinds near: a sea nettle, a moon jelly, an Atolla and a little comb jelly. `abyss`: the blue-green

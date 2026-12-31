@@ -1,4 +1,4 @@
-// Which backend the panel talks to, and how it proves who it is (PROJECT_PLAN.md §24.5b).
+// Which backend the panel talks to, and how it proves who it is.
 //
 //   self   your own backend (self-hosted, http://127.0.0.1:8000): the access token it printed (X-API-Token)
 //   cloud  AskThePage Cloud (WXT_CLOUD_URL): sign in with Google → a session token (Authorization: Bearer …);
@@ -17,11 +17,11 @@ export interface Connection {
   session?: { token: string; expiresAt: string }; // cloud only
 }
 
-export const CONNECTION_KEY = 'connection';
+const CONNECTION_KEY = 'connection';
 export const TOKEN_KEY = 'apiToken'; // self: the backend's access token
 export const SELF_URL: string = import.meta.env.WXT_BACKEND_URL || 'http://127.0.0.1:8000';
 export const CLOUD_URL: string = import.meta.env.WXT_CLOUD_URL || '';
-export const TERMS_VERSION = '2026-12-30';
+const TERMS_VERSION = '2026-12-30';
 
 /** The saved connection. Before this existed, a saved access token meant "self". */
 export async function getConnection(): Promise<Connection | null> {
@@ -55,7 +55,7 @@ export async function isConnected(): Promise<boolean> {
   return Boolean((await browser.storage.local.get(TOKEN_KEY))[TOKEN_KEY]);
 }
 
-export async function useOwnBackend(token: string): Promise<void> {
+export async function connectOwnBackend(token: string): Promise<void> {
   await browser.storage.local.set({ [TOKEN_KEY]: token.trim(), [CONNECTION_KEY]: { mode: 'self' } satisfies Connection });
 }
 
@@ -75,7 +75,7 @@ function randomHex(bytes: number): string {
 }
 
 /** Google's sign-in window → an ID token for our client, bound to a fresh nonce. */
-export async function googleIdToken(clientId: string): Promise<{ idToken: string; nonce: string }> {
+async function googleIdToken(clientId: string): Promise<{ idToken: string; nonce: string }> {
   const nonce = randomHex(16);
   if (import.meta.env.MODE === 'e2e') {
     // the end-to-end build talks to a fake Google (backend/scripts/e2e_server.py); removed from real builds

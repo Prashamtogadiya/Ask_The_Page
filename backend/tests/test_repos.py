@@ -1,4 +1,4 @@
-"""Repositories end to end (PROJECT_PLAN.md §25.2): upload an archive → a background job chunks it along the syntax
+"""Repositories end to end: upload an archive → a background job chunks it along the syntax
 tree, indexes symbols and embeds → a page to ask about. Same commit: the same snapshot; a new commit: only changed
 code is embedded again, and the old snapshot goes. Secrets never stored; users apart."""
 

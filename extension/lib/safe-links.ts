@@ -1,4 +1,4 @@
-// Render-time output guard (week 6). Streamed answer text reaches the panel before the backend's own
+// Render-time output guard. Streamed answer text reaches the panel before the backend's own
 // guard runs, so the panel itself never renders images and only makes links clickable when they point
 // to the page's own site or to a cited source. Everything else is shown as plain text.
 

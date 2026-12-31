@@ -29,16 +29,16 @@ from pydantic import SecretStr
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import app.agent.llm as llm  # noqa: E402
-import app.api.keys as keys_api  # noqa: E402
-import app.security.scanner as scanner  # noqa: E402
-from app.agent.graph import init_graph  # noqa: E402
-from app.agent.providers import PROVIDER_NAMES  # noqa: E402
-from app.config import get_settings  # noqa: E402
-from app.credentials import current  # noqa: E402
-from app.ingestion.embed import set_embedder  # noqa: E402
-from app.main import create_app  # noqa: E402
-from app.repository import InMemoryRepository, set_repository  # noqa: E402
+import app.agent.llm as llm
+import app.api.keys as keys_api
+import app.security.scanner as scanner
+from app.agent.graph import init_graph
+from app.agent.providers import PROVIDER_NAMES
+from app.config import get_settings
+from app.credentials import current
+from app.ingestion.embed import set_embedder
+from app.main import create_app
+from app.repository import InMemoryRepository, set_repository
 
 HOST, PORT = "127.0.0.1", 8787
 HOSTED_PORT = 8789

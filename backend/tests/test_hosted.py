@@ -1,4 +1,4 @@
-"""The hosted backend (PROJECT_PLAN.md §24.5b): Google sign-in → sessions, every user's data apart, free questions
+"""The hosted backend: Google sign-in → sessions, every user's data apart, free questions
 and pages on the backend's own keys within daily limits (per user and a shared pool), unlimited with your own keys,
 our keys never used outside a counted free question, per-user rate limits, and "delete my data"."""
 

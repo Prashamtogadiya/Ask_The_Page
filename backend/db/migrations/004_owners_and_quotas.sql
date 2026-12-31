@@ -1,4 +1,4 @@
--- 004_owners_and_quotas.sql — per-user data for the hosted backend (PROJECT_PLAN.md §24.5b).
+-- 004_owners_and_quotas.sql — per-user data for the hosted backend.
 -- A self-hosted backend has one owner, 'local' (every existing row).
 
 -- Pages belong to an owner; the same content can be indexed by different users, each with their own copy.

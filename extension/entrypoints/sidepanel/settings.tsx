@@ -1,5 +1,5 @@
 // Settings for your own AI providers: keys (with a guided "get a key" walkthrough and a live check), the model for
-// each job, and the optional password lock. Plus the first-run setup and the unlock screen. PROJECT_PLAN.md §24.4.
+// each job, and the optional password lock. Plus the first-run setup and the unlock screen.
 import {
   AlertCircle,
   ArrowLeft,
@@ -118,7 +118,7 @@ export function canAnswer(p: ProviderState, health: Health | null): boolean {
 const providerName = (catalog: Catalog | null, id: string) => catalog?.providers.find((p) => p.id === id)?.name ?? id;
 
 /** "Groq · openai/gpt-oss-120b" */
-export function describeChoice(catalog: Catalog | null, value: string | undefined): string {
+function describeChoice(catalog: Catalog | null, value: string | undefined): string {
   if (!value) return 'Backend default';
   if (value === 'off') return 'Off';
   const c = splitChoice(value);
@@ -145,7 +145,11 @@ function KeyStatusBadge({ check }: { check?: SavedCheck }) {
 }
 
 // ---------------------------------------------------------------- adding a key
-type Phase = { kind: 'idle' } | { kind: 'checking' } | { kind: 'saved'; message: string } | { kind: 'failed'; message: string; canSaveAnyway: boolean };
+type Phase =
+  | { kind: 'idle' }
+  | { kind: 'checking' }
+  | { kind: 'saved'; message: string }
+  | { kind: 'failed'; message: string; canSaveAnyway: boolean };
 
 function KeyEntry(props: { provider: ProviderInfo; onSaved: () => void; autoFocus?: boolean }) {
   const { provider } = props;
@@ -304,7 +308,10 @@ function ProviderCard(props: { provider: ProviderInfo; state: ProviderState; ope
       const r = await checkKey(provider.id, key);
       await updatePrefs((p) => ({
         ...p,
-        checks: { ...p.checks, [provider.id]: { status: r.status, message: r.message, at: Date.now(), models: r.models, details: r.details } },
+        checks: {
+          ...p.checks,
+          [provider.id]: { status: r.status, message: r.message, at: Date.now(), models: r.models, details: r.details },
+        },
       }));
     } catch {
       /* the badge keeps its last state; the backend banner explains an offline backend */
@@ -325,7 +332,9 @@ function ProviderCard(props: { provider: ProviderInfo; state: ProviderState; ope
         {key ? <KeyStatusBadge check={check} /> : <span className="text-xs text-muted-foreground">No key</span>}
       </CollapsibleTrigger>
       {!props.open && key && used.length > 0 && (
-        <p className="-mt-1 px-9 pb-2 text-xs text-muted-foreground">Used for: {used.map((r) => state.catalog?.roles[r]?.label ?? r).join(', ')}</p>
+        <p className="-mt-1 px-9 pb-2 text-xs text-muted-foreground">
+          Used for: {used.map((r) => state.catalog?.roles[r]?.label ?? r).join(', ')}
+        </p>
       )}
       <CollapsibleContent className="overflow-hidden data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down motion-reduce:animate-none">
         <div className="flex flex-col gap-3 px-3 pb-3">
@@ -402,7 +411,8 @@ function RoleRow({ role, state, installation, cloud }: { role: Role; state: Prov
       else delete models[role];
       return { ...p, models };
     });
-  const setOff = (v: boolean) => void updatePrefs((p) => ({ ...p, off: v ? [...new Set([...p.off, role])] : p.off.filter((r) => r !== role) }));
+  const setOff = (v: boolean) =>
+    void updatePrefs((p) => ({ ...p, off: v ? [...new Set([...p.off, role])] : p.off.filter((r) => r !== role) }));
 
   const provider = currentChoice ? catalog.providers.find((p) => p.id === currentChoice.provider) : undefined;
   const listed = provider ? modelsFor(role, prefs.checks[provider.id], provider.id, catalog) : [];
@@ -417,7 +427,12 @@ function RoleRow({ role, state, installation, cloud }: { role: Role; state: Prov
         {!required && (
           <label className="flex items-center gap-2 text-xs text-muted-foreground">
             {off ? 'Off' : 'On'}
-            <Switch checked={!off} onCheckedChange={(on) => setOff(!on)} aria-label={`${info.label} on`} className="data-[state=checked]:bg-brand" />
+            <Switch
+              checked={!off}
+              onCheckedChange={(on) => setOff(!on)}
+              aria-label={`${info.label} on`}
+              className="data-[state=checked]:bg-brand"
+            />
           </label>
         )}
       </div>
@@ -433,15 +448,17 @@ function RoleRow({ role, state, installation, cloud }: { role: Role; state: Prov
           />
           <span>
             Ask me before each search or link read
-            <span className="block text-xs text-muted-foreground">
-              Unchecked: it searches when needed and shows each step as it goes.
-            </span>
+            <span className="block text-xs text-muted-foreground">Unchecked: it searches when needed and shows each step as it goes.</span>
           </span>
         </label>
       )}
       {off ? null : candidates.length === 0 ? (
         <p className="text-xs text-muted-foreground">
-          {current ? `Using ${describeChoice(catalog, current)}.` : installation ? `Uses ${builtIn}. Or add a key from: ` : 'Needs a key from: '}
+          {current
+            ? `Using ${describeChoice(catalog, current)}.`
+            : installation
+              ? `Uses ${builtIn}. Or add a key from: `
+              : 'Needs a key from: '}
           {!current &&
             catalog.providers
               .filter((p) => p.roles.includes(role))
@@ -479,7 +496,14 @@ function RoleRow({ role, state, installation, cloud }: { role: Role; state: Prov
                 }
               }}
             >
-              <Input value={customId} onChange={(e) => setCustomId(e.target.value)} placeholder="model id" aria-label={`${info.label}: model id`} className="h-8 text-xs" autoFocus />
+              <Input
+                value={customId}
+                onChange={(e) => setCustomId(e.target.value)}
+                placeholder="model id"
+                aria-label={`${info.label}: model id`}
+                className="h-8 text-xs"
+                autoFocus
+              />
               <Button size="xs" type="submit" className="h-8">
                 Use
               </Button>
@@ -520,7 +544,9 @@ function RoleRow({ role, state, installation, cloud }: { role: Role; state: Prov
         </p>
       )}
       {role === 'embed' && !off && (
-        <p className="text-xs text-muted-foreground">Pages keep the model they were indexed with; changing it applies to pages you index next.</p>
+        <p className="text-xs text-muted-foreground">
+          Pages keep the model they were indexed with; changing it applies to pages you index next.
+        </p>
       )}
     </div>
   );
@@ -570,8 +596,23 @@ function LockSection({ state }: { state: ProviderState }) {
             void submit();
           }}
         >
-          <Input type="password" autoComplete="new-password" placeholder={`New password (${MIN_PASSWORD}+ characters)`} value={pw} onChange={(e) => setPw(e.target.value)} className="h-8 text-xs" autoFocus />
-          <Input type="password" autoComplete="new-password" placeholder="Repeat it" value={pw2} onChange={(e) => setPw2(e.target.value)} className="h-8 text-xs" />
+          <Input
+            type="password"
+            autoComplete="new-password"
+            placeholder={`New password (${MIN_PASSWORD}+ characters)`}
+            value={pw}
+            onChange={(e) => setPw(e.target.value)}
+            className="h-8 text-xs"
+            autoFocus
+          />
+          <Input
+            type="password"
+            autoComplete="new-password"
+            placeholder="Repeat it"
+            value={pw2}
+            onChange={(e) => setPw2(e.target.value)}
+            className="h-8 text-xs"
+          />
           {error && <p className="text-xs text-destructive">{error}</p>}
           <p className="text-xs text-muted-foreground">There's no way to recover it: if you forget it, you paste your keys again.</p>
           <div className="flex gap-2">
@@ -691,10 +732,19 @@ export function SettingsView(props: {
             <UnlockCard />
           ) : (
             <>
-              <Section title="Your keys" description="Use your own accounts. Each key is yours: it's used only for your questions and never shared.">
+              <Section
+                title="Your keys"
+                description="Use your own accounts. Each key is yours: it's used only for your questions and never shared."
+              >
                 <div className="flex flex-col gap-2">
                   {catalog.providers.map((p) => (
-                    <ProviderCard key={p.id} provider={p} state={state} open={open === p.id} onToggle={() => setOpen(open === p.id ? null : p.id)} />
+                    <ProviderCard
+                      key={p.id}
+                      provider={p}
+                      state={state}
+                      open={open === p.id}
+                      onToggle={() => setOpen(open === p.id ? null : p.id)}
+                    />
                   ))}
                 </div>
               </Section>
@@ -746,7 +796,15 @@ export function UnlockCard() {
               .finally(() => setBusy(false));
           }}
         >
-          <Input type="password" autoComplete="current-password" placeholder="Password" value={pw} onChange={(e) => setPw(e.target.value)} autoFocus aria-label="Password" />
+          <Input
+            type="password"
+            autoComplete="current-password"
+            placeholder="Password"
+            value={pw}
+            onChange={(e) => setPw(e.target.value)}
+            autoFocus
+            aria-label="Password"
+          />
           {error && <p className="text-xs text-destructive">{error}</p>}
           <Button type="submit" size="sm" disabled={!pw || busy}>
             {busy ? <Loader2 className="animate-spin" /> : <LockOpen />}
@@ -827,8 +885,8 @@ export function SetupCard(props: { state: ProviderState; onOpenSettings: () => v
             <KeyEntry provider={provider} autoFocus onSaved={() => undefined} />
             {!provider.roles.includes('embed') && (
               <p className="text-xs text-muted-foreground">
-                Tip: {provider.name} has no embeddings. For long pages, also add a Gemini, Jina or OpenAI key in Settings to search them
-                by meaning (keyword search works without one).
+                Tip: {provider.name} has no embeddings. For long pages, also add a Gemini, Jina or OpenAI key in Settings to search them by
+                meaning (keyword search works without one).
               </p>
             )}
           </>

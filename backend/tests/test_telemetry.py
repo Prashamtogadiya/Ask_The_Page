@@ -1,4 +1,4 @@
-"""Request ids, JSON logs, metrics, liveness and readiness (PROJECT_PLAN.md §25.1)."""
+"""Request ids, JSON logs, metrics, liveness and readiness."""
 
 import json
 import logging

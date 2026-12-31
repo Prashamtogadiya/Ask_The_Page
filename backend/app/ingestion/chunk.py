@@ -33,9 +33,9 @@ _INLINE_HTML = re.compile(
 
 
 def clean_markdown(md: str) -> str:
-    """Keep what a reader sees, drop what only a browser needs (PROJECT_PLAN.md §12.1).
+    """Keep what a reader sees, drop what only a browser needs.
     Link URLs, Wikipedia reference markers ([1]) and [edit] links add tokens and noise for both
-    keyword and vector search (verified week 3: the LLM article's intro ranked 49/165 for "what is llm").
+    keyword and vector search (measured: with them, an article's intro ranked 49/165 for "what is llm").
     Fenced code blocks are left exactly as they are: `handlers[key](event)` is code, not a link."""
     parts = re.split(r"(?ms)(^\s{0,3}```.*?^\s{0,3}```[ \t]*$)", md)
     if len(parts) > 1:
@@ -77,7 +77,7 @@ class _Piece:
 def chunk_markdown(
     markdown: str, *, chunk_size: int = 400, chunk_overlap: int = 50, min_tokens: int = 120
 ) -> list[Chunk]:
-    # LangChain's header splitter strips every line, code included: protect code indentation through it (§25.2)
+    # LangChain's header splitter strips every line, code included: protect code indentation through it
     sections = MarkdownHeaderTextSplitter(HEADERS, strip_headers=True).split_text(
         _protect_indent(clean_markdown(markdown))
     )
@@ -181,7 +181,7 @@ def _blocks(text: str) -> list[tuple[str, str, str]]:
 
 
 def split_blocks(text: str, splitter: RecursiveCharacterTextSplitter, chunk_size: int) -> list[str]:
-    """Split a section to ≤ chunk_size tokens without cutting code or tables in the wrong place (§25.2):
+    """Split a section to ≤ chunk_size tokens without cutting code or tables in the wrong place:
     prose as before; a code block whole when it fits, else along its syntax tree (cAST, by its language tag), each
     piece still a fenced block; a table whole when it fits, else by rows with its header row repeated."""
     out: list[str] = []

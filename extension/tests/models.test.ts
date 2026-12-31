@@ -3,7 +3,17 @@ import { alternativeTo, answerChoices, answerHeader, AUTO, BUILTIN, conversation
 import { type Catalog, type Keys, type Prefs, resolveModels } from '@/lib/providers';
 
 const p = (id: string, name: string, roles: string[], defaults: Record<string, string>) =>
-  ({ id, name, key_url: '', key_hint: '', roles, steps: [], free_tier: '', notes: [], defaults }) as unknown as Catalog['providers'][number];
+  ({
+    id,
+    name,
+    key_url: '',
+    key_hint: '',
+    roles,
+    steps: [],
+    free_tier: '',
+    notes: [],
+    defaults,
+  }) as unknown as Catalog['providers'][number];
 
 const CATALOG: Catalog = {
   providers: [
@@ -13,7 +23,15 @@ const CATALOG: Catalog = {
     p('jina', 'Jina AI', ['embed', 'rerank'], { rerank: 'jina-reranker-v3.5' }),
   ],
   roles: {} as Catalog['roles'],
-  role_preference: { answer: ['groq', 'gemini', 'openrouter'], helper: ['groq'], vision: ['groq'], fallback: ['gemini'], embed: ['gemini'], rerank: ['jina'], web: [] },
+  role_preference: {
+    answer: ['groq', 'gemini', 'openrouter'],
+    helper: ['groq'],
+    vision: ['groq'],
+    fallback: ['gemini'],
+    embed: ['gemini'],
+    rerank: ['jina'],
+    web: [],
+  },
   embed_models: {},
 };
 const PREFS: Prefs = { models: {}, off: [], checks: {} };
@@ -35,7 +53,14 @@ describe('which models the chat box offers', () => {
     const prefs: Prefs = {
       ...PREFS,
       models: { answer: 'gemini:gemini-3.8-flash' },
-      checks: { groq: { status: 'valid', message: '', at: 0, models: [{ id: 'openai/gpt-oss-120b' }, { id: 'llama-4-scout' }, { id: 'whisper-large', embed: true }] } },
+      checks: {
+        groq: {
+          status: 'valid',
+          message: '',
+          at: 0,
+          models: [{ id: 'openai/gpt-oss-120b' }, { id: 'llama-4-scout' }, { id: 'whisper-large', embed: true }],
+        },
+      },
     };
     const c = choices({ groq: 'k1', gemini: 'k2' }, prefs);
     expect(c.groups.map((g) => g.provider.id)).toEqual(['groq', 'gemini']);
@@ -61,7 +86,17 @@ describe('which models the chat box offers', () => {
   });
 
   it('free models are marked (OpenRouter’s :free ones, as the key check reports them)', () => {
-    const prefs: Prefs = { ...PREFS, checks: { openrouter: { status: 'valid', message: '', at: 0, models: [{ id: 'deepseek/deepseek-v4:free', free: true }, { id: 'anthropic/claude-x' }] } } };
+    const prefs: Prefs = {
+      ...PREFS,
+      checks: {
+        openrouter: {
+          status: 'valid',
+          message: '',
+          at: 0,
+          models: [{ id: 'deepseek/deepseek-v4:free', free: true }, { id: 'anthropic/claude-x' }],
+        },
+      },
+    };
     const opts = choices({ openrouter: 'k' }, prefs).groups[0]!.options;
     expect(opts.find((o) => o.model === 'deepseek/deepseek-v4:free')?.free).toBe(true);
     expect(opts.find((o) => o.model === 'anthropic/claude-x')?.free).toBe(false);
@@ -80,7 +115,10 @@ describe('the model a conversation answers with', () => {
   });
 
   it('a model id typed in Settings, not in the list, still works while its provider has a key', () => {
-    expect(conversationModel(c, 'groq:some-new-model')).toMatchObject({ option: { model: 'some-new-model', provider: 'groq' }, unavailable: null });
+    expect(conversationModel(c, 'groq:some-new-model')).toMatchObject({
+      option: { model: 'some-new-model', provider: 'groq' },
+      unavailable: null,
+    });
   });
 
   it('a pick whose key was removed (or locked away): the default answers, and it says which pick it replaced', () => {
@@ -118,7 +156,9 @@ describe('what to offer when the model failed', () => {
   it('the default failed on Gemini: Groq’s recommended model', () => {
     const prefs: Prefs = { ...PREFS, models: { answer: 'gemini:gemini-3.8-flash' } };
     const c = choices({ groq: 'k1', gemini: 'k2' }, prefs);
-    expect(alternativeTo(c, { value: 'gemini:gemini-3.8-flash', providers: ['gemini'], sameProviderOk: false })?.value).toBe('groq:openai/gpt-oss-120b');
+    expect(alternativeTo(c, { value: 'gemini:gemini-3.8-flash', providers: ['gemini'], sameProviderOk: false })?.value).toBe(
+      'groq:openai/gpt-oss-120b',
+    );
   });
 
   it('the built-in model counts as its provider: Groq’s limit rules out the backend’s Groq model too', () => {
@@ -137,11 +177,15 @@ describe('what to offer when the model failed', () => {
     const prefs: Prefs = { ...PREFS, models: { answer: 'groq:old-model' } };
     const c = choices({ groq: 'k1' }, prefs);
     expect(alternativeTo(c, { value: 'groq:old-model', providers: ['groq'], sameProviderOk: false })).toBeNull();
-    expect(alternativeTo(c, { value: 'groq:old-model', providers: ['groq'], sameProviderOk: true })?.value).toBe('groq:openai/gpt-oss-120b');
+    expect(alternativeTo(c, { value: 'groq:old-model', providers: ['groq'], sameProviderOk: true })?.value).toBe(
+      'groq:openai/gpt-oss-120b',
+    );
   });
 
   it('nothing at all can answer: nothing to offer', () => {
-    expect(alternativeTo(choices({}, PREFS, { ...OWN, available: false }), { value: null, providers: ['groq'], sameProviderOk: false })).toBeNull();
+    expect(
+      alternativeTo(choices({}, PREFS, { ...OWN, available: false }), { value: null, providers: ['groq'], sameProviderOk: false }),
+    ).toBeNull();
   });
 });
 

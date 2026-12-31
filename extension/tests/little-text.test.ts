@@ -15,7 +15,9 @@ describe('a page that could hardly be read', () => {
     // example.com, which people try first
     const short = 'This domain is for use in documentation examples without needing permission. Avoid use in operations.';
     expect(littleText({ markdown: short, layout })).toBeNull();
-    expect(littleText({ markdown: '東京の天気は晴れ、最高気温は十二度です。夜は冷え込むでしょう。明日は雨の予報です。', layout })).toBeNull();
+    expect(
+      littleText({ markdown: '東京の天気は晴れ、最高気温は十二度です。夜は冷え込むでしょう。明日は雨の予報です。', layout }),
+    ).toBeNull();
   });
 
   it('a list of links can be the page itself', () => {

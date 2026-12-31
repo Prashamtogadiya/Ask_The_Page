@@ -2,7 +2,7 @@
 
 A reranker reads the question and each candidate chunk TOGETHER, so it judges relevance better than
 comparing two separately computed vectors — at the cost of one API call per question.
-Verified in week 0: POST https://api.jina.ai/v1/rerank → results[{index, relevance_score}].
+API: POST https://api.jina.ai/v1/rerank → results[{index, relevance_score}].
 """
 
 import dataclasses

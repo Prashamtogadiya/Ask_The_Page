@@ -1,4 +1,4 @@
-"""Durable background jobs (PROJECT_PLAN.md §25.1): work that outlives a request, such as indexing a repository.
+"""Durable background jobs: work that outlives a request, such as indexing a repository.
 
 - **Durable**: a job is a row in Postgres (`jobs`). Workers claim one with `FOR UPDATE SKIP LOCKED` (two workers
   never take the same job), hold a lease renewed by a heartbeat, and a job whose lease ran out (its worker crashed)
@@ -26,7 +26,7 @@ from app.cache import TTLCache
 from app.credentials import Credentials, as_free_tier, current, installation_keys_allowed, use
 from app.principal import current_owner, use_owner
 from app.resilience import backoff
-from app.telemetry import JOB_DURATION, JOBS, JOBS_QUEUED
+from app.telemetry import JOB_DURATION, JOBS
 
 log = logging.getLogger("askthepage.jobs")
 
@@ -92,7 +92,6 @@ class JobStore(Protocol):
     async def release(self, job_id: str, worker: str, status: str = "queued") -> None: ...
     async def request_cancel(self, job_id: str, owner: str) -> Job | None: ...
     async def requeue_waiting(self, job_id: str, owner: str) -> bool: ...
-    async def queued_count(self) -> int: ...
 
 
 # ---------------------------------------------------------------- Postgres
@@ -281,13 +280,6 @@ class PgJobStore:
             ).fetchone()
         return row is not None
 
-    async def queued_count(self):
-        from app.db import get_pool
-
-        async with get_pool().connection() as conn:
-            row = await (await conn.execute("SELECT count(*) AS n FROM jobs WHERE status = 'queued'")).fetchone()
-        return row["n"]
-
 
 # ---------------------------------------------------------------- in memory (tests, offline tools)
 class MemoryJobStore:
@@ -365,9 +357,6 @@ class MemoryJobStore:
             return False
         j.status, self.meta[job_id]["run_after"] = "queued", 0.0
         return True
-
-    async def queued_count(self):
-        return sum(j.status == "queued" for j in self.jobs.values())
 
 
 _store: JobStore | None = None
@@ -553,10 +542,3 @@ class Worker:
                 ctx.stop_reason = "user" if cancel else "lost"
                 task.cancel()
                 return
-
-
-async def queue_depth_gauge(store: JobStore) -> None:
-    try:
-        JOBS_QUEUED.set(await store.queued_count())
-    except Exception:  # metrics never break anything
-        pass

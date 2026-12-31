@@ -1,10 +1,36 @@
 // The living background: reading state, app signals, jellies, ripples, the sharks.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type Actor, CALM_ALPHA, READING, EVENT_LIFE, featherRect, paint, type Scene, seeded, settled, step, UNDER_TEXT, type World } from '@/lib/scenes/engine';
+import {
+  type Actor,
+  CALM_ALPHA,
+  READING,
+  EVENT_LIFE,
+  featherRect,
+  paint,
+  type Scene,
+  seeded,
+  settled,
+  step,
+  UNDER_TEXT,
+  type World,
+} from '@/lib/scenes/engine';
 import { ALARM_TIME, Jelly, type JellyKind, stroke } from '@/lib/scenes/jellies';
 import { jellyfish } from '@/lib/scenes/mosaic';
 import { Ocean, oceanScene, QUIET_DEPTH, Quieted, quietness, sharkCast } from '@/lib/scenes/ocean';
-import { bladeGlyph, bodyPoint, Bubbles, caustic, FarShark, gridOf, Riders, Seabed, smooth, Visitor, Visitors, VWakes } from '@/lib/scenes/ocean/extras';
+import {
+  bladeGlyph,
+  bodyPoint,
+  Bubbles,
+  caustic,
+  FarShark,
+  gridOf,
+  Riders,
+  Seabed,
+  smooth,
+  Visitor,
+  Visitors,
+  VWakes,
+} from '@/lib/scenes/ocean/extras';
 import { SHARK_NODES } from '@/lib/scenes/ocean/world';
 import { sharkHalfWidth } from '@/lib/scenes/ocean/renderer';
 import { freeBand, pushOut } from '@/lib/scenes/ocean/world';
@@ -13,7 +39,19 @@ import { messageArea, onSceneEvent, originOf, sceneEvent } from '@/lib/scenes/si
 import { freeGoal } from '@/lib/scenes/tiles';
 import { animationEnabled, readingLevel, setAnimationEnabled, setReadingLevel } from '@/lib/theme';
 
-const world = (o: Partial<World> = {}): World => ({ w: 400, h: 760, t: 0, rand: seeded(3), dpr: 1, calm: 0, mood: 0, events: [], pointer: null, text: null, ...o });
+const world = (o: Partial<World> = {}): World => ({
+  w: 400,
+  h: 760,
+  t: 0,
+  rand: seeded(3),
+  dpr: 1,
+  calm: 0,
+  mood: 0,
+  events: [],
+  pointer: null,
+  text: null,
+  ...o,
+});
 
 /** A 2D context that only records: fillStyle values and the calls made. */
 function recorder() {
@@ -62,7 +100,7 @@ describe('engine: reading state and signals', () => {
     expect(w.mood).toBeCloseTo(0.55);
   });
 
-  it('while reading, the messages\' block is cut out of the scene (to be frosted), not elsewhere', () => {
+  it("while reading, the messages' block is cut out of the scene (to be frosted), not elsewhere", () => {
     expect(UNDER_TEXT).toBeLessThan(CALM_ALPHA);
     const scene: Scene = { alpha: 1, backdrop() {}, populate: () => [] };
     const actor: Actor = { update() {}, draw: (c) => c.fillRect(0, 0, 10, 10) };
@@ -118,7 +156,8 @@ describe('where the messages are', () => {
   afterEach(() => {
     document.body.innerHTML = '';
   });
-  const rect = (left: number, top: number, w: number, h: number) => () => ({ left, top, right: left + w, bottom: top + h, width: w, height: h }) as DOMRect;
+  const rect = (left: number, top: number, w: number, h: number) => () =>
+    ({ left, top, right: left + w, bottom: top + h, width: w, height: h }) as DOMRect;
   const build = (items: [number, number][]) => {
     document.body.innerHTML = '<div data-slot="message-scroller-viewport"><div data-slot="message-scroller-content"></div></div>';
     const v = document.querySelector('[data-slot=message-scroller-viewport]') as HTMLElement;
@@ -202,7 +241,12 @@ describe('animals keep out of the text while you read', () => {
     for (let f = 0; f < 30 * 90; f++) {
       w.t += 1 / 30;
       for (const j of jellies) j.update(1 / 30, w);
-      if (f > 30 * 30) for (const j of jellies) (n++, j.head.y > 380 && below++);
+      if (f > 30 * 30) {
+        for (const j of jellies) {
+          n++;
+          if (j.head.y > 380) below++;
+        }
+      }
     }
     expect(below / n).toBeGreaterThan(0.75);
   }, 60_000); // a simulated minute or more
@@ -511,7 +555,13 @@ describe('the sharks (ascii-sharks, in our engine)', () => {
     big!.heading = 0;
     small!.heading = Math.PI / 2;
     o.renderer.prepare(o.world, 1 / 60);
-    const r = o.renderer as unknown as { sharkKind: Uint8Array; sharkFlag: Uint8Array; cellWidth: number; cellHeight: number; cols: number };
+    const r = o.renderer as unknown as {
+      sharkKind: Uint8Array;
+      sharkFlag: Uint8Array;
+      cellWidth: number;
+      cellHeight: number;
+      cols: number;
+    };
     const at = (x: number, y: number) => Math.floor(y / r.cellHeight) * r.cols + Math.floor(x / r.cellWidth);
     const kinds = ['classic', 'hammerhead', 'tiger', 'zebra', 'greathammer', 'mako', 'thresher', 'nurse', 'whale']; // their SHAPES order
     expect(r.sharkFlag[at(200, 400)]).toBeGreaterThan(0);
@@ -861,7 +911,11 @@ describe('the sharks while you read: quiet shadows, not a faded copy', () => {
     getContext() {
       return new Proxy({} as Record<string, unknown>, {
         get: (_t, k) =>
-          k === 'canvas' ? this : k === 'createImageData' ? (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }) : () => {},
+          k === 'canvas'
+            ? this
+            : k === 'createImageData'
+              ? (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h })
+              : () => {},
         set: () => true,
       });
     }
@@ -1030,7 +1084,8 @@ describe('the fade follows the lines of text', () => {
       expect(r.y + r.h).toBeLessThanOrEqual(255);
     }
     // thousands of separate little boxes, all on screen (scattered, so none merge)
-    linesFor = () => Array.from({ length: 2000 }, (_, i) => box(16 + ((i * 37) % 340), 160 + ((i * 7) % 90), 8, 6)) as unknown as DOMRectList;
+    linesFor = () =>
+      Array.from({ length: 2000 }, (_, i) => box(16 + ((i * 37) % 340), 160 + ((i * 7) % 90), 8, 6)) as unknown as DOMRectList;
     expect(textLayout()!.lines).toBeNull();
   });
 
@@ -1117,7 +1172,10 @@ describe('the fade follows the lines of text', () => {
       getContext() {
         const state: Record<string, unknown> = { globalAlpha: 1 };
         return new Proxy(state, {
-          get: (_t, k) => (k === 'drawImage' ? (image: unknown) => drawn.push({ image, alpha: state.globalAlpha as number }) : (state[k as string] ?? (() => {}))),
+          get: (_t, k) =>
+            k === 'drawImage'
+              ? (image: unknown) => drawn.push({ image, alpha: state.globalAlpha as number })
+              : (state[k as string] ?? (() => {})),
           set: (_t, k, v) => ((state[k as string] = v), true),
         });
       }
@@ -1153,7 +1211,8 @@ describe('the fade follows the lines of text', () => {
       }
       getContext() {
         return new Proxy({} as Record<string, unknown>, {
-          get: (_t, k) => (k === 'canvas' ? this : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {}),
+          get: (_t, k) =>
+            k === 'canvas' ? this : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {},
           set: () => true,
         });
       }
@@ -1167,7 +1226,7 @@ describe('the fade follows the lines of text', () => {
       const lines = [{ x: 20, y: 120, w: 200, h: 20 }];
       paint(main.ctx, layer.ctx, scene, world({ calm: 1, reading, text: { x: 16, y: 110, w: 368, h: 200 }, lines }), [actor]);
       const blit = main.calls.find((c) => c.op === 'drawImage')!.alpha;
-      const [frost = NaN, cut = NaN] = layer.calls.filter((c) => c.op === "drawImage").map((c) => c.alpha); // frost, then the line cut
+      const [frost = NaN, cut = NaN] = layer.calls.filter((c) => c.op === 'drawImage').map((c) => c.alpha); // frost, then the line cut
       return { outside: blit, block: blit * frost, under: blit * frost * (1 - cut) };
     };
     const s = strength('subtle');

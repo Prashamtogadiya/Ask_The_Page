@@ -1,4 +1,4 @@
-"""Week 7: questions with attached images (the `visual` route): routing, the images in the prompt, the smaller
+"""Questions with attached images (the `visual` route): routing, the images in the prompt, the smaller
 text budget, input checks, and that images are never stored (not in memory, not in the cache, not in traces)."""
 
 import base64

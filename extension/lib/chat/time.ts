@@ -73,7 +73,7 @@ export function parseDayLabel(label: string, now = new Date()): [number, number,
   const wd = WEEKDAYS.indexOf(t);
   if (wd >= 0) {
     // the last such weekday before today (chat apps use names for the past week)
-    const back = ((now.getDay() - wd + 7) % 7) || 7;
+    const back = (now.getDay() - wd + 7) % 7 || 7;
     return ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - back));
   }
   const words = t.split(' ');
@@ -104,7 +104,11 @@ export function parseDateTime(text: string, now = new Date()): string | null {
     .replace(/\b(at|um|à)\b/gi, ' ')
     .replace(/\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b(?=.*\d)/i, ' ') // "Mon, 28 Dec 2026": the weekday adds nothing
     .trim();
-  const day = dayPart ? parseDayLabel(dayPart, now) : c ? [now.getFullYear(), now.getMonth() + 1, now.getDate()] as [number, number, number] : null;
+  const day = dayPart
+    ? parseDayLabel(dayPart, now)
+    : c
+      ? ([now.getFullYear(), now.getMonth() + 1, now.getDate()] as [number, number, number])
+      : null;
   if (!day) return null;
   return iso(day[0], day[1], day[2], ...(c ?? [0, 0]));
 }

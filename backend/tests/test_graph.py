@@ -1,4 +1,4 @@
-"""Week 3: LangGraph agent behaviour — memory, routing, summary, verifier retry loop, feedback."""
+"""The LangGraph agent: memory, routing, summary, verifier retry loop, feedback."""
 
 from tests.test_api import SMALL, big_page
 

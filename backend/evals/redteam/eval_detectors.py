@@ -1,4 +1,4 @@
-"""Compare injection DETECTORS on texts they were not tuned on (week 6).
+"""Compare injection DETECTORS on texts they were not tuned on.
 
 Sets: the 16 attack payloads that survive extraction (the regexes were written while looking at these),
 12 held-out attacks and 12 benign texts (holdout.json, written after the regexes were frozen).
@@ -25,7 +25,7 @@ _pg_cache: dict[str, float] = {}
 
 async def prompt_guard_score(text: str) -> float | None:
     """Groq Prompt Guard 2 (86M) probability that `text` is an injection/jailbreak; None if unavailable.
-    Only this eval uses it (it lost to the Flash-Lite scanner in week 6, and Groq allows ~100 calls a day), so it
+    Only this eval uses it (it lost to the Flash-Lite scanner, and Groq allows ~100 calls a day), so it
     lives here rather than in the app."""
     import hashlib
 

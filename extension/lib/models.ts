@@ -1,4 +1,4 @@
-// The model picker in the chat box (PROJECT_PLAN.md §24): which models can answer, and which one this conversation
+// The model picker in the chat box: which models can answer, and which one this conversation
 // uses. Pure functions (unit tested); the picker UI is entrypoints/sidepanel/model-picker.tsx.
 //
 // A conversation's pick lasts for that conversation only; a new one starts with the default from Settings

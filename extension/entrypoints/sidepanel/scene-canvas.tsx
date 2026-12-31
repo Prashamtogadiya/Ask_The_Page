@@ -194,6 +194,7 @@ function WorkerScene({ theme, calm = false, activity = 'idle', textArea, onFail 
       ro.disconnect();
       dprQuery.removeEventListener('change', onDpr);
       document.removeEventListener('visibilitychange', onVisible);
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- a Map, the same one for as long as the canvas lives
       for (const resolve of waiting.current.values()) resolve();
       waiting.current.clear();
       worker.current = null;

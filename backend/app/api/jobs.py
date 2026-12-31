@@ -1,4 +1,4 @@
-"""Background jobs for the panel (PROJECT_PLAN.md §25.1): status and progress, cancel. Always the caller's own.
+"""Background jobs for the panel: status and progress, cancel. Always the caller's own.
 
 GET  /v1/jobs?kind=…          recent jobs
 GET  /v1/jobs/{id}            status, progress, result; sent with the user's keys, it also re-arms a job that waited

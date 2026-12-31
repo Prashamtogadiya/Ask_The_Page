@@ -265,7 +265,7 @@ const SPECIES: Record<JellyPalette, Record<JellyKind, Species>> = {
   },
 };
 
-export const ALARM_COLOR: RGB = [110, 210, 255];
+const ALARM_COLOR: RGB = [110, 210, 255];
 export const ALARM_TIME = 1.8; // seconds the ring runs
 const ALARM_COOLDOWN = 5; // a jelly won't flash again for this long (no strobing)
 const STROKE = 0.3; // the power stroke: this share of each pulse
@@ -494,7 +494,11 @@ export class Jelly implements Actor {
       const bell = density >= 0.45;
       const r = hash2(c.gx, c.gy);
       ctx.fillStyle = rgba(this.spec.glow, bell ? 0.85 : 0.5);
-      ctx.fillText(bell ? (r < 0.4 ? ':' : r < 0.75 ? '*' : '+') : r < 0.5 ? '.' : "'", grid.ox + c.gx * dc + Math.floor(dc / 2), grid.oy + c.gy * dc + Math.floor(dc / 2) + 1);
+      ctx.fillText(
+        bell ? (r < 0.4 ? ':' : r < 0.75 ? '*' : '+') : r < 0.5 ? '.' : "'",
+        grid.ox + c.gx * dc + Math.floor(dc / 2),
+        grid.oy + c.gy * dc + Math.floor(dc / 2) + 1,
+      );
     }
     ctx.restore();
   }
@@ -541,7 +545,12 @@ export class Jelly implements Actor {
 
   /** Tentacles and arms, as lines: a light sample every 2 px (so every tile a line crosses is touched, and a character
    *  there stays put rather than blinking as the line sways between sparse points). */
-  private appendages(add: (lx: number, ly: number, shade: number, tone: number, weight: number) => void, R: number, H: number, lagged: number) {
+  private appendages(
+    add: (lx: number, ly: number, shade: number, tone: number, weight: number) => void,
+    R: number,
+    H: number,
+    lagged: number,
+  ) {
     const s = this.size;
     const p = this.phase;
     const line = (0.4 * 2) / (CELL * 1.1); // weight per sample: light, so crossing lines stay line characters
@@ -665,4 +674,3 @@ export class Jelly implements Actor {
     ctx.restore();
   }
 }
-

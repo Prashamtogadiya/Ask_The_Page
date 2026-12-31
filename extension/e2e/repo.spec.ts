@@ -1,4 +1,4 @@
-// Ask about a repository's code, end to end (PROJECT_PLAN.md §25.2): on a GitLab-style repository page (the e2e
+// Ask about a repository's code, end to end: on a GitLab-style repository page (the e2e
 // build treats its local test site as a forge), index the code with the browser's own download, follow the job,
 // ask, and open a citation at the file's lines. Backend: backend/scripts/e2e_server.py (jobs in memory).
 import { type BrowserContext, chromium, expect, test, type Worker } from '@playwright/test';
@@ -64,10 +64,13 @@ test('index a repository and ask about its code, with citations that open the fi
   // a code citation opens the file at that commit, at its lines (links are https, as on any real forge: the test
   // answers for the local test site)
   // (the tab is created by the extension itself: ask Chrome for its address rather than watch its traffic)
-  await panel.getByRole('button', { name: /^Source .*show on page$/ }).first().click();
+  await panel
+    .getByRole('button', { name: /^Source .*show on page$/ })
+    .first()
+    .click();
   const fileTab = async () =>
-    (await worker.evaluate(async () => (await chrome.tabs.query({})).map((x) => x.pendingUrl || x.url || ''))).find(
-      (u) => u.includes('/-/blob/'),
+    (await worker.evaluate(async () => (await chrome.tabs.query({})).map((x) => x.pendingUrl || x.url || ''))).find((u) =>
+      u.includes('/-/blob/'),
     );
   let found: string | undefined;
   await expect.poll(async () => (found = await fileTab()), { timeout: 10_000 }).toBeTruthy();

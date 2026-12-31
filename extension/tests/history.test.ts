@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
-import type { Msg } from '@/entrypoints/sidepanel/components';
+import type { Msg } from '@/lib/message';
 import { signOut } from '@/lib/connection';
 import { loadConversation, MAX_CONVERSATIONS, pruneConversations, removeConversation, saveConversation } from '@/lib/history';
 

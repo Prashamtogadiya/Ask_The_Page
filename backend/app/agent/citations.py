@@ -6,14 +6,14 @@ can find it in the page's DOM.
 """
 
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 
 from app.repository import ChunkRecord
 
 # Accepts [c3], [c3, c5], [c3][c5], gpt-oss's native 【c3】 / 【c3†L1-L4】, full-width ［c3］ and
 # markdown-escaped \[c3\]. Invisible characters (zero-width spaces etc.) are removed first: the model
-# really emitted "[\u200bc54]" (verified week 2).
-# Case-insensitive: the model also wrote [C5] (week 5 eval).
+# really emitted "[\u200bc54]".
+# Case-insensitive: the model also wrote [C5].
 CITE_RE = re.compile(r"\\?[\[【［]\s*c\d+(?:†[^\]】］]*)?(?:\s*[,;]\s*c\d+(?:†[^\]】］]*)?)*\s*\\?[\]】］]", re.I)
 _INVISIBLE = re.compile(r"[\u200b-\u200f\u2060\ufeff\u00ad]")
 
@@ -140,7 +140,3 @@ def extract_web_citations(answer: str, results: list[dict]) -> tuple[list[dict],
         for n, claim in claims.items()
     ]
     return cites, invalid
-
-
-def as_dicts(cites: list[Citation]) -> list[dict]:
-    return [asdict(c) for c in cites]

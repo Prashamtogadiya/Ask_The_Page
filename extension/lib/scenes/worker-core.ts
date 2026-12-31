@@ -6,7 +6,16 @@ import { SCENES } from './registry';
 
 export type ToWorker =
   | { type: 'init'; canvas: OffscreenCanvas; w: number; h: number; dpr: number; visible: boolean }
-  | { type: 'scene'; id: number; theme: string | null; animate: boolean; calm: boolean; activity: Activity; text: TextLayout | null; reading: ReadingLevel }
+  | {
+      type: 'scene';
+      id: number;
+      theme: string | null;
+      animate: boolean;
+      calm: boolean;
+      activity: Activity;
+      text: TextLayout | null;
+      reading: ReadingLevel;
+    }
   | { type: 'resize'; w: number; h: number; dpr: number }
   | { type: 'visible'; visible: boolean }
   | { type: 'calm'; calm: boolean }
@@ -67,7 +76,12 @@ export function sceneWorker(post: (m: FromWorker) => void, scope: Scope, now: ()
             post({ type: 'drawn', id: m.id });
             return;
           }
-          current = loop(canvas, make(), { animate: m.animate, calm: m.calm, text: m.text, reading: m.reading, onFirstFrame: () => post({ type: 'drawn', id: m.id }) }, host);
+          current = loop(
+            canvas,
+            make(),
+            { animate: m.animate, calm: m.calm, text: m.text, reading: m.reading, onFirstFrame: () => post({ type: 'drawn', id: m.id }) },
+            host,
+          );
           current.setActivity(m.activity);
           return;
         }

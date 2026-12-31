@@ -1,4 +1,4 @@
-"""Week 0 smoke test: one small call to every external service + Postgres.
+"""Smoke test: one small call to every external service + Postgres.
 
 Run from backend/:   uv run python scripts/smoke_test.py
 Uses about 6 Groq requests (of ~100/day per model), 3 Gemini requests, 1 Jina request,
@@ -18,7 +18,7 @@ from pathlib import Path
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from app.config import get_settings  # noqa: E402
+from app.config import get_settings
 
 sys.stdout.reconfigure(encoding="utf-8")  # emoji-safe output on Windows
 S = get_settings()
@@ -78,7 +78,7 @@ async def check_groq_stream_and_limits() -> str:
 
 
 async def check_groq_langchain_tools_stream() -> str:
-    """Plan §22.2 #2: does Groq support streaming + tool calls together (via LangChain)?"""
+    """Streaming and tool calls together (via LangChain)."""
     if not CONF["groq"]:
         raise Skip("GROQ_API_KEY not set")
     from langchain_core.tools import tool
@@ -100,7 +100,7 @@ async def check_groq_langchain_tools_stream() -> str:
 
 
 async def check_prompt_guard() -> str:
-    """Learn Prompt Guard's output format on Groq (plan §22.2 #5)."""
+    """Prompt Guard on one attack and one harmless sentence (used by the detector eval only)."""
     if not CONF["groq"]:
         raise Skip("GROQ_API_KEY not set")
     headers = {"Authorization": f"Bearer {key(S.groq_api_key)}"}
@@ -185,7 +185,7 @@ async def check_jina_rerank() -> str:
 
 async def check_tavily() -> str:
     if not CONF["tavily"]:
-        raise Skip("TAVILY_API_KEY not set (needed from week 5)")
+        raise Skip("TAVILY_API_KEY not set (needed for web search)")
     async with httpx.AsyncClient(timeout=30) as c:
         r = await c.post(
             "https://api.tavily.com/search",
@@ -199,7 +199,7 @@ async def check_tavily() -> str:
 
 async def check_langfuse() -> str:
     if not CONF["langfuse"]:
-        raise Skip("LANGFUSE keys not set (needed from week 3)")
+        raise Skip("LANGFUSE keys not set (needed for tracing)")
     async with httpx.AsyncClient(timeout=30) as c:
         r = await c.get(
             f"{S.langfuse_base_url.rstrip('/')}/api/public/projects",
@@ -230,7 +230,9 @@ async def check_postgres() -> str:
             )
         ).fetchone()
     if row is None:
-        raise RuntimeError(f"PostgreSQL {ver} OK, but pgvector is NOT installed on the server (build it, §18.1)")
+        raise RuntimeError(
+            f"PostgreSQL {ver} OK, but pgvector is missing: https://github.com/pgvector/pgvector#installation"
+        )
     if row[1] is None:
         raise RuntimeError(f"PostgreSQL {ver} + pgvector {row[0]} available but not enabled → run scripts/db_setup.py")
     return f"PostgreSQL {ver}, pgvector {row[1]} enabled"

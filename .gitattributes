@@ -1,0 +1,5 @@
+# the same line endings on every computer (the Docker image runs these files on Linux)
+* text=auto eol=lf
+*.png binary
+*.pdf binary
+*.gz binary

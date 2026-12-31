@@ -1,4 +1,4 @@
-"""What the panel offers: providers, where to get a key, default models per role (PROJECT_PLAN.md §24.3, §24.9).
+"""What the panel offers: providers, where to get a key, default models per role.
 
 Model lists change month to month, so these are only *defaults and suggestions*: after a key passes its check,
 the panel lists the models that key can really use (GET /v1/keys/check). Facts from each provider's official docs,

@@ -1,4 +1,4 @@
-"""The knowledge graph of chat threads (PROJECT_PLAN.md §24.7, C4)."""
+"""The knowledge graph of chat threads."""
 
 import logging
 

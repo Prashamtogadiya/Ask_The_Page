@@ -1,4 +1,4 @@
-"""Bring-your-own-keys (PROJECT_PLAN.md §24.2): the user's keys and model choices arrive in headers, are used for
+"""Bring-your-own-keys: the user's keys and model choices arrive in headers, are used for
 that request only, and never end up stored or logged. Provider errors are read the same way for every provider."""
 
 import asyncio

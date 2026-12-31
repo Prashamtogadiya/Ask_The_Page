@@ -8,7 +8,7 @@ const index = (chunks_to_embed: number, planned_model: string | null, reindex = 
 });
 
 describe('the reply to a question sent before the page is ready', () => {
-  it("names the buttons that are there for this page", () => {
+  it('names the buttons that are there for this page', () => {
     expect(heldReply(index(0, null))).toContain('**Use this page**');
     const long = heldReply(index(40, 'gemini-embedding'));
     expect(long).toContain('**Index with embeddings**');

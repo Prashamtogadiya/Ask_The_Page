@@ -1,4 +1,4 @@
-// Your own AI provider keys, end to end (PROJECT_PLAN.md §24.4): first-run setup when the backend has no answer key
+// Your own AI provider keys, end to end: first-run setup when the backend has no answer key
 // of its own, the key check (a rejected key, then a working one), a question answered with the user's own key, and
 // the password lock across a "browser restart". The backend fakes the providers (backend/scripts/e2e_server.py).
 import { type BrowserContext, chromium, expect, type Page, test, type Worker } from '@playwright/test';
@@ -26,7 +26,11 @@ let profile: string;
 let PAGE: string;
 
 const setInstallationAnswer = (answer: boolean) =>
-  fetch(`${BACKEND}/e2e/installation`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer }) });
+  fetch(`${BACKEND}/e2e/installation`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ answer }),
+  });
 
 test.beforeEach(async () => {
   PAGE = `${SITE}?run=${crypto.randomUUID()}`;
@@ -39,7 +43,11 @@ test.beforeEach(async () => {
 });
 
 const setLimited = (provider: string, on: boolean) =>
-  fetch(`${BACKEND}/e2e/limit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider, on }) });
+  fetch(`${BACKEND}/e2e/limit`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ provider, on }),
+  });
 
 test.afterEach(async () => {
   await setLimited('groq', false);
@@ -165,7 +173,9 @@ test('Settings is a proper dialog: nothing behind it is reachable, Escape closes
   // the chat behind is hidden: Tab never leaves Settings, and nothing of the chat is in the accessibility tree
   for (let i = 0; i < 25; i++) {
     await panel.keyboard.press('Tab');
-    expect(await panel.evaluate(() => Boolean(document.activeElement?.closest('[data-settings]')) || document.activeElement === document.body)).toBe(true);
+    expect(
+      await panel.evaluate(() => Boolean(document.activeElement?.closest('[data-settings]')) || document.activeElement === document.body),
+    ).toBe(true);
   }
   await expect(panel.getByLabel('Ask a question')).toBeHidden();
   // a switch says what "off" means
@@ -223,7 +233,12 @@ test('try with another model: the same question again, and that model answers th
   const panel = await openPanel();
   // keys for Groq and Gemini, as saved by Settings (checked, with their model lists)
   await worker.evaluate(async (good) => {
-    const check = { status: 'valid', message: 'Key works.', at: Date.now(), models: [{ id: 'e2e-model-a', free: true }, { id: 'e2e-model-b' }] };
+    const check = {
+      status: 'valid',
+      message: 'Key works.',
+      at: Date.now(),
+      models: [{ id: 'e2e-model-a', free: true }, { id: 'e2e-model-b' }],
+    };
     await chrome.storage.local.set({
       providerKeys: { mode: 'plain', keys: { groq: good, gemini: good } },
       providerPrefs: { models: {}, off: [], checks: { groq: check, gemini: check } },

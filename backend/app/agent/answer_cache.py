@@ -1,4 +1,4 @@
-"""Answer cache (week 7): first questions on an unchanged page are answered without a model call.
+"""Answer cache: first questions on an unchanged page are answered without a model call.
 
 Only answers that are safe to replay are stored: first question of a conversation (follow-ups depend on
 history), page Q&A or summary, verified as supported (or a whole-page answer, which isn't verified), no

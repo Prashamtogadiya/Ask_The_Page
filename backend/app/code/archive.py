@@ -1,4 +1,4 @@
-"""Reading a repository archive safely (PROJECT_PLAN.md §25.2).
+"""Reading a repository archive safely.
 
 The extension downloads the archive with the browser's own access (GitHub `…/archive/<ref>.tar.gz`, GitLab
 `…/-/archive/<ref>/…tar.gz`, or a .zip) and uploads it here. An archive is untrusted input:

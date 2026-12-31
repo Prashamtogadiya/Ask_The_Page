@@ -1,4 +1,4 @@
-"""Providers, keys and models for the panel's settings (PROJECT_PLAN.md §24.2–24.4).
+"""Providers, keys and models for the panel's settings.
 
 GET  /v1/catalog      providers, where to get keys, roles, default models
 POST /v1/keys/check   is the key in X-Provider-Key-<provider> valid? → status + the models it can use
@@ -62,7 +62,6 @@ async def get_catalog() -> dict:
 # Results per key fingerprint for a short while: Tavily allows 10 usage checks per 10 minutes, and a panel that
 # re-checks on every open shouldn't spend a Jina token each time.
 _cache: TTLCache[tuple[str, str], CheckOut] = TTLCache("key_checks", maxsize=2048, ttl_s=300)
-CACHE_S = 300.0
 _locks: dict[str, asyncio.Lock] = {}
 
 

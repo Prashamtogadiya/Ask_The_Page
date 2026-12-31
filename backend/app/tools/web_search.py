@@ -1,7 +1,7 @@
-"""Web search (Tavily). Called only after the user approves the query in the side panel.
+"""Web search (Tavily): when the page doesn't answer or the user asks, after approval if the user turned that on.
 
 Results are untrusted third-party text: they are trimmed, given ids w1…wn, and shown to the answer
-model inside <web_results trust="untrusted">. Verified week 5: 401 = bad key, 400 = empty query.
+model inside <web_results trust="untrusted">. Errors: 401 = bad key, 400 = empty query.
 """
 
 import logging

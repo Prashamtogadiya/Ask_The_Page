@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { dataUrlBytes, fileProblem, fitWithin, ImageError, imagesInPaste, MAX_SIDE, prepareImage } from '@/lib/images';
 
 const file = (type: string, size = 10, name = 'x') => new File([new Uint8Array(size)], name, { type });
-const clipboard = (text: string, files: File[]) => ({ getData: (t: string) => (t === 'text/plain' ? text : ''), files: files as unknown as FileList });
+const clipboard = (text: string, files: File[]) => ({
+  getData: (t: string) => (t === 'text/plain' ? text : ''),
+  files: files as unknown as FileList,
+});
 
 describe('attached images', () => {
   afterEach(() => vi.unstubAllGlobals());

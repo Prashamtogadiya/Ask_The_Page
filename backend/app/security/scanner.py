@@ -1,6 +1,6 @@
 """Injection scanner: a zero-shot LLM classifier that finds instructions aimed at an AI assistant.
 
-Chosen from the week-6 detector eval (evals/redteam/eval_detectors.py), on texts the detectors were not
+Chosen with the detector eval (evals/redteam/eval_detectors.py), on texts the detectors were not
 tuned on: regex heuristics 0/12 on held-out attacks, Gemini Flash-Lite classifier 12/12 with 0/12 false
 alarms (it also leaves alone text that merely discusses prompt injection).
 
@@ -8,7 +8,7 @@ Pages are scanned once at indexing (in parallel with embeddings, results stored 
 results and linked pages are scanned when they arrive. A failed scan never blocks anything: the caller
 falls back to the regex heuristics.
 
-Which model scans (bring-your-own-keys, PROJECT_PLAN.md §24.3): Gemini Flash-Lite, the model the eval measured,
+Which model scans (bring your own keys): Gemini Flash-Lite, the model the eval measured,
 when the request has a Gemini key (page text already goes to Gemini for embeddings then); otherwise the user's
 helper model. Measured on the held-out set: Flash-Lite, and gpt-oss-20b (Groq's default helper; 2026-12-30).
 
@@ -117,7 +117,7 @@ async def _scan_for_answer(texts: list[str], backup: ModelChoice) -> dict[int, l
 
 async def _scan(texts: list[str], waiting: bool = False) -> dict[int, list[str]] | None:
     """Batches run concurrently (at most MAX_PARALLEL_CALLS at once): one after another, a 57-chunk page took
-    ~22 s of a 29 s indexing (week 7 latency run). Any batch that fails → None, as before."""
+    ~22 s of a 29 s indexing. Any batch that fails → None."""
     if not texts or scan_choice() is None:
         return None if texts else {}
     if waiting and len(texts) <= MAX_TEXTS_PER_CALL and (backup := backup_choice()):

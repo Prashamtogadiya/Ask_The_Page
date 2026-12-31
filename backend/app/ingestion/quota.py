@@ -4,7 +4,7 @@ Google's free-tier daily quotas reset at midnight Pacific time, so usage is keye
 Our counts are an estimate (other apps using the same key also count); when an API says "daily quota
 used up", the model is marked exhausted for the day and the next model in the chain is used.
 
-Each key has its own quota (bring-your-own-keys, PROJECT_PLAN.md §24.3), so a row's `model` column holds
+Each key has its own quota (bring your own keys), so a row's `model` column holds
 "<model>#<key fingerprint>": an HMAC fingerprint, never the key (credentials.Credentials.fingerprint).
 """
 

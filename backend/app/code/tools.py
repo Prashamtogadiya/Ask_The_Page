@@ -1,4 +1,4 @@
-"""Exploring a repository before answering (PROJECT_PLAN.md §25.2): the agent can look things up when retrieval
+"""Exploring a repository before answering: the agent can look things up when retrieval
 didn't bring the code it needs.
 
 Tools (read-only, on this user's snapshot only; every result is clipped):
@@ -24,13 +24,13 @@ READ_LINES = 120
 MAX_RESULT_TOKENS = 1200
 
 
-class find_symbol(BaseModel):  # noqa: N801 (the tool's name, as the model sees it)
+class find_symbol(BaseModel):
     """Find where a function, method or class is defined in this repository, and read its code."""
 
     name: str = Field(description="the identifier, e.g. get_page or PageStore.get_page", max_length=200)
 
 
-class read_file(BaseModel):  # noqa: N801
+class read_file(BaseModel):
     """Read lines of a file of this repository."""
 
     path: str = Field(description="the file's path, as in the excerpts or the repo map", max_length=400)
@@ -38,7 +38,7 @@ class read_file(BaseModel):  # noqa: N801
     end_line: int = Field(default=80, ge=1)
 
 
-class list_dir(BaseModel):  # noqa: N801
+class list_dir(BaseModel):
     """List the files under a folder of this repository, with their main symbols."""
 
     path: str = Field(default="", description="a folder path; empty for the whole repository", max_length=400)

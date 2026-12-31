@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mergeMessages } from '@/lib/chat/merge';
 import { chatHint, gmail, participantsOf, readerFor, slack, telegram, visibleText, whatsapp } from '@/lib/chat/readers';
 
-const page = (html: string) => new DOMParser().parseFromString(`<!doctype html><html><head><title>T</title></head><body>${html}</body></html>`, 'text/html');
+const page = (html: string) =>
+  new DOMParser().parseFromString(`<!doctype html><html><head><title>T</title></head><body>${html}</body></html>`, 'text/html');
 const local = (y: number, mo: number, d: number, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi).toISOString();
 
 // ---------------------------------------------------------------- WhatsApp Web
@@ -31,13 +32,23 @@ describe('WhatsApp Web', () => {
 
   it('reads sender, time and text from each message; a picture without a caption has no stamp and is skipped', () => {
     expect(msgs.map((m) => m.sender)).toEqual(['Riya Sharma', 'You', '+91 98765 43210']);
-    expect(msgs[0]).toMatchObject({ id: 'false_120363@g.us_3EB0A1_919876543210@c.us', from_me: false, text: 'Dinner at 8? 🍕', time: local(2026, 12, 20, 14, 3) });
+    expect(msgs[0]).toMatchObject({
+      id: 'false_120363@g.us_3EB0A1_919876543210@c.us',
+      from_me: false,
+      text: 'Dinner at 8? 🍕',
+      time: local(2026, 12, 20, 14, 3),
+    });
     expect(msgs[2]!.text).toBe('Who is this?\nNew number'); // line breaks kept
     expect(msgs[2]!.time).toBe(local(2026, 12, 21, 9, 15)); // 20 and 21 > 12: day first
   });
 
   it('a reply knows what it quotes (and the quote is not part of its text); mentions; my own messages', () => {
-    expect(msgs[1]).toMatchObject({ from_me: true, text: 'Yes, see you @Amit', reply_to: { sender: 'Riya Sharma', text: 'Dinner at 8?' }, mentions: ['Amit'] });
+    expect(msgs[1]).toMatchObject({
+      from_me: true,
+      text: 'Yes, see you @Amit',
+      reply_to: { sender: 'Riya Sharma', text: 'Dinner at 8?' },
+      mentions: ['Amit'],
+    });
   });
 
   it('is found by its structure too (any address), with the chat name', () => {
@@ -74,7 +85,12 @@ describe('Slack', () => {
       ['Riya', 'U01'], // the run's second message shows no name
       ['Amit', 'U02'],
     ]);
-    expect(msgs[0]).toMatchObject({ id: '1735380000.000100', time: new Date(1735380000000.1).toISOString(), mentions: ['Amit'], text: 'Deploy is done @Amit' });
+    expect(msgs[0]).toMatchObject({
+      id: '1735380000.000100',
+      time: new Date(1735380000000.1).toISOString(),
+      mentions: ['Amit'],
+      text: 'Deploy is done @Amit',
+    });
     expect(msgs[2]).toMatchObject({ text: '', attachments: ['file: report.pdf'] });
     expect(slack.title(page(SLACK))).toBe('deploys');
   });
@@ -163,7 +179,10 @@ describe('any conversation-like page', () => {
   const people = ['alice', 'bob', 'carol', 'alice', 'bob', 'alice'];
   const forum = page(
     `<h1>Thread</h1><ul class="comments">${people
-      .map((p, i) => `<li id="c${i}"><span class="author">${p}</span><time datetime="2026-12-28T1${i}:00:00Z">Dec 28</time><p>Comment number ${i} from ${p}</p></li>`)
+      .map(
+        (p, i) =>
+          `<li id="c${i}"><span class="author">${p}</span><time datetime="2026-12-28T1${i}:00:00Z">Dec 28</time><p>Comment number ${i} from ${p}</p></li>`,
+      )
       .join('')}</ul>`,
   );
 
@@ -185,16 +204,23 @@ describe('any conversation-like page', () => {
     const sections = ['Tokenization', 'Cost', 'Attention mechanism', 'Scaling laws', 'Perplexity', 'Hallucinations', 'Sycophancy'];
     const wiki = page(
       `<div class="mw-parser-output">${sections
-        .map((h, i) => `<section id="s${i}"><h3>${h}</h3><p>${'A long paragraph about the subject, with numbers like 1.58 and 0.34. '.repeat(12)}</p></section>`)
+        .map(
+          (h, i) =>
+            `<section id="s${i}"><h3>${h}</h3><p>${'A long paragraph about the subject, with numbers like 1.58 and 0.34. '.repeat(12)}</p></section>`,
+        )
         .join('')}</div>`,
     );
     expect(chatHint(wiki, 'https://en.wikipedia.org/wiki/Large_language_model')).toBeNull();
   });
 
   it('blocks with names but no times, or everyone speaking once, are not a conversation', () => {
-    const noTimes = page(`<ul>${['ann', 'bob', 'ann', 'bob', 'ann', 'bob'].map((p) => `<li><span class="author">${p}</span><p>a note</p></li>`).join('')}</ul>`);
+    const noTimes = page(
+      `<ul>${['ann', 'bob', 'ann', 'bob', 'ann', 'bob'].map((p) => `<li><span class="author">${p}</span><p>a note</p></li>`).join('')}</ul>`,
+    );
     expect(chatHint(noTimes, 'https://x.example/')).toBeNull();
-    const once = page(`<ul>${['ann', 'bob', 'cy', 'dee', 'eve', 'fay'].map((p, i) => `<li><span class="author">${p}</span><time datetime="2026-12-28T1${i}:00:00Z">x</time><p>a note</p></li>`).join('')}</ul>`);
+    const once = page(
+      `<ul>${['ann', 'bob', 'cy', 'dee', 'eve', 'fay'].map((p, i) => `<li><span class="author">${p}</span><time datetime="2026-12-28T1${i}:00:00Z">x</time><p>a note</p></li>`).join('')}</ul>`,
+    );
     expect(chatHint(once, 'https://x.example/')).toBeNull();
   });
 
@@ -213,7 +239,14 @@ describe('a chat that redraws its messages as you scroll (Teams)', () => {
     text: i % 6 === 0 ? 'ok' : `Update number ${i}`,
   }));
   const view = (list: Row[]) =>
-    page(list.map((r) => `<div${r.id ? ` id="${r.id}"` : ''}><span class="author">${r.who}</span><time datetime="${r.at}">x</time><p>${r.text}</p></div>`).join(''));
+    page(
+      list
+        .map(
+          (r) =>
+            `<div${r.id ? ` id="${r.id}"` : ''}><span class="author">${r.who}</span><time datetime="${r.at}">x</time><p>${r.text}</p></div>`,
+        )
+        .join(''),
+    );
   const readUp = (all: Row[], windows: [number, number][]) =>
     windows.reduce<ReturnType<typeof whatsapp.read>>((got, [a, b]) => {
       const doc = view(all.slice(a, b));
@@ -221,7 +254,13 @@ describe('a chat that redraws its messages as you scroll (Teams)', () => {
     }, []);
 
   it('each message once, none lost, in order, whatever part of the chat is in the page', () => {
-    const got = readUp(rows, [[40, 60], [25, 55], [10, 40], [0, 25], [0, 25]]);
+    const got = readUp(rows, [
+      [40, 60],
+      [25, 55],
+      [10, 40],
+      [0, 25],
+      [0, 25],
+    ]);
     expect(got.map((m) => m.time)).toEqual(rows.map((r) => r.at));
     expect(new Set(got.map((m) => m.id)).size).toBe(60);
   });
@@ -237,8 +276,14 @@ describe('a chat that redraws its messages as you scroll (Teams)', () => {
   });
 
   it('the same words twice in one minute are two messages, and stay two', () => {
-    const minute = rows.slice(0, 12).map((r, i) => ({ ...r, at: '2026-12-01T09:00:00Z', text: i > 8 ? 'ok' : r.text, who: i > 8 ? 'Amit' : r.who }));
-    const got = readUp(minute, [[4, 12], [0, 12], [0, 12]]);
+    const minute = rows
+      .slice(0, 12)
+      .map((r, i) => ({ ...r, at: '2026-12-01T09:00:00Z', text: i > 8 ? 'ok' : r.text, who: i > 8 ? 'Amit' : r.who }));
+    const got = readUp(minute, [
+      [4, 12],
+      [0, 12],
+      [0, 12],
+    ]);
     expect(got).toHaveLength(12);
     expect(got.filter((m) => m.text === 'ok' && m.sender === 'Amit')).toHaveLength(3);
   });
@@ -246,7 +291,10 @@ describe('a chat that redraws its messages as you scroll (Teams)', () => {
 
 describe('joining what the page shows to what was read', () => {
   const m = (id: string) => ({ id, sender: 's', time: null, time_text: '', text: id });
-  const join = (all: string, now: string) => mergeMessages([...all].map(m), [...now].map(m)).map((x) => x.id).join('');
+  const join = (all: string, now: string) =>
+    mergeMessages([...all].map(m), [...now].map(m))
+      .map((x) => x.id)
+      .join('');
 
   it('older ones in front, late ones in their place, newer ones at the end, each once', () => {
     expect(join('', 'abc')).toBe('abc');

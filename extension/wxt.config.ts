@@ -55,26 +55,26 @@ export default defineConfig({
     const cloud = wxtEnv(mode).WXT_CLOUD_URL;
     const cloudOrigin = cloud ? `${new URL(cloud).origin}/*` : null;
     return {
-    name: 'AskThePage',
-    description: 'Ask questions about any web page and get answers with citations.',
-    key: MANIFEST_KEY,
-    // identity: Google sign-in for AskThePage Cloud (Chrome's own sign-in window; asks for "openid" only)
-    permissions: ['sidePanel', 'storage', 'tabs', 'scripting', 'activeTab', 'contextMenus', 'favicon', 'identity'],
-    host_permissions: [
-      'http://127.0.0.1:8000/*',
-      'http://localhost:8000/*',
-      ...(cloudOrigin ? [cloudOrigin] : []),
-      // the end-to-end test build (`wxt build --mode e2e`): its fake backend (.env.e2e), and page access granted up
-      // front, because a test can't click Chrome's permission prompt
-      ...(mode === 'e2e' ? ['http://127.0.0.1:8787/*', '<all_urls>'] : []),
-    ],
-    optional_host_permissions: ['<all_urls>'],
-    action: { default_title: 'Ask this page' },
-    // a keyboard shortcut for the toolbar button, which opens the panel (background.ts: openPanelOnActionClick).
-    // People can change it at chrome://extensions/shortcuts.
-    commands: {
-      _execute_action: { suggested_key: { default: 'Alt+Shift+A' }, description: 'Open AskThePage' },
-    },
+      name: 'AskThePage',
+      description: 'Ask questions about any web page and get answers with citations.',
+      key: MANIFEST_KEY,
+      // identity: Google sign-in for AskThePage Cloud (Chrome's own sign-in window; asks for "openid" only)
+      permissions: ['sidePanel', 'storage', 'tabs', 'scripting', 'activeTab', 'contextMenus', 'favicon', 'identity'],
+      host_permissions: [
+        'http://127.0.0.1:8000/*',
+        'http://localhost:8000/*',
+        ...(cloudOrigin ? [cloudOrigin] : []),
+        // the end-to-end test build (`wxt build --mode e2e`): its fake backend (.env.e2e), and page access granted up
+        // front, because a test can't click Chrome's permission prompt
+        ...(mode === 'e2e' ? ['http://127.0.0.1:8787/*', '<all_urls>'] : []),
+      ],
+      optional_host_permissions: ['<all_urls>'],
+      action: { default_title: 'Ask this page' },
+      // a keyboard shortcut for the toolbar button, which opens the panel (background.ts: openPanelOnActionClick).
+      // People can change it at chrome://extensions/shortcuts.
+      commands: {
+        _execute_action: { suggested_key: { default: 'Alt+Shift+A' }, description: 'Open AskThePage' },
+      },
     };
   },
 });

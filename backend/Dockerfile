@@ -1,4 +1,4 @@
-# AskThePage backend image (PROJECT_PLAN.md §24.5). Built and started by ../docker-compose.yml:
+# AskThePage backend image. Built and started by ../docker-compose.yml:
 #     docker compose up -d
 # Contains no keys: provider keys come from the panel with each request (or the optional backend/.env, read by
 # compose at run time). .dockerignore keeps .env, the virtualenv, tests, evals and snapshots out.

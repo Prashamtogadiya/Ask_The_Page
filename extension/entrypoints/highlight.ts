@@ -1,6 +1,6 @@
 // Injected on demand. Defines window.__askthepageHighlight(quote): finds the quote in the page text,
 // highlights it with the CSS Custom Highlight API (no DOM changes, so it can't break the page) and
-// scrolls to it. (PROJECT_PLAN.md §11.4)
+// scrolls to it.
 //
 // Matching ignores case and ALL whitespace: the quote comes from Markdown (e.g. a table row
 // "Security Prompt-injection … ≤ 10%") while the DOM has separate cells with no spaces between them.

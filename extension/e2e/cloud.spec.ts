@@ -1,4 +1,4 @@
-// AskThePage Cloud, end to end (PROJECT_PLAN.md §24.5b): sign in (Google faked by the e2e build and backend), free
+// AskThePage Cloud, end to end: sign in (Google faked by the e2e build and backend), free
 // questions until the daily limit, then a friendly "use your own key", which keeps you going; your account's free
 // questions in Settings; and "Delete my data". Backend: backend/scripts/e2e_server.py --hosted (2 free questions).
 import { type BrowserContext, chromium, expect, type Page, test, type Worker } from '@playwright/test';

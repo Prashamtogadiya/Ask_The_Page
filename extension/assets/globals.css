@@ -1,7 +1,7 @@
 /* shadcn/ui theme (neutral) as frosted glass, light and dark + Tailwind v4 + Inter. */
-@import "tailwindcss";
-@import "tw-animate-css";
-@import "@fontsource-variable/inter";
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import '@fontsource-variable/inter';
 @plugin "@tailwindcss/typography";
 
 @custom-variant dark (&:is(.dark *)); /* .dark is set on <html> by lib/theme.ts (System / Light / Dark) */
@@ -48,8 +48,7 @@
     radial-gradient(90% 40% at 0% 0%, oklch(1 0 0 / 0.95), transparent 70%),
     radial-gradient(80% 36% at 100% 38%, oklch(0.9 0 0 / 0.7), transparent 72%),
     radial-gradient(90% 40% at 15% 78%, oklch(0.99 0 0 / 0.9), transparent 70%),
-    radial-gradient(90% 38% at 100% 100%, oklch(0.88 0 0 / 0.65), transparent 72%),
-    oklch(0.95 0 0);
+    radial-gradient(90% 38% at 100% 100%, oklch(0.88 0 0 / 0.65), transparent 72%), oklch(0.95 0 0);
   --grain-opacity: 0.08;
 }
 
@@ -84,14 +83,13 @@
     radial-gradient(90% 40% at 0% 0%, oklch(0.3 0 0 / 0.75), transparent 70%),
     radial-gradient(80% 36% at 100% 40%, oklch(0.24 0 0 / 0.7), transparent 72%),
     radial-gradient(90% 40% at 20% 80%, oklch(0.27 0 0 / 0.6), transparent 70%),
-    radial-gradient(95% 42% at 100% 100%, oklch(0.32 0 0 / 0.7), transparent 72%),
-    oklch(0.16 0 0);
+    radial-gradient(95% 42% at 100% 100%, oklch(0.32 0 0 / 0.7), transparent 72%), oklch(0.16 0 0);
   --grain-opacity: 0.1;
 }
 
 /* ---- Themes (data-theme on <html>, set by lib/theme.ts). Plain = :root above. Ember and Night also get
    .dark, so they start from the dark tokens and override. The animated scenes are drawn on a canvas. ---- */
-[data-theme="sharks"] {
+[data-theme='sharks'] {
   /* the accent is the sea under the sharks: the deep of their shadows (Plain's bright blue has no place on sand) */
   --brand: #2f5868;
   --brand-soft: #2f586821;
@@ -117,7 +115,7 @@
     0 24px 56px -28px oklch(0 0 0 / 0.16);
 }
 
-[data-theme="koi"] {
+[data-theme='koi'] {
   /* koi orange, cream, the pond's green */
   --flow: linear-gradient(90deg, #f07a3c, #f6dcc0, #5f9a78, #f2a15c, #f07a3c);
   --flow-size: 200% 100%;
@@ -154,7 +152,7 @@
   --grain-opacity: 0;
 }
 
-[data-theme="jellyfish"] {
+[data-theme='jellyfish'] {
   /* the jellies' glow: amber, coral, rose */
   --flow: linear-gradient(90deg, #ffc478, #ff7a59, #e2607e, #ffb067, #ffc478);
   --flow-size: 200% 100%;
@@ -186,7 +184,7 @@
   --grain-opacity: 0;
 }
 
-[data-theme="abyss"] {
+[data-theme='abyss'] {
   /* deep-sea bioluminescence: cyan, teal, a violet glint */
   --flow: linear-gradient(90deg, #5ad1ff, #3fe0c5, #9b8cff, #6fd8ff, #5ad1ff);
   --flow-size: 200% 100%;
@@ -218,7 +216,7 @@
   --grain-opacity: 0;
 }
 
-[data-theme="whales"] {
+[data-theme='whales'] {
   /* deep blue, pale fin white, krill blue */
   --flow: linear-gradient(90deg, #5d9be0, #d6e2ec, #7fa6d6, #9ec3ee, #5d9be0);
   --flow-size: 200% 100%;
@@ -252,7 +250,10 @@
 
 /* text over an animated scene keeps a soft glow in the backdrop colour (Plain has no --halo: no effect) */
 @utility scene-text {
-  text-shadow: 0 0 3px var(--halo, transparent), 0 0 8px var(--halo, transparent), 0 0 14px var(--halo, transparent);
+  text-shadow:
+    0 0 3px var(--halo, transparent),
+    0 0 8px var(--halo, transparent),
+    0 0 14px var(--halo, transparent);
 }
 
 @utility glass {
@@ -269,7 +270,7 @@
 @utility shine-border {
   position: relative;
   &::before {
-    content: "";
+    content: '';
     position: absolute;
     inset: -1px;
     padding: 1.5px;
@@ -278,13 +279,17 @@
     background-size: var(--flow-size);
     background-repeat: repeat-x;
     animation: var(--flow-move);
-    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
     -webkit-mask-composite: xor;
-    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
     pointer-events: none;
   }
   &::after {
-    content: "";
+    content: '';
     position: absolute;
     left: 12%;
     right: 12%;
@@ -301,9 +306,16 @@
     pointer-events: none;
   }
 }
-@keyframes flow { to { background-position-x: 200%; } }
+@keyframes flow {
+  to {
+    background-position-x: 200%;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
-  .shine-border::before, .shine-border::after { animation: none; }
+  .shine-border::before,
+  .shine-border::after {
+    animation: none;
+  }
 }
 
 /* Changing theme: the new one opens as a circle from where you picked it (lib/theme.ts runs the View Transition
@@ -337,7 +349,7 @@
 }
 
 @theme inline {
-  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -367,19 +379,25 @@
 }
 
 @layer base {
-  * { @apply border-border outline-ring/50; }
-  html { color-scheme: light; }
-  html.dark { color-scheme: dark; }
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
   body {
     @apply text-foreground antialiased;
     background: var(--backdrop);
     background-attachment: fixed;
     min-height: 100vh;
-    font-feature-settings: "cv11", "ss01";
+    font-feature-settings: 'cv11', 'ss01';
   }
   /* frosted-glass grain over the backdrop: SVG fractal noise, no image file; under all content */
   body::before {
-    content: "";
+    content: '';
     position: fixed;
     inset: 0;
     z-index: -1;
@@ -388,13 +406,17 @@
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   }
   /* floating layers (popover, hover card, tooltip, dropdown) blur what's behind them too */
-  [data-slot="popover-content"], [data-slot="hover-card-content"], [data-slot="card"] {
+  [data-slot='popover-content'],
+  [data-slot='hover-card-content'],
+  [data-slot='card'] {
     -webkit-backdrop-filter: blur(20px) saturate(1.5);
     backdrop-filter: blur(20px) saturate(1.5);
   }
   /* Tailwind v4 dropped the pointer cursor on buttons; this is shadcn/ui's documented fix. */
   button:not(:disabled),
-  [role="button"]:not(:disabled) { cursor: pointer; }
+  [role='button']:not(:disabled) {
+    cursor: pointer;
+  }
 }
 
 /* "thinking" shimmer for status text */
@@ -406,7 +428,14 @@
   color: transparent;
   animation: shimmer 1.6s linear infinite;
 }
-@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
 
 /* The send/stop button's ripple where there's no WebGL2 (components/ui/ripple-button.tsx) */
 @keyframes ripple-out {

@@ -19,18 +19,52 @@ export interface ThemeMeta {
 
 export const THEMES: ThemeMeta[] = [
   { id: 'plain', name: 'Plain', description: 'Calm, no animation', dark: false, swatch: ['#f2f2f2', '#1f1f1f', '#2563eb'] },
-  { id: 'sharks', name: 'Sharks', description: 'Sharks hunting schools of fish', dark: false, swatch: ['#f0ebe2', '#232323', '#5c6676'], scene: SCENES.sharks },
-  { id: 'koi', name: 'Koi', description: 'Koi weaving between lily pads', dark: false, swatch: ['#e8f1ec', '#ee6228', '#1e1e22'], scene: SCENES.koi },
-  { id: 'jellyfish', name: 'Jellyfish', description: 'Four glowing jellies in the dark', dark: true, swatch: ['#0d0c10', '#ffc478', '#ff7a59'], scene: SCENES.jellyfish },
-  { id: 'abyss', name: 'Deep sea', description: 'Blue-green glow of the real deep', dark: true, swatch: ['#06111a', '#5ad1ff', '#3fe0c5'], scene: SCENES.abyss },
-  { id: 'whales', name: 'Whales', description: 'Humpbacks in deep blue water', dark: true, swatch: ['#0b1a2e', '#466080', '#d6e2ec'], scene: SCENES.whales },
+  {
+    id: 'sharks',
+    name: 'Sharks',
+    description: 'Sharks hunting schools of fish',
+    dark: false,
+    swatch: ['#f0ebe2', '#232323', '#5c6676'],
+    scene: SCENES.sharks,
+  },
+  {
+    id: 'koi',
+    name: 'Koi',
+    description: 'Koi weaving between lily pads',
+    dark: false,
+    swatch: ['#e8f1ec', '#ee6228', '#1e1e22'],
+    scene: SCENES.koi,
+  },
+  {
+    id: 'jellyfish',
+    name: 'Jellyfish',
+    description: 'Four glowing jellies in the dark',
+    dark: true,
+    swatch: ['#0d0c10', '#ffc478', '#ff7a59'],
+    scene: SCENES.jellyfish,
+  },
+  {
+    id: 'abyss',
+    name: 'Deep sea',
+    description: 'Blue-green glow of the real deep',
+    dark: true,
+    swatch: ['#06111a', '#5ad1ff', '#3fe0c5'],
+    scene: SCENES.abyss,
+  },
+  {
+    id: 'whales',
+    name: 'Whales',
+    description: 'Humpbacks in deep blue water',
+    dark: true,
+    swatch: ['#0b1a2e', '#466080', '#d6e2ec'],
+    scene: SCENES.whales,
+  },
 ];
 
 const KEY = 'askthepage-theme';
 export const themeMeta = (id: ThemeId): ThemeMeta => THEMES.find((t) => t.id === id) ?? THEMES[0]!;
 
-export const prefersReducedMotion = () =>
-  typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+const prefersReducedMotion = () => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // The background can be stopped (WCAG 2.2.2: moving content that runs on its own needs a way to pause it), apart
 // from the OS's "reduce motion", which always gives a still frame.

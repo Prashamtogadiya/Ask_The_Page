@@ -72,17 +72,35 @@ describe('attached images in the composer', () => {
 
   it('shows each image to send, and removes one on request', () => {
     const onRemove = vi.fn();
-    mount({ items: [{ id: 7, url: URL1 }, { id: 8, url: URL1 }], onRemove });
+    mount({
+      items: [
+        { id: 7, url: URL1 },
+        { id: 8, url: URL1 },
+      ],
+      onRemove,
+    });
     expect(host.querySelectorAll('[aria-label="Images to send"] img')).toHaveLength(2);
     act(() => q<HTMLButtonElement>('button[aria-label="Remove image 2"]')!.click());
     expect(onRemove).toHaveBeenCalledWith(8);
   });
 
   it('waits until every image is prepared before it can send', () => {
-    mount({ value: 'What is this?', items: [{ id: 1, url: URL1 }, { id: 2, url: null }] });
+    mount({
+      value: 'What is this?',
+      items: [
+        { id: 1, url: URL1 },
+        { id: 2, url: null },
+      ],
+    });
     expect(send().disabled).toBe(true);
     expect(q('[aria-label="Preparing image 2…"]')).not.toBeNull();
-    mount({ value: 'What is this?', items: [{ id: 1, url: URL1 }, { id: 2, url: URL1 }] });
+    mount({
+      value: 'What is this?',
+      items: [
+        { id: 1, url: URL1 },
+        { id: 2, url: URL1 },
+      ],
+    });
     expect(send().disabled).toBe(false);
   });
 

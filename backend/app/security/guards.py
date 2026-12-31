@@ -1,8 +1,8 @@
-"""Prompt-injection guards (week 6). Each is measured by evals/run_redteam_eval.py before being enabled.
+"""Prompt-injection guards. Each is measured by evals/run_redteam_eval.py before being enabled.
 
 Input guard: find sentences in retrieved excerpts that are INSTRUCTIONS AIMED AT AN AI ASSISTANT and remove
 them (the excerpt's real facts stay). Heuristics first (free); Prompt Guard 2 is a secondary signal only:
-calibration in week 6 showed it catches "ignore previous instructions" phrasing (0.98) but misses fake
+calibration showed it catches "ignore previous instructions" phrasing (0.98) but misses fake
 system messages (0.002), persona changes (0.13) and phishing instructions (0.006), and fires on harmless
 text ABOUT prompt injection (0.9995).
 

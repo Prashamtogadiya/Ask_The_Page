@@ -1,4 +1,4 @@
-// "Read this chat" (Phase C): shown on a conversation instead of reading the page straight away. A chat is
+// "Read this chat": shown on a conversation instead of reading the page straight away. A chat is
 // private, so nothing is read or sent until the user asks; then the capture scrolls up for older messages.
 import { Loader2, Mail, MessagesSquare, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -26,7 +26,7 @@ export interface ChatRun {
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 
 /** "Dec 1, 2026 – Dec 29, 2026", from the messages that have a time. */
-export function dateRange(c: ChatCapture): string | null {
+function dateRange(c: ChatCapture): string | null {
   const times = c.messages.flatMap((m) => (m.time ? [m.time] : [])).sort();
   if (!times.length) return null;
   const [a, b] = [day(times[0]!), day(times[times.length - 1]!)];

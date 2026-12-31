@@ -5,7 +5,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RippleButton } from '@/components/ui/ripple-button';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { AssistantMessage, Header, PageButton, type PageTone } from '@/entrypoints/sidepanel/components';
+import { AssistantMessage } from '@/entrypoints/sidepanel/message';
+import { Header, PageButton, type PageTone } from '@/entrypoints/sidepanel/header';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -87,9 +88,7 @@ describe('the page button in the top bar', () => {
   });
 
   it('an unreadable address is shown as it is, without breaking', () => {
-    render(
-      createElement(PageButton, { title: '', url: 'not a url', status: 'x', statusText: 'x', tone: 'attention' }),
-    );
+    render(createElement(PageButton, { title: '', url: 'not a url', status: 'x', statusText: 'x', tone: 'attention' }));
     act(() => (document.querySelector('button') as HTMLButtonElement).click());
     expect(document.body.textContent).toContain('Untitled page');
     expect(document.body.textContent).toContain('not a url');

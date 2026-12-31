@@ -38,7 +38,10 @@ export function timeOfSection(headingPath: string): number | null {
 
 /** "(3) Video title - YouTube" → "Video title" */
 export function cleanVideoTitle(tabTitle: string): string {
-  return tabTitle.replace(/^\(\d+\)\s*/, '').replace(/\s*-\s*YouTube$/, '').trim();
+  return tabTitle
+    .replace(/^\(\d+\)\s*/, '')
+    .replace(/\s*-\s*YouTube$/, '')
+    .trim();
 }
 
 /** Seeks the page's main video and plays it. Returns false if there is no video to seek. */

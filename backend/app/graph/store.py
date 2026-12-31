@@ -1,4 +1,4 @@
-"""The knowledge graph of conversations (PROJECT_PLAN.md §24.7, C4), behind a small interface: Neo4j in production
+"""The knowledge graph of conversations, behind a small interface: Neo4j in production
 (app/graph/neo4j_store.py, Bolt + Cypher, so a Bolt/Cypher database such as HydraDB could stand in), an in-memory
 graph for tests. Off when no graph database is configured: chats are still asked about, without the graph.
 
@@ -55,7 +55,7 @@ class GraphStore(Protocol):
     async def close(self) -> None: ...
 
 
-# The read-only questions the agent may ask the graph (C5 tools): fixed templates, never text-to-Cypher.
+# The read-only questions the agent may ask the graph: fixed templates, never text-to-Cypher.
 QUERIES = (
     "people",  # each person: messages sent, replies given and received
     "reply_pairs",  # who replies to whom, how often

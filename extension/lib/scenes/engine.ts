@@ -71,44 +71,6 @@ export interface Scene {
 
 export const MONO = '"Cascadia Mono", "Consolas", ui-monospace, "SF Mono", Menlo, monospace';
 
-/** Multi-line ASCII sprite in one colour (or a colour per line). */
-export function drawAscii(
-  ctx: CanvasRenderingContext2D,
-  lines: string[],
-  x: number,
-  y: number,
-  size: number,
-  colors: string | string[],
-): void {
-  ctx.font = `${size}px ${MONO}`;
-  ctx.textBaseline = 'top';
-  lines.forEach((line, i) => {
-    ctx.fillStyle = Array.isArray(colors) ? (colors[i] ?? colors[0] ?? '#000') : colors;
-    ctx.fillText(line, Math.round(x), Math.round(y + i * size * 1.05));
-  });
-}
-
-/** Pixel sprite: rows of characters, each a key into `palette` ('.' = empty). */
-export function drawPixels(
-  ctx: CanvasRenderingContext2D,
-  rows: string[],
-  x: number,
-  y: number,
-  px: number,
-  palette: Record<string, string>,
-): void {
-  const ox = Math.round(x);
-  const oy = Math.round(y);
-  rows.forEach((row, r) => {
-    for (let c = 0; c < row.length; c++) {
-      const color = palette[row[c] ?? '.'];
-      if (!color) continue;
-      ctx.fillStyle = color;
-      ctx.fillRect(ox + c * px, oy + r * px, px, px);
-    }
-  });
-}
-
 export const between = (rand: () => number, a: number, b: number) => a + rand() * (b - a);
 export const pick = <T>(rand: () => number, xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)] as T;
 
@@ -161,8 +123,7 @@ export interface TextLayout {
   block: Rect;
   lines: Rect[] | null;
 }
-const asLayout = (t: Rect | TextLayout | null | undefined): TextLayout | null =>
-  !t ? null : 'block' in t ? t : { block: t, lines: null };
+const asLayout = (t: Rect | TextLayout | null | undefined): TextLayout | null => (!t ? null : 'block' in t ? t : { block: t, lines: null });
 const FEATHER = 28; // px: the soft edge of the faded area around the text
 const CLEAR = 10; // px: fully faded this far beyond the text, before the soft edge
 const LINE_CLEAR = 4; // px: around each line of text, fully faded this far beyond it
@@ -302,7 +263,8 @@ function frostBlock(layer: CanvasRenderingContext2D, block: Rect, world: World):
 }
 function linesKey(lines: Rect[], dpr: number, w: number, h: number): number {
   let k = Math.imul(Math.round(dpr * 100), 31) ^ Math.imul(w, 17) ^ Math.imul(h, 13);
-  for (const r of lines) k = Math.imul(k ^ (Math.round(r.x) * 3 + Math.round(r.y) * 7 + Math.round(r.w) * 11 + Math.round(r.h) * 13), 0x01000193);
+  for (const r of lines)
+    k = Math.imul(k ^ (Math.round(r.x) * 3 + Math.round(r.y) * 7 + Math.round(r.w) * 11 + Math.round(r.h) * 13), 0x01000193);
   return k ^ lines.length;
 }
 function lineMask(owner: object, lines: Rect[], world: World, width: number, height: number) {
@@ -372,7 +334,13 @@ export function step(world: World, actors: Actor[], dt: number, targets: { calm:
 
 /** Draw a frame: the backdrop on ctx, the actors on `layer` (faded behind the text while reading), then the layer
  *  over the backdrop. Without a layer (tests) the actors are drawn straight onto ctx at the calm strength. */
-export function paint(ctx: CanvasRenderingContext2D, layer: CanvasRenderingContext2D | null, scene: Scene, world: World, actors: Actor[]): void {
+export function paint(
+  ctx: CanvasRenderingContext2D,
+  layer: CanvasRenderingContext2D | null,
+  scene: Scene,
+  world: World,
+  actors: Actor[],
+): void {
   const level = READING[world.reading ?? 'balanced'];
   const outside = scene.quietReading ? 1 : level.outside;
   const strength = scene.alpha * (1 - (1 - outside) * world.calm);
@@ -476,16 +444,23 @@ export interface LoopOptions {
 
 /** The animation loop on any canvas, wherever it runs (`host`). `animate=false`: a single still frame.
  *  `onFirstFrame`: called once the scene's first frame is drawn (the theme reveal waits for it). */
-export function loop(
-  canvas: AnyCanvas,
-  scene: Scene,
-  opts: LoopOptions,
-  host: Host,
-): Loop {
+export function loop(canvas: AnyCanvas, scene: Scene, opts: LoopOptions, host: Host): Loop {
   const ctx = canvas.getContext('2d') as CanvasRenderingContext2D | null;
   if (!ctx) return NOOP;
   let layerMade: ReturnType<typeof makeCanvas> = null;
-  const world: World = { w: 0, h: 0, t: 0, rand: seeded(7), dpr: 1, calm: 0, mood: 0, events: [], pointer: null, text: null, still: !opts.animate };
+  const world: World = {
+    w: 0,
+    h: 0,
+    t: 0,
+    rand: seeded(7),
+    dpr: 1,
+    calm: 0,
+    mood: 0,
+    events: [],
+    pointer: null,
+    text: null,
+    still: !opts.animate,
+  };
   const targets = { calm: opts.calm ? 1 : 0, mood: 0 };
   world.calm = targets.calm;
   let textArea: (() => Rect | TextLayout | null) | null = opts.textArea ?? null;
@@ -553,8 +528,7 @@ export function loop(
     if (!host.visible()) return; // paused while the panel is hidden
     if (clampDpr(host.dpr()) !== world.dpr) resize(); // moved to a screen of another density
     const resting = (world.mood ?? 0) < 0.05;
-    const interval =
-      resting && now - lastActive > IDLE_AFTER_MS ? idleFrame : resting && world.calm > 0.9 ? readingFrame : busyFrame;
+    const interval = resting && now - lastActive > IDLE_AFTER_MS ? idleFrame : resting && world.calm > 0.9 ? readingFrame : busyFrame;
     // 2 ms of slack: frames come every 16.7 ms on a 60 Hz screen, and the second one can land a hair short of
     // 33.3 ms (timing jitter): without it the loop waits for the third and runs at 20-27 fps instead of 30
     if (now - last < interval - 2) return;

@@ -1,6 +1,6 @@
 """Chat endpoints: run the LangGraph agent and stream its progress as Server-Sent Events.
 
-SSE events (contract: PROJECT_PLAN.md §10):
+SSE events:
   status · token · answer_reset · approval_required · citations · warning · done · error
 `done` carries thread_id (send it back for follow-ups: conversation memory), trace_id (for feedback)
 and awaiting_approval (true when the agent paused for a web-search approval → POST /v1/chat/resume).
@@ -84,7 +84,7 @@ class ChatRequest(BaseModel):
     page_only: bool = False  # this conversation is set to "Page only" in the composer: never search the web
     # the panel could hardly read the page: almost no text on it, or it's drawn as a picture (a canvas)
     little_text: Literal["empty", "drawn"] | None = None
-    # images the user attached (pasted, dropped or uploaded), as data URLs (week 7); at most `max_images`
+    # images the user attached (pasted, dropped or uploaded), as data URLs; at most `max_images`
     images: list[Annotated[str, Field(max_length=5_000_000)]] | None = Field(default=None, max_length=5)
 
     @field_validator("images")

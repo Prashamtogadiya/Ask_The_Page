@@ -3,22 +3,10 @@
 
 import type { ChatCapture } from '@/lib/chat/types';
 import type { LittleText } from '@/lib/little-text';
-import {
-  type Catalog,
-  type KeyCheck,
-  loadKeys,
-  loadPrefs,
-  type ProviderId,
-  providerHeaders,
-  resolveModels,
-  type Role,
-} from './providers';
+import { type Catalog, type KeyCheck, loadKeys, loadPrefs, type ProviderId, providerHeaders, resolveModels, type Role } from './providers';
 
-import { authHeader, baseUrl, isConnected, SELF_URL, TOKEN_KEY, useOwnBackend } from './connection';
+import { authHeader, baseUrl, isConnected } from './connection';
 
-// The backend: your own (SELF_URL) or AskThePage Cloud, whichever you connected to (lib/connection.ts). The
-// end-to-end test build points at its own fake backends (.env.e2e).
-export const BACKEND_URL = SELF_URL;
 const CATALOG_KEY = 'providerCatalog';
 
 export interface Health {
@@ -134,9 +122,6 @@ export class UnauthorizedError extends Error {}
 export async function getToken(): Promise<string> {
   return (await isConnected()) ? 'connected' : '';
 }
-/** Use your own backend with this access token. */
-export const setToken = (token: string) => useOwnBackend(token);
-export { TOKEN_KEY };
 
 /** The provider catalogue (backend GET /v1/catalog), cached so the panel can show it while the backend is down. */
 let catalogCache: Catalog | null = null;
@@ -158,7 +143,7 @@ export async function getCatalog(refresh = false): Promise<Catalog | null> {
 }
 
 /** The user's keys and model choices, as headers (none while the keys are locked). */
-export async function userHeaders(): Promise<Record<string, string>> {
+async function userHeaders(): Promise<Record<string, string>> {
   const [{ keys }, prefs, catalog] = await Promise.all([loadKeys(), loadPrefs(), getCatalog()]);
   const models = catalog ? resolveModels(keys, prefs, catalog) : { ...prefs.models };
   return providerHeaders(keys, models);
@@ -217,7 +202,11 @@ async function toApiError(res: Response): Promise<ApiError> {
   try {
     const detail = ((await res.json()) as { detail?: unknown }).detail;
     if (typeof detail === 'string') message = detail;
-    else if (Array.isArray(detail)) message = detail.map((d) => (d as { msg?: string }).msg ?? '').filter(Boolean).join('; ');
+    else if (Array.isArray(detail))
+      message = detail
+        .map((d) => (d as { msg?: string }).msg ?? '')
+        .filter(Boolean)
+        .join('; ');
     else if (detail && typeof detail === 'object') {
       ({ message = '', code, provider } = detail as { message?: string; code?: string; provider?: string });
     }
@@ -278,8 +267,7 @@ export async function extractPdf(bytes: ArrayBuffer, filename: string): Promise<
 }
 
 /** Free: is this page already indexed, and what would indexing it cost? (no embeddings spent) */
-export const checkPage = (body: PageBody, reindex = false) =>
-  postJson<CheckResult>('/v1/pages/check', { ...body, reindex });
+export const checkPage = (body: PageBody, reindex = false) => postJson<CheckResult>('/v1/pages/check', { ...body, reindex });
 
 /** embed=false → keyword-only indexing: free and instant, no embedding quota. */
 export const ingestPage = (body: PageBody, embed = true, reindex = false) =>

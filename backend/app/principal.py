@@ -1,4 +1,4 @@
-"""Who a request belongs to (PROJECT_PLAN.md §24.5b): every page, chunk, cached answer and conversation has an owner.
+"""Who a request belongs to: every page, chunk, cached answer and conversation has an owner.
 
 A self-hosted backend has one owner, "local". The hosted backend sets the signed-in user for each request (the
 authentication dependency calls `use_owner`), and the repository filters every query by `current_owner()`: no

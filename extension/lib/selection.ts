@@ -73,7 +73,7 @@ export async function captureSelection(tabId: number, fallback: string): Promise
 
 /** The selection is stored as its own small "page"; the URL fragment keeps it apart from the page itself. */
 export function selectionPageUrl(pageUrl: string): string {
-  return `${(pageUrl.split("#")[0] ?? "").slice(0, 4000)}#askthepage-selection`;
+  return `${(pageUrl.split('#')[0] ?? '').slice(0, 4000)}#askthepage-selection`;
 }
 
 export const sameDocument = (a: string, b: string) => (a.split('#')[0] ?? '') === (b.split('#')[0] ?? '');

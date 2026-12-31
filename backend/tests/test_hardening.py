@@ -1,4 +1,4 @@
-"""Fail-fast settings checks, request size limits and security headers (PROJECT_PLAN.md §25.1)."""
+"""Fail-fast settings checks, request size limits and security headers."""
 
 import pytest
 from pydantic import SecretStr

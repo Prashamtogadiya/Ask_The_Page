@@ -1,4 +1,4 @@
-"""A conversation in (C2 + C3): masked, chunked by whole messages, embedded and scanned like a page, and each
+"""A conversation in: masked, chunked by whole messages, embedded and scanned like a page, and each
 message stored as a row for exact questions. Shares the page pipeline's embedding (quotas, fallback models, the
 user's keys) and injection scan: every message is untrusted (anyone in a group can write "ignore your
 instructions")."""

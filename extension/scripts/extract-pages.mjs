@@ -9,16 +9,39 @@ import { pathToFileURL } from 'node:url';
 const [chrome, pagesDir, outDir] = process.argv.slice(2);
 const extractJs = readFileSync(resolve('.output/chrome-mv3/extract.js'), 'utf8');
 const port = 9334;
-const proc = spawn(chrome, ['--headless=new', `--remote-debugging-port=${port}`, '--allow-file-access-from-files', `--user-data-dir=${process.env.TEMP}/extract-profile`, 'about:blank'], { stdio: 'ignore' });
+const proc = spawn(
+  chrome,
+  [
+    '--headless=new',
+    `--remote-debugging-port=${port}`,
+    '--allow-file-access-from-files',
+    `--user-data-dir=${process.env.TEMP}/extract-profile`,
+    'about:blank',
+  ],
+  { stdio: 'ignore' },
+);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 try {
   let targets;
-  for (let i = 0; i < 50 && !targets; i++) { await sleep(200); targets = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json()).catch(() => null); }
+  for (let i = 0; i < 50 && !targets; i++) {
+    await sleep(200);
+    targets = await fetch(`http://127.0.0.1:${port}/json`)
+      .then((r) => r.json())
+      .catch(() => null);
+  }
   const ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl);
   await new Promise((r) => ws.addEventListener('open', r));
-  let id = 0; const pending = new Map();
-  ws.addEventListener('message', (e) => { const m = JSON.parse(e.data); pending.get(m.id)?.(m); });
-  const send = (method, params = {}) => new Promise((r) => { pending.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
+  let id = 0;
+  const pending = new Map();
+  ws.addEventListener('message', (e) => {
+    const m = JSON.parse(e.data);
+    pending.get(m.id)?.(m);
+  });
+  const send = (method, params = {}) =>
+    new Promise((r) => {
+      pending.set(++id, r);
+      ws.send(JSON.stringify({ id, method, params }));
+    });
   const evaluate = async (expression) => {
     const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
     if (r.result?.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails).slice(0, 400));
@@ -26,7 +49,9 @@ try {
   };
   await send('Page.enable');
   for (const dir of ['defuddle', 'innertext']) mkdirSync(join(outDir, dir), { recursive: true });
-  for (const file of readdirSync(pagesDir).filter((f) => f.endsWith('.html')).sort()) {
+  for (const file of readdirSync(pagesDir)
+    .filter((f) => f.endsWith('.html'))
+    .sort()) {
     await send('Page.navigate', { url: pathToFileURL(resolve(pagesDir, file)).href });
     await sleep(400);
     await evaluate(extractJs);

@@ -5,8 +5,8 @@
 
 export const MAX_IMAGES = 3; // per question: the vision model's limit (Groq qwen3.8-27b)
 export const MAX_SIDE = 1600; // px: plenty for reading charts and text; the model scales images down anyway
-export const MAX_BYTES = 1_200_000; // per image once prepared: three stay well inside a request's limits
-export const MAX_FILE_BYTES = 25_000_000; // a bigger file isn't read at all
+const MAX_BYTES = 1_200_000; // per image once prepared: three stay well inside a request's limits
+const MAX_FILE_BYTES = 25_000_000; // a bigger file isn't read at all
 // what the upload button offers; anything else that's an image is still tried (and refused if it can't be read)
 export const ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,image/bmp';
 

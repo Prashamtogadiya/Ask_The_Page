@@ -1,4 +1,4 @@
-// Readers: a chat page's DOM → messages (PROJECT_PLAN.md §24.7, C1). One per site, plus a generic one for any page
+// Readers: a chat page's DOM → messages. One per site, plus a generic one for any page
 // that looks like a conversation. Pure functions over a Document (unit tested with saved structures; the sites
 // change their markup now and then, so every reader falls back where it can and returns what it could read).
 //
@@ -51,7 +51,7 @@ const text1 = (el: Element | null | undefined) => (el?.textContent ?? '').replac
 const attr = (el: Element | null | undefined, name: string) => el?.getAttribute(name)?.trim() || '';
 
 /** The first scrollable ancestor of `el` (or itself): where "load older messages" happens by scrolling up. */
-export function findScroller(el: Element | null): Element | null {
+function findScroller(el: Element | null): Element | null {
   for (let cur = el; cur; cur = cur.parentElement) {
     const view = cur.ownerDocument.defaultView;
     const style = view?.getComputedStyle(cur);
@@ -73,7 +73,9 @@ export const whatsapp: ChatReader = {
   site: 'whatsapp',
   matches: (doc, url) => host(url) === 'web.whatsapp.com' || !!doc.querySelector('[data-id] [data-pre-plain-text]'),
   title: (doc) =>
-    attr(doc.querySelector('#main header [title]'), 'title') || text1(doc.querySelector('#main header span[dir="auto"]')) || 'WhatsApp chat',
+    attr(doc.querySelector('#main header [title]'), 'title') ||
+    text1(doc.querySelector('#main header span[dir="auto"]')) ||
+    'WhatsApp chat',
   read(doc) {
     // a message: the outermost [data-id] holding a stamp (nested [data-id]s exist for quoted messages)
     const items = [...doc.querySelectorAll('[data-id]')].filter(
@@ -103,14 +105,17 @@ export const whatsapp: ChatReader = {
         time: whatsAppTime(s.clock, s.date, order),
         time_text: `${s.clock}, ${s.date}`,
         text,
-        ...(quoted.length ? { reply_to: quoted.length > 1 ? { sender: quoted[0], text: quoted.slice(1).join(' ') } : { text: quoted[0]! } } : {}),
+        ...(quoted.length
+          ? { reply_to: quoted.length > 1 ? { sender: quoted[0], text: quoted.slice(1).join(' ') } : { text: quoted[0]! } }
+          : {}),
         ...(attachments.length ? { attachments } : {}),
         ...mentionsIn(text),
       });
     });
     return out;
   },
-  scroller: (doc) => findScroller(doc.querySelector('#main [data-id]')) ?? doc.querySelector('#main [role="application"]')?.parentElement ?? null,
+  scroller: (doc) =>
+    findScroller(doc.querySelector('#main [data-id]')) ?? doc.querySelector('#main [role="application"]')?.parentElement ?? null,
 };
 
 /** "@Riya Sharma" mentions are plain text in most chats: names after @ (one or two words). */
@@ -197,7 +202,9 @@ function readTelegramK(doc: Document): ChatMessage[] {
       time: fromUnix(attr(b, 'data-timestamp')),
       time_text: text1(b.querySelector('.time-inner, .time')),
       text,
-      ...(reply ? { reply_to: { sender: text1(reply.querySelector('.reply-title')), text: text1(reply.querySelector('.reply-subtitle')) } } : {}),
+      ...(reply
+        ? { reply_to: { sender: text1(reply.querySelector('.reply-title')), text: text1(reply.querySelector('.reply-subtitle')) } }
+        : {}),
       ...mentionsIn(text),
     });
   }
@@ -229,7 +236,12 @@ function readTelegramA(doc: Document, now = new Date()): ChatMessage[] {
       time_text: [dayLabel, clock].filter(Boolean).join(' '),
       text,
       ...(embedded
-        ? { reply_to: { sender: text1(embedded.querySelector('.embedded-sender')), text: text1(embedded.querySelector('.embedded-text-wrapper')) } }
+        ? {
+            reply_to: {
+              sender: text1(embedded.querySelector('.embedded-sender')),
+              text: text1(embedded.querySelector('.embedded-text-wrapper')),
+            },
+          }
         : {}),
       ...mentionsIn(text),
     });
@@ -282,7 +294,7 @@ const CLOCK = /\b(?:\d{1,2}:\d{2}(?:\s*[ap]\.?m\.?)?|\d{1,2}\.\d{2}\s*[ap]\.?m\.
 
 /** Finds a list of at least 5 sibling blocks that each have a short name and some text (and usually a time):
  *  forums, comment threads, support chats, exported transcripts. */
-export const generic: ChatReader = {
+const generic: ChatReader = {
   site: 'generic',
   matches: (doc) => readGeneric(doc).length >= 5,
   title: (doc) => doc.title || 'Conversation',
@@ -301,7 +313,12 @@ function genericParts(el: Element): { sender: string; time: string | null; timeT
   const timeText = stamp || text1(timeEl) || (all.match(CLOCK)?.[0] ?? '');
   const parsed = stamp ? new Date(stamp) : null;
   const iso = parsed && !Number.isNaN(parsed.getTime()) ? parsed.toISOString() : timeText ? parseDateTime(timeText) : null;
-  let text = visibleText(el, [NAME_SEL.split(', ').filter((s) => !/^(strong|b)$/.test(s)).join(', '), 'time']);
+  let text = visibleText(el, [
+    NAME_SEL.split(', ')
+      .filter((s) => !/^(strong|b)$/.test(s))
+      .join(', '),
+    'time',
+  ]);
   if (text.startsWith(sender)) text = text.slice(sender.length).replace(/^[\s:–-]+/, ''); // a bold name kept in the text
   text = text.trim();
   if (!text || text.length < 2) return null;
@@ -384,7 +401,7 @@ function readGeneric(doc: Document): ChatMessage[] {
 /** What sets a conversation apart from an article, a menu or a list of links (all made of repeated blocks too):
  *  at least two people, who each speak more than once on average; most messages have a time; and messages are
  *  short, not whole sections. */
-export function looksLikeConversation(msgs: ChatMessage[]): boolean {
+function looksLikeConversation(msgs: ChatMessage[]): boolean {
   const people = new Set(msgs.map((m) => m.sender)).size;
   if (people < 2 || msgs.length < people * 1.5) return false;
   if (msgs.filter((m) => m.time || m.time_text).length < msgs.length * 0.6) return false;

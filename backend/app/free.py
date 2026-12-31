@@ -1,4 +1,4 @@
-"""Free questions on a hosted backend's own keys (PROJECT_PLAN.md §24.5b).
+"""Free questions on a hosted backend's own keys.
 
 A signed-in user's question runs on this backend's keys unless their own keys cover the jobs that cost money on
 every question (answers and the helper). Those free questions are limited per user per day, and all users together
