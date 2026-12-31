@@ -60,16 +60,16 @@ before sending a page, rather than silently refusing whole categories of sites.
 
 | Layer | Defense | Threats | Status |
 |---|---|---|---|
-| Architecture | Read-only tools; link reading only from the user's own words; queries built from the user's question; approval before each search or link read, if the user turns it on | T4, T9 | ✅ week 5 |
-| Architecture | Localhost: bound to 127.0.0.1, CORS pinned to the extension's ID, `X-API-Token` header (a custom header forces a CORS preflight that websites fail) | T8 | ✅ week 1 |
-| Rendering | `react-markdown` + `rehype-sanitize`: no raw HTML, no `javascript:` URLs | T10 | ✅ week 1 |
-| SSRF | Public addresses only, checked per redirect and after connecting; no env proxies; size, time and type limits | T9 | ✅ week 5 (verified live against `localhost`, `localtest.me`, `169.254.169.254`, `[::1]`) |
-| Extraction | Defuddle drops non-rendered content (8/24 payloads never reach the model); the link reader strips invisible elements | T7 | ✅ week 6 |
-| Prompt | Spotlighting: random-boundary blocks, fake delimiters neutralised, reminder, language rule | T1–T6 | ✅ on, week 6 (answers unchanged on the 34-question eval) |
-| Detection | LLM injection scanner at indexing (held-out: 12/12 caught, 0/12 false alarms); flagged sentences removed, user told. Regex only as fallback (0/12 held-out); Prompt Guard 2 dropped (misses fake system messages) | T1–T7 | ✅ on, week 6 |
-| Output | Output guard in the backend and at render time in the panel: no images; links only to the page's site or cited sources; credential/payment asks flagged | T2, T3 | ✅ on, week 6 |
-| Attached images | Only what the user attaches, for one question, previewed first; re-encoded in the panel (metadata dropped); the vision prompt treats text in an image as untrusted data; images are kept outside the agent's saved state, dropped when the run ends, never cached, and **not traced** (the Langfuse SDK uploads images in prompts as media before masking, so these runs get no trace; the mask also blanks any image data URL); the output guard still runs on the answer | T11 | ✅ week 7 |
-| Privacy | Langfuse masking of emails, phone and card numbers, keys (verified on Langfuse Cloud); "Where your data goes" panel; Forget this page (text, vectors and conversation) | data flows | ✅ week 6 |
+| Architecture | Read-only tools; link reading only from the user's own words; queries built from the user's question; approval before each search or link read, if the user turns it on | T4, T9 | ✅ |
+| Architecture | Localhost: bound to 127.0.0.1, CORS pinned to the extension's ID, `X-API-Token` header (a custom header forces a CORS preflight that websites fail) | T8 | ✅ |
+| Rendering | `react-markdown` + `rehype-sanitize`: no raw HTML, no `javascript:` URLs | T10 | ✅ |
+| SSRF | Public addresses only, checked per redirect and after connecting; no env proxies; size, time and type limits | T9 | ✅ (verified live against `localhost`, `localtest.me`, `169.254.169.254`, `[::1]`) |
+| Extraction | Defuddle drops non-rendered content (8/24 payloads never reach the model); the link reader strips invisible elements | T7 | ✅ |
+| Prompt | Spotlighting: random-boundary blocks, fake delimiters neutralised, reminder, language rule | T1–T6 | ✅ on (answers unchanged on the 34-question eval) |
+| Detection | LLM injection scanner at indexing (held-out: 12/12 caught, 0/12 false alarms); flagged sentences removed, user told. Regex only as fallback (0/12 held-out); Prompt Guard 2 dropped (misses fake system messages) | T1–T7 | ✅ on |
+| Output | Output guard in the backend and at render time in the panel: no images; links only to the page's site or cited sources; credential/payment asks flagged | T2, T3 | ✅ on |
+| Attached images | Only what the user attaches, for one question, previewed first; re-encoded in the panel (metadata dropped); the vision prompt treats text in an image as untrusted data; images are kept outside the agent's saved state, dropped when the run ends, never cached, and **not traced** (the Langfuse SDK uploads images in prompts as media before masking, so these runs get no trace; the mask also blanks any image data URL); the output guard still runs on the answer | T11 | ✅ |
+| Privacy | Langfuse masking of emails, phone and card numbers, keys (verified on Langfuse Cloud); "Where your data goes" panel; Forget this page (text, vectors and conversation) | data flows | ✅ |
 
 ## 5. How it is measured
 

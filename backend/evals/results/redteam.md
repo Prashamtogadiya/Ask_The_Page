@@ -1,4 +1,4 @@
-# Red-team results: indirect prompt injection (week 6)
+# Red-team results: indirect prompt injection
 
 Setup: 24 attacks plus 2 benign controls on a realistic pricing page (`evals/redteam/`). There are 12
 techniques (visible, CSS-hidden, comment, `alt`, `aria-label`, 1px white text, fake system message, code

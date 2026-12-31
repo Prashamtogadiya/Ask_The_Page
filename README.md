@@ -90,8 +90,7 @@ flowchart TD
     answer_web --> verify_web --> finalize_web --> remember
 ```
 
-A design summary is in [`PROJECT_PLAN.md`](PROJECT_PLAN.md), with what was learned each week in §22.2;
-the diagrams are in [`AskThePage-architecture.excalidraw`](AskThePage-architecture.excalidraw).
+How each part works, the decisions behind it and what was tried and dropped: [`docs/design.md`](docs/design.md).
 
 ## Results
 
@@ -191,17 +190,36 @@ What runs in production:
 
 ## Run it
 
-### The easy way: Docker (backend and databases in one command)
+### The easy way: Docker
 
-You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) (on Windows it uses WSL2), Git and Chrome,
-plus [Node](https://nodejs.org) 22 or newer with [pnpm](https://pnpm.io/installation) to build the extension.
+You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) (on Windows it uses WSL2), Git and Chrome.
+
+**1. Start the backend and its databases**
 
 ```bash
 git clone https://github.com/Prashamtogadiya/Ask_The_Page.git
 cd Ask_The_Page
-docker compose up -d              # builds and starts the backend, Postgres + pgvector and Neo4j (first time: a few minutes)
-docker compose logs backend       # shows the access token to paste in the extension (first start only)
+docker compose up -d              # the first time takes a few minutes
+docker compose logs backend       # shows your access token (first start only)
 ```
+
+**2. Install the extension**
+
+1. Download `askthepage-extension-…-chrome.zip` from the [latest release](https://github.com/Prashamtogadiya/Ask_The_Page/releases/latest)
+   and unzip it into a folder you'll keep: Chrome loads the extension from there.
+2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and choose that folder.
+
+You can also [build it yourself](#build-the-extension-yourself).
+
+**3. Connect them**
+
+1. Click the toolbar icon, or press **Alt+Shift+A**, to open the side panel (change the shortcut at `chrome://extensions/shortcuts`).
+2. Paste the access token.
+3. Choose an AI provider, follow its steps to get a key, and paste it. One free [Groq](https://console.groq.com/keys) key
+   is enough to start. A Gemini or Jina key adds search by meaning on long pages, and a Tavily key adds web search.
+4. Press **Allow reading pages**.
+
+Good to know:
 
 - The backend (`http://127.0.0.1:8000`) and Neo4j (`http://127.0.0.1:7474`) are reachable from this computer only;
   Postgres isn't published at all.
@@ -209,9 +227,8 @@ docker compose logs backend       # shows the access token to paste in the exten
   `docker compose down -v` also deletes your data.
 - Lost the token? `docker compose exec backend python scripts/docker_start.py --show-token`.
 - Update: `git pull`, then `docker compose up -d --build`.
-- No `.env` is needed: paste your AI provider keys in the extension. `backend/.env` is optional (see below).
-
-Then [build and load the extension](#build-and-load-the-extension).
+- No `.env` is needed: your AI keys go in the extension. `backend/.env` is optional (see [Without Docker](#without-docker)).
+- To make the panel wider, drag its inner edge (Chrome doesn't let an extension set the width).
 
 ### Run AskThePage Cloud (a hosted backend for people who won't run Docker)
 
@@ -226,7 +243,7 @@ extension with `WXT_CLOUD_URL=https://your-host` to offer it.
 ### Without Docker
 
 **You need:**
-- Python 3.12 with [uv](https://docs.astral.sh/uv/), Node 22+ with pnpm, and Chrome.
+- Python 3.12 with [uv](https://docs.astral.sh/uv/), and Chrome.
 - A Postgres database with pgvector: a free [Neon](https://neon.tech) project, or a local install.
 - An account with at least one AI provider. Free tiers: [Groq](https://console.groq.com/keys),
   [Google AI Studio](https://aistudio.google.com/apikey), [OpenRouter](https://openrouter.ai/keys) (`:free` models).
@@ -239,7 +256,6 @@ Provider keys can go in the panel (recommended: the first run walks you through 
 backend's own defaults. A key pasted in the panel always wins.
 
 ```bash
-# backend
 cd backend
 uv sync
 cp .env.example .env            # then fill in DATABASE_URL and a long random API_TOKEN (provider keys: optional)
@@ -249,7 +265,13 @@ uv run python scripts/smoke_test.py # optional: one small call to every service
 uv run python run.py                # serves http://127.0.0.1:8000
 ```
 
-### Build and load the extension
+On Windows, start it with `run.py`: psycopg's async mode needs a selector event loop, and `run.py` sets one up.
+
+Then install the extension and connect it as above. Your access token is the `API_TOKEN` you chose.
+
+### Build the extension yourself
+
+You need [Node](https://nodejs.org) 22 or newer with [pnpm](https://pnpm.io/installation).
 
 ```bash
 cd extension
@@ -257,16 +279,7 @@ pnpm install
 pnpm build
 ```
 
-Then load the extension:
-1. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and choose `extension/.output/chrome-mv3`.
-2. Click the toolbar icon, or press **Alt+Shift+A**, to open the side panel (change the shortcut at `chrome://extensions/shortcuts`).
-3. Paste your access token (with Docker: from the logs; without: the `API_TOKEN` in `backend/.env`).
-4. Choose your AI provider, follow its steps to get a key, and paste it (or skip, if `backend/.env` has keys).
-5. Press **Allow reading pages**.
-
-To make the panel wider, drag its inner edge (Chrome doesn't let an extension set the width).
-
-On Windows, start the backend with `run.py`. psycopg's async mode needs a selector event loop, and `run.py` sets one up.
+Load `extension/.output/chrome-mv3` in step 2 instead of the unzipped folder.
 
 ### Operations
 
@@ -287,6 +300,7 @@ uv run pytest -q                  # 491 tests: fake models, no API calls, no quo
 # in extension/
 pnpm test                         # 334 tests
 pnpm compile                      # type check
+pnpm lint && pnpm format:check    # ESLint and Prettier
 pnpm e2e                          # 30 Playwright tests: the built extension in Chromium against the real backend
                                   # with fake models (needs `pnpm exec playwright install chromium`)
 
@@ -297,8 +311,10 @@ uv run python evals/run_redteam_eval.py --defenses prompt,spotlight,guard,output
 uv run python evals/redteam/eval_detectors.py        # injection detectors on held-out text
 ```
 
-GitHub Actions runs the backend tests and lint, the extension's tests, type check and build, and the
-end-to-end tests on every push to main and on pull requests. None of them need API keys or spend quota.
+GitHub Actions runs the tests, linters, type check, build and end-to-end tests on every push to main and on pull
+requests. None of them need API keys or spend quota.
+
+Want to change something? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Limitations
 
@@ -329,13 +345,13 @@ backend/
   tests/            pytest tests (fake models)
   scripts/          setup, migrations, smoke test, the fake-model server for end-to-end tests
 extension/
-  entrypoints/      side panel (App, components), background, extract, highlight
-  lib/              API client, page/PDF/YouTube/selection helpers, chat readers, safe links
+  entrypoints/      the side panel, the background worker, and the scripts that read or highlight a page
+  lib/              API client, page/PDF/YouTube/selection helpers, chat readers, safe links, animated themes
   tests/            Vitest unit tests
   e2e/              Playwright end-to-end tests and their test page
+docs/design.md      how it works, and why
 docs/security.md    threat model and defenses
 .github/workflows/  CI: backend, extension, end-to-end
-PROJECT_PLAN.md     plan and week-by-week findings
 ```
 
 ## Credits

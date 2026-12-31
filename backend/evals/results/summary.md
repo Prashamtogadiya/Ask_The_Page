@@ -9,7 +9,7 @@ Re-run: `uv run python evals/run_retrieval_eval.py [--model …] [--rerank] [--m
 
 | Ranker | Hit@1 | Hit@3 | Hit@5 | MRR | Hit@budget |
 |---|---|---|---|---|---|
-| BM25 (week 2 baseline, uncleaned) | 0.61 | 0.93 | 0.96 | 0.78 | 0.96 |
+| BM25 (baseline, uncleaned Markdown) | 0.61 | 0.93 | 0.96 | 0.78 | 0.96 |
 | BM25 (cleaned Markdown) | 0.64 | 0.93 | 0.96 | 0.78 | 0.96 |
 | BM25 + stop words *(rejected)* | 0.64 | 0.89 | 0.89 | 0.76 | 0.96 |
 | Vector (Jina v5 nano, 768d) | 0.68 | 0.86 | 0.93 | 0.79 | 1.00 |
