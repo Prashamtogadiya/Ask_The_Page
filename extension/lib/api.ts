@@ -91,6 +91,7 @@ export interface DoneInfo {
   trace_id: string | null;
   route: 'page_qa' | 'summarize' | 'chitchat' | 'web' | 'link' | 'visual' | null; // visual: answered from attached images
   verdict: 'supported' | 'partial' | 'unsupported' | 'skipped' | 'unchecked' | null;
+  links?: string[]; // the answer's links that may be opened (backend: safe_links); any other is shown as text
   attempts: number;
   latency_ms: number;
   retrieve_ms: number;

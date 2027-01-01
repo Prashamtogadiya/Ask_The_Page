@@ -168,8 +168,9 @@ What runs in production:
 - **Extraction** that ignores non-rendered text, and a link reader that strips invisible elements.
 - **An LLM injection scanner** at indexing (one call per page, in parallel with embeddings) and on web results.
   Flagged sentences are removed and you're told.
-- **An output guard** in the backend and at render time: no images; links only to the page's site or
-  cited sources; requests for passwords or card details flagged.
+- **An output guard** in the backend and at render time: no images; a link opens only if that exact
+  address was already on the page or in a cited source, so one built to carry your words away stays plain text;
+  requests for passwords or card details flagged.
 - **Tools without side effects:** they only search and read. A search query is written from your question, the
   conversation and the page's title, never from the page's text, and only a link you typed yourself is opened. You can
   have every search and link wait for your approval (Settings).
@@ -295,10 +296,10 @@ Load `extension/.output/chrome-mv3` in step 2 instead of the unzipped folder.
 
 ```bash
 # in backend/ (needs a backend/.env; a plain copy of .env.example is enough)
-uv run pytest -q                  # 491 tests: fake models, no API calls, no quota
+uv run pytest -q                  # 510 tests: fake models, no API calls, no quota
 
 # in extension/
-pnpm test                         # 334 tests
+pnpm test                         # 336 tests
 pnpm compile                      # type check
 pnpm lint && pnpm format:check    # ESLint and Prettier
 pnpm e2e                          # 30 Playwright tests: the built extension in Chromium against the real backend

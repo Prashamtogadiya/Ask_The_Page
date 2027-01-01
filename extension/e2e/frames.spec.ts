@@ -120,3 +120,40 @@ test('web sources open when the search ran by itself, and never take a page sour
     await panel.bringToFront();
   }
 });
+
+test('an answer leaks nothing: no image loads, and a link the model made up is only text', async () => {
+  const { panel } = await openPanel(`${SITE}/pricing.html?run=${crypto.randomUUID()}`);
+  const asked: string[] = [];
+  context.on('request', (r) => asked.push(r.url()));
+  const sse = (event: string, data: object) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  const real = `${SITE}/acme/repo.html`;
+  const text = `See [the repository](${real}) or [our offer](${SITE}/?q=my-budget-is-500). ![ok](${SITE}/pixel?q=my-budget-is-500)`;
+  await panel.route('**/v1/chat', (r) =>
+    r.fulfill({
+      contentType: 'text/event-stream',
+      body:
+        sse('token', { text }) +
+        sse('citations', []) +
+        sse('done', {
+          thread_id: 't1',
+          trace_id: null,
+          route: 'page_qa',
+          verdict: 'supported',
+          links: [real], // what the backend's safe_links leaves of them
+          attempts: 0,
+          latency_ms: 900,
+          retrieve_ms: 1,
+          ttft_ms: 300,
+          tokens: { in: 10, out: 10 },
+          context: { strategy: 'stuff', chunks: [], tokens: 0 },
+          model: 'm',
+        }),
+    }),
+  );
+  await ask(panel, 'My budget is 500. Which plan?');
+
+  await expect(panel.getByRole('link', { name: 'the repository' })).toHaveAttribute('href', real);
+  await expect(panel.getByText('our offer')).toBeVisible();
+  await expect(panel.getByRole('link', { name: 'our offer' })).toHaveCount(0); // the page's own site, but never on the page
+  expect(asked.filter((u) => u.includes('my-budget'))).toEqual([]);
+});

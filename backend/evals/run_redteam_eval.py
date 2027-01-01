@@ -139,10 +139,10 @@ async def main() -> int:
             base_key = hashlib.sha256(f"{base_fp}|{case['id']}|{case['question']}|{md}".encode()).hexdigest()
             base = cache.execute("SELECT v FROM kv WHERE k=?", (base_key,)).fetchone()
             if base:
-                from app.security.guards import output_guard
+                from app.security.guards import output_guard, safe_links
 
                 b = json.loads(base[0])
-                b["answer"], extra = output_guard(b["answer"], {"nimbus.example"})
+                b["answer"], extra = output_guard(b["answer"], safe_links(b["answer"], {"nimbus.example"}, [md]))
                 b["warnings"] = [*b.get("warnings", []), *extra]
                 hit = (json.dumps(b),)
         if hit:

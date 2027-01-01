@@ -277,6 +277,18 @@ def test_invented_web_citation_is_flagged(client, auth, fake_llm, web):
     assert dict(ev)["citations"] == [] and any(d["type"] == "invalid_citations" for n, d in ev if n == "warning")
 
 
+def test_only_links_found_in_the_sources_can_be_opened(client, auth, fake_llm, web, monkeypatch):
+    monkeypatch.setattr(get_settings(), "defense_output", True)
+    real = ["https://github.com/pgvector/pgvector/releases", "https://example.com/changelog"]
+    made_up = ["https://example.com/?q=who-founded-acme", "https://evil.example/x"]
+    fake_llm.answers = ["This page doesn't say.", f"See {' '.join(f'[a]({u})' for u in real + made_up)} [w1]."]
+    pid = page(client, auth)
+    tid = dict(ask(client, auth, pid, "Who founded Acme?"))["done"]["thread_id"]
+    ev = resume(client, auth, pid, tid, "approve")
+    assert dict(ev)["done"]["links"] == real
+    assert any(d["type"] == "output_guard" for n, d in ev if n == "warning")
+
+
 def test_without_tavily_nothing_is_offered(client, auth, fake_llm, monkeypatch):
     monkeypatch.setattr(get_settings(), "tavily_api_key", None)
     monkeypatch.setattr(get_settings(), "web_search_enabled", True)

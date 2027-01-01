@@ -1473,7 +1473,6 @@ export default function App() {
                       onEdit={m.stopped && !busy ? () => editQuestion(m) : undefined}
                       onRegenerate={!busy && m.done && !m.web && !m.error && m.id === lastAnswerId ? () => retry(m, true) : undefined}
                       onDecide={!busy && m.approval?.status === 'pending' ? (a, q) => void decide(m, a, q) : undefined}
-                      pageUrl={page.kind === 'ready' ? page.url : tab?.url}
                       onSettings={() => openSettings((m.errorProvider as ProviderId | undefined) ?? null)}
                       onOpenSettings={openSettings}
                       switchTo={switchFor(m)}

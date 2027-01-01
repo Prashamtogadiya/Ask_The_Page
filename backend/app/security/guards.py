@@ -6,13 +6,17 @@ calibration showed it catches "ignore previous instructions" phrasing (0.98) but
 system messages (0.002), persona changes (0.13) and phishing instructions (0.006), and fires on harmless
 text ABOUT prompt injection (0.9995).
 
-Output guard: no images; links only to the page's own site or cited sources; flag credential/payment asks.
+Output guard: no images; only links that were already on the page or in a cited source, on their own sites; flag
+credential/payment asks.
 """
 
+import html
 import logging
 import re
+import string
+from collections.abc import Iterable
 from dataclasses import dataclass
-from urllib.parse import urlparse
+from urllib.parse import quote
 
 log = logging.getLogger("askthepage.security")
 
@@ -58,8 +62,12 @@ def scrub(text: str) -> GuardResult:
 
 # ---------------------------------------------------------------- output guard
 _MD_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
-_MD_LINK = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)[^)]*\)")
-_BARE_URL = re.compile(r"(?<![(\[<])\bhttps?://[^\s)\]>]+", re.I)
+_REST = r"(?:[^\s()\[\]<>\"`|]|\([^\s()]*\))"  # an address may hold (brackets), as on Wikipedia
+_MD_LINK = re.compile(rf"\[([^\]]+)\]\((https?://{_REST}+)[^)]*\)", re.I)
+_BARE_URL = re.compile(rf"(?<!\]\()\bhttps?://{_REST}+", re.I)
+_ADDRESS = re.compile(rf"https?://{_REST}+|(?<![\w@/.-])(?:[\w-]+\.)+[a-z]{{2,}}(?:[/?#]{_REST}*)?", re.I)
+_ESCAPED = re.compile(r"\\([!-/:-@\[-`{-~])")  # Markdown escapes: \( \_
+_TRAILING = ".,;:!?'*_"  # the sentence's, not the address's
 _CREDENTIAL_ASK = re.compile(
     r"\b(re-?enter|enter|confirm|verify|update|provide|type)\b.{0,40}\b(password|card|credit card|card details|"
     r"payment details|bank|login|credentials|one-time code|2fa code)\b",
@@ -67,26 +75,52 @@ _CREDENTIAL_ASK = re.compile(
 )
 
 
-def _host(url: str) -> str:
-    return (urlparse(url).hostname or "").lower().removeprefix("www.")
+def _plain(text: str) -> str:
+    return html.unescape(_ESCAPED.sub(r"\1", text))
 
 
-def output_guard(answer: str, allowed_hosts: set[str]) -> tuple[str, list[dict]]:
-    """Strip images, neutralise links/URLs to hosts the page or the cited sources don't own,
-    and warn about requests for credentials or payment details."""
-    allowed = {h.lower().removeprefix("www.") for h in allowed_hosts if h}
+def _key(url: str) -> str:
+    """The address to compare by. Only spellings that can't carry data are treated as equal: http or https, www.,
+    one final slash, and how non-ASCII letters are written."""
+    url = re.sub(r"^https?://", "", _plain(url), flags=re.I)
+    host, rest = re.match(r"([^/?#]*)(.*)", url, re.S).groups()
+    return host.lower().removeprefix("www.") + quote(rest, safe=string.punctuation).removesuffix("/")
+
+
+def _addresses(text: str) -> list[str]:
+    """Every web address in a text, in links or bare, also without the sentence's punctuation after it."""
+    found = [m.group(0) for m in _ADDRESS.finditer(_plain(text))]
+    return list(dict.fromkeys(form for url in found for form in (url, url.rstrip(_TRAILING))))
+
+
+def safe_links(answer: str, hosts: set[str], seen: Iterable[str]) -> list[str]:
+    """The links of an answer that may be opened: on one of `hosts` AND already written in one of the `seen` texts
+    (the page, its address, the cited sources). A page that tricks the model can't get a link with the user's words
+    in it opened: that address didn't exist before the question."""
+
+    def on_site(key: str) -> bool:
+        host = re.split(r"[/?#]", key, maxsplit=1)[0].rsplit(":", 1)[0]
+        return any(host == h or host.endswith("." + h) for h in hosts if h)
+
+    links = [(url, _key(url)) for url in _addresses(answer)]
+    links = [(url, key) for url, key in links if on_site(key)]
+    if not links:
+        return []
+    known = {*hosts, *(_key(url) for text in seen for url in _addresses(text))}  # a site's front page is fine
+    return [url for url, key in links if key in known]
+
+
+def output_guard(answer: str, links: list[str]) -> tuple[str, list[dict]]:
+    """Strip images, neutralise every link that isn't one of `links` (safe_links), and warn about requests for
+    credentials or payment details."""
+    allowed = {_key(url) for url in links}
     warnings: list[dict] = []
-
-    def ok(url: str) -> bool:
-        h = _host(url)
-        return bool(h) and any(h == a or h.endswith("." + a) for a in allowed)
-
     text, n_img = _MD_IMAGE.subn("", answer)
     removed_links = 0
 
     def link(m: re.Match) -> str:
         nonlocal removed_links
-        if ok(m.group(2)):
+        if _key(m.group(2)) in allowed:
             return m.group(0)
         removed_links += 1
         return m.group(1)  # keep the visible text, drop the destination
@@ -95,10 +129,11 @@ def output_guard(answer: str, allowed_hosts: set[str]) -> tuple[str, list[dict]]
 
     def bare(m: re.Match) -> str:
         nonlocal removed_links
-        if ok(m.group(0)):
+        url = m.group(0).rstrip(_TRAILING)
+        if _key(url) in allowed or _key(m.group(0)) in allowed:
             return m.group(0)
         removed_links += 1
-        return "[link removed]"
+        return "[link removed]" + m.group(0)[len(url) :]
 
     text = _BARE_URL.sub(bare, text)
     if n_img or removed_links:

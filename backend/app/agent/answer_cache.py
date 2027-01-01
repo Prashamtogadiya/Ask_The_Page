@@ -82,6 +82,7 @@ def entry(state: dict) -> dict:
     return {
         "answer": state["answer"],
         "citations": state.get("citations", []),
+        "links": state.get("links", []),
         "warnings": state.get("warnings", []),
         "route": state.get("route"),
         "verdict": state.get("verdict"),

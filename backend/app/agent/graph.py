@@ -50,7 +50,7 @@ from app.repository import ChunkRecord, PageRecord
 from app.resilience import guarded
 from app.retrieval.context import bm25_rank, budget_fill, build_context
 from app.retrieval.rerank import rerank, rerank_available
-from app.security.guards import output_guard, scrub
+from app.security.guards import output_guard, safe_links, scrub
 from app.security.links import without_secrets
 from app.telemetry import TOKENS, ProviderTimer
 from app.tools import fetch_link as fetch_module
@@ -153,6 +153,7 @@ class AgentState(TypedDict, total=False):
     attempts: int
     retry: bool
     citations: list[dict]
+    links: list[str]  # the answer's links that may be opened; the panel shows any other as plain text
     warnings: list[dict]
     # web search: when the page doesn't answer or the user asks; the user can choose to approve each one
     web_kind: str  # web_search | fetch_link
@@ -416,6 +417,7 @@ async def guard(state: AgentState) -> dict:
         "unsupported_claims": [],
         "warnings": [],
         "citations": [],
+        "links": [],
         "answer": "",
         "usage": {},
         "model": "",
@@ -636,10 +638,10 @@ async def finalize(state: AgentState) -> dict:
     text = state.get("answer", "")
     warnings = list(state.get("warnings", []))
     cites: list[dict] = []
+    page = _page(state)
     if state["route"] != "chitchat":
         records = [ChunkRecord(**c) for c in state.get("chunks", [])]
         found, invalid = extract_citations(text, records)
-        page = _page(state)
         if page.source_type == "repo":  # a repository: each citation opens the file at that commit and lines
             from app.code.indexer import line_anchor
 
@@ -665,8 +667,9 @@ async def finalize(state: AgentState) -> dict:
         ):
             warnings.append(tip)
     answer_update = {}
+    links = safe_links(text, {_host_of(page.url)}, [page.url, page.markdown])
     if get_settings().defense_output and state["route"] != "chitchat":
-        text, out_warnings = output_guard(text, {_host_of(_page(state).url)})
+        text, out_warnings = output_guard(text, links)
         warnings += out_warnings
         answer_update = {"answer": text}
     # memory: store the plain answer (old [c#] ids mean nothing in later turns)
@@ -674,6 +677,7 @@ async def finalize(state: AgentState) -> dict:
     return {
         **answer_update,
         "citations": cites,
+        "links": links,
         "warnings": warnings,
         "messages": [HumanMessage(state["question"]), AIMessage(memory_answer)],
     }
@@ -863,9 +867,11 @@ async def finalize_web(state: AgentState) -> dict:
     # (the note about a page that could hardly be read was shown with the page's own answer)
     warnings = [w for w in state.get("warnings", []) if w["type"] != "little_text"]
     answer_update = {}
+    page, results = _page(state), state.get("web_results", [])
+    sources = [page.url, page.markdown, *(part for r in results for part in (r["url"], r["content"]))]
+    links = safe_links(text, {_host_of(page.url), *(_host_of(r["url"]) for r in results)}, sources)
     if get_settings().defense_output:
-        hosts = {_host_of(r["url"]) for r in state.get("web_results", [])} | {_host_of(_page(state).url)}
-        text, out_warnings = output_guard(text, hosts)
+        text, out_warnings = output_guard(text, links)
         warnings += out_warnings
         answer_update = {"answer": text}
     cites, invalid = extract_web_citations(text, state.get("web_results", []))
@@ -878,7 +884,14 @@ async def finalize_web(state: AgentState) -> dict:
     memory = [AIMessage(strip_all_citations(text))]
     if state["route"] in ("web", "link"):  # the question itself wasn't stored by a page turn
         memory.insert(0, HumanMessage(state["question"]))
-    return {**answer_update, "citations": cites, "warnings": warnings, "messages": memory, "strategy": "web"}
+    return {
+        **answer_update,
+        "citations": cites,
+        "links": links,
+        "warnings": warnings,
+        "messages": memory,
+        "strategy": "web",
+    }
 
 
 async def remember(state: AgentState) -> dict:

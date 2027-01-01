@@ -164,7 +164,6 @@ export function AssistantMessage(props: {
   onRegenerate?: () => void; // a new answer to the same question (replaces this one)
   onEdit?: () => void; // put the question back in the input, to change and send again
   onDecide?: (action: 'approve' | 'reject', query: string) => void;
-  pageUrl?: string; // links to this site (and to cited sources) stay clickable
   onSettings?: () => void; // open AI providers & keys (for errors about the user's keys)
   onOpenSettings?: (focus: ProviderId | null) => void; // a note's "Add a … key": Settings, opened at that provider
   rerankTip?: { onAdd: () => void; onDismiss: () => void }; // once: a free Jina key ranks the excerpts better
@@ -173,7 +172,6 @@ export function AssistantMessage(props: {
   own?: boolean; // the panel's own words, not an answer: nothing to copy
 }) {
   const { msg } = props;
-  const allowedHosts = [hostOf(props.pageUrl), ...(msg.citations ?? []).map((c) => hostOf(c.url))];
   const [copied, setCopied] = useState(false);
   const fromWeb = webLabel(msg);
   const { sources: cites, sourceOf } = useMemo(() => sourcesOf(msg.citations ?? []), [msg.citations]);
@@ -211,8 +209,8 @@ export function AssistantMessage(props: {
                     const cite = cites.find((c) => c.chunk_no === chunkNo && (c.kind === 'web') === web);
                     return <CiteChip num={cite ? cites.indexOf(cite) + 1 : 0} cite={cite} onClick={() => cite && props.onCite(cite)} />;
                   }
-                  if (!isAllowedLink(href, allowedHosts)) {
-                    // not this site or a cited source: show the text, never a clickable destination
+                  if (!isAllowedLink(href, msg.done?.links)) {
+                    // not on the page or in a cited source: show the text, never a clickable destination
                     return (
                       <span className="underline decoration-dotted decoration-muted-foreground/60" title={`Link not opened: ${href ?? ''}`}>
                         {children}

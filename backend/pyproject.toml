@@ -1,6 +1,6 @@
 [project]
 name = "askthepage-backend"
-version = "1.0.0"
+version = "1.0.1"
 description = "AskThePage backend: FastAPI + LangGraph agent for grounded Q&A over web pages"
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
